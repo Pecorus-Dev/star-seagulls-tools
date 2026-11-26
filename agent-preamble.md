@@ -1,3 +1,5 @@
+> Copie historique de transmission. Pour les consignes actives, lire [AGENTS.md](AGENTS.md) et le [préambule commun versionné](https://github.com/Pecorus-Dev/star-seagulls-web/blob/main/docs/agent-preamble.md). Les chemins et liens relatifs de la copie ci-dessous peuvent être anciens ; son contenu est conservé pour préserver les travaux existants.
+
 # Préambule commun des agents Star Seagulls
 
 Accord de travail préparé le 26 novembre 2026 à la demande du mainteneur. Objectif : permettre plusieurs travaux sans écraser les modifications d'autres agents, confondre les dépôts ou publier des contenus non autorisés.
