@@ -1,0 +1,6 @@
+{
+  "algorithm": "ECDSA-P256-SHA256-P1363",
+  "keyId": "fixture-key",
+  "payload": "YWx0ZXJlZA==",
+  "signature": "8jzywirp7SFFxucv+VKyPJbfjGLPLF/LGDUl+DbXRQGyC+09hmrpDhoJl8uKseKfupFQHLlUgsRYVt4XroYkJQ=="
+}

@@ -1,0 +1,103 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace StarSeagulls.Publisher;
+
+// Reads committed objects only, never the active game's working files. No checkout, fetch or smudge side effects.
+public sealed partial class GitSource(string repository)
+{
+    public string Repository => Path.GetFullPath(repository);
+    public string Origin => Encoding.UTF8.GetString(Run("remote", "get-url", "origin")).Trim();
+    private string? commonDirectory;
+    [GeneratedRegex("^[0-9a-f]{40,64}$")] private static partial Regex ObjectPattern();
+    private Process Start(params string[] args)
+    {
+        var info = new ProcessStartInfo("git") { WorkingDirectory = repository, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        GitEnvironment.PreserveArguments(info);
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        return Process.Start(info) ?? throw new PublisherException("Git indisponible.");
+    }
+    private byte[] Run(params string[] args)
+    {
+        using var p = Start(args); var error = p.StandardError.ReadToEndAsync(); using var buffer = new MemoryStream(); p.StandardOutput.BaseStream.CopyTo(buffer); p.WaitForExit();
+        if (p.ExitCode != 0) throw new PublisherException("Git : " + error.GetAwaiter().GetResult());
+        return buffer.ToArray();
+    }
+    public string Resolve(string reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference) || reference.StartsWith('-')) throw new PublisherException("Référence Git invalide.");
+        var sha = Encoding.UTF8.GetString(Run("rev-parse", "--verify", "--end-of-options", reference + "^{commit}")).Trim();
+        if (!ObjectPattern().IsMatch(sha)) throw new PublisherException("Commit non résolu.");
+        return sha;
+    }
+    private string LfsPath(string oid)
+    {
+        var common = commonDirectory ??= Encoding.UTF8.GetString(Run("rev-parse", "--git-common-dir")).Trim();
+        return Path.GetFullPath(Path.Combine(repository, common, "lfs", "objects", oid[..2], oid.Substring(2, 2), oid));
+    }
+    public Snapshot Inspect(string reference, Action<string>? progress = null)
+    {
+        var commit = Resolve(reference);
+        var records = new UTF8Encoding(false, true).GetString(Run("ls-tree", "-r", "-z", "--full-tree", commit)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var files = new List<SourceFile>();
+        using var batch = Start("cat-file", "--batch");
+        var batchError = batch.StandardError.ReadToEndAsync();
+        foreach (var record in records)
+        {
+            var tab = record.IndexOf('\t'); var header = record[..tab].Split(' '); var path = SafePaths.Relative(record[(tab + 1)..]);
+            if (header[0] is not ("100644" or "100755") || header[1] != "blob") throw new PublisherException($"Lien/sous-module interdit : {path}");
+            progress?.Invoke(path);
+            // Small blobs may be LFS pointers; large blobs are streamed without retaining them in RAM.
+            batch.StandardInput.WriteLine(header[2]); batch.StandardInput.Flush();
+            var input = batch.StandardOutput.BaseStream;
+            var response = new StringBuilder(); int next;
+            while ((next = input.ReadByte()) != '\n') { if (next < 0 || response.Length > 256) throw new PublisherException("Réponse Git batch invalide."); response.Append((char)next); }
+            var objectHeader = response.ToString().Split(' ');
+            if (objectHeader.Length != 3 || objectHeader[0] != header[2] || objectHeader[1] != "blob" || !long.TryParse(objectHeader[2], out var size) || size < 0) throw new PublisherException("Objet Git batch invalide.");
+            string? lfs = null; string hash;
+            if (size < 1024)
+            {
+                var bytes = new byte[(int)size]; input.ReadExactly(bytes); var content = Encoding.UTF8.GetString(bytes);
+                if (content.StartsWith("version https://git-lfs.github.com/spec/v1", StringComparison.Ordinal))
+                {
+                    var lines = content.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                    if (lines.Length != 3 || !lines[1].StartsWith("oid sha256:") || !lines[2].StartsWith("size ") || !long.TryParse(lines[2][5..], out size) || size < 0)
+                        throw new PublisherException($"Pointeur LFS invalide : {path}");
+                    lfs = lines[1][11..];
+                    if (lfs.Length != 64 || lfs.Any(c => !"0123456789abcdef".Contains(c))) throw new PublisherException("OID LFS invalide.");
+                    var actual = LfsPath(lfs); SafePaths.RejectLinks(actual);
+                    if (!File.Exists(actual) || new FileInfo(actual).Length != size || Json.FileHash(actual) != lfs) throw new PublisherException($"Contenu LFS absent/altéré : {path}");
+                    hash = lfs;
+                }
+                else hash = Json.Hash(bytes);
+            }
+            else
+            {
+                using var objectDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256); var buffer = new byte[1024 * 128]; long remaining = size;
+                while (remaining > 0) { var count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining)); if (count == 0) throw new EndOfStreamException("Objet Git tronqué."); objectDigest.AppendData(buffer, 0, count); remaining -= count; }
+                hash = Convert.ToHexString(objectDigest.GetHashAndReset()).ToLowerInvariant();
+            }
+            if (input.ReadByte() != '\n') throw new PublisherException("Objet Git batch tronqué.");
+            files.Add(new(path, size, hash, header[2], lfs));
+        }
+        batch.StandardInput.Close(); batch.WaitForExit();
+        if (batch.ExitCode != 0) throw new PublisherException(batchError.GetAwaiter().GetResult());
+        SafePaths.Unique(files.Select(f => f.Path));
+        files = files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        // Storage object IDs deliberately excluded: content identity is independent of LFS representation.
+        var digest = Json.Hash(Json.Bytes(files.Select(f => new { f.Path, f.Size, f.Sha256 }).ToList()));
+        return new(commit, digest, files);
+    }
+    public void Export(SourceFile file, string destination)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write))
+        {
+            if (file.LfsObject != null) { using var input = File.OpenRead(LfsPath(file.LfsObject)); input.CopyTo(output); }
+            else { using var p = Start("cat-file", "blob", file.ObjectId); var error = p.StandardError.ReadToEndAsync(); p.StandardOutput.BaseStream.CopyTo(output); p.WaitForExit(); if (p.ExitCode != 0) throw new PublisherException(error.GetAwaiter().GetResult()); }
+        }
+        if (new FileInfo(destination).Length != file.Size || Json.FileHash(destination) != file.Sha256) throw new PublisherException($"Source modifiée pendant export : {file.Path}");
+    }
+}

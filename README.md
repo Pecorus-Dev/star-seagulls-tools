@@ -1,6 +1,10 @@
 # star-seagulls-tools
 Outils multiples de dev, manipulation ou exploration de Star Seagulls
 
+## Build Publisher
+
+Application Windows locale de préparation et contrôle des versions du patch, avec tests synthétiques et publication conditionnée aux prérequis communs : [compilation et utilisation](publisher/README.md). Le [contrat proposé](docs/publisher-contract-draft.md) reste à adopter avec Launcher/Web avant toute distribution réelle.
+
 
 ## Consignes aux agents
 

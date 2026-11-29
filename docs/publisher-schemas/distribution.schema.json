@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:star-seagulls:publisher:draft:1",
+  "title": "PROPOSED ONLY — Star Seagulls Publisher draft 1",
+  "description": "Not adopted. Additional path, history, signature and source invariants are mandatory in the runtime validator and contract.",
+  "oneOf": [
+    { "$ref": "#/$defs/manifest" },
+    { "$ref": "#/$defs/envelope" },
+    { "$ref": "#/$defs/channelIndex" }
+  ],
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+    "version": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,79}$", "not": { "pattern": "\\.\\." } },
+    "path": { "type": "string", "minLength": 1, "maxLength": 220, "pattern": "^[ -~]+$", "description": "Also reject absolute paths, backslashes, empty/dot segments, ADS, Windows device names, trailing dots/spaces, invalid Windows chars, file/directory and case-insensitive collisions." },
+    "counter": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "usage": { "enum": ["multiplayer", "solo", "shared"] },
+    "nullableHash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
+    "steam": {
+      "type": "object", "additionalProperties": false,
+      "required": ["commit", "inventorySha256", "appId", "buildId", "depotManifests", "evidence", "qualifiedBy", "qualifiedAt"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/commit" }, "inventorySha256": { "$ref": "#/$defs/hash" },
+        "appId": { "type": "string", "pattern": "^[1-9][0-9]*$" }, "buildId": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "depotManifests": { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^[1-9][0-9]*$" }, "additionalProperties": { "type": "string", "pattern": "^[1-9][0-9]*$" } },
+        "evidence": { "type": "string", "minLength": 1 }, "qualifiedBy": { "type": "string", "minLength": 1 }, "qualifiedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "file": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "usage", "operation", "size", "sha256", "originalSha256", "download"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" }, "usage": { "$ref": "#/$defs/usage" }, "operation": { "enum": ["add", "replace"] },
+        "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }, "sha256": { "$ref": "#/$defs/hash" },
+        "originalSha256": { "$ref": "#/$defs/nullableHash" }, "download": { "$ref": "#/$defs/path", "description": "Must equal payload/ + path." }
+      }
+    },
+    "managedPath": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "usage", "originalSha256", "knownPatchHashes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" }, "usage": { "$ref": "#/$defs/usage" }, "originalSha256": { "$ref": "#/$defs/nullableHash" },
+        "knownPatchHashes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/hash" } }
+      }
+    },
+    "retirement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "operation", "originalSha256", "allowedCurrentHashes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" }, "operation": { "enum": ["restore-original", "remove-owned-addition"] },
+        "originalSha256": { "$ref": "#/$defs/nullableHash" }, "allowedCurrentHashes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/hash" } }
+      }
+    },
+    "manifest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "product", "version", "build", "minLauncherBuild", "steam", "forgejoRepository", "candidateCommit", "previousManifestSha256", "files", "managedHistory", "retirements", "notesSha256"],
+      "properties": {
+        "schema": { "const": "star-seagulls.publisher-draft/1" }, "product": { "const": "client" }, "version": { "$ref": "#/$defs/version" },
+        "build": { "$ref": "#/$defs/counter" }, "minLauncherBuild": { "$ref": "#/$defs/counter" }, "steam": { "$ref": "#/$defs/steam" },
+        "forgejoRepository": { "const": "ssh://git@10.0.0.7:222/forgejo/Star-Seagulls-Game.git" }, "candidateCommit": { "$ref": "#/$defs/commit" },
+        "previousManifestSha256": { "$ref": "#/$defs/nullableHash" }, "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+        "managedHistory": { "type": "array", "items": { "$ref": "#/$defs/managedPath" } }, "retirements": { "type": "array", "items": { "$ref": "#/$defs/retirement" } }, "notesSha256": { "$ref": "#/$defs/hash" }
+      }
+    },
+    "envelope": {
+      "type": "object", "additionalProperties": false, "required": ["algorithm", "keyId", "payload", "signature"],
+      "properties": {
+        "algorithm": { "const": "ECDSA-P256-SHA256-P1363" }, "keyId": { "type": "string", "minLength": 1 },
+        "payload": { "type": "string", "contentEncoding": "base64", "description": "Exact UTF-8 bytes signed; no JSON reserialization." },
+        "signature": { "type": "string", "contentEncoding": "base64", "minLength": 88, "maxLength": 88, "description": "Exactly 64 decoded bytes, r || s (32 + 32)." }
+      }
+    },
+    "channelIndex": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "product", "channel", "revision", "expiresAt", "version", "build", "manifest", "manifestSha256", "compatibilitySha256"],
+      "properties": {
+        "schema": { "const": "star-seagulls.publisher-channel-draft/1" }, "product": { "const": "client" }, "channel": { "enum": ["beta", "stable"] },
+        "revision": { "$ref": "#/$defs/counter" }, "expiresAt": { "type": "string", "format": "date-time" }, "version": { "$ref": "#/$defs/version" }, "build": { "$ref": "#/$defs/counter" },
+        "manifest": { "type": "string", "pattern": "^/updates/client/versions/[a-z0-9][a-z0-9.-]{0,79}/manifest\\.json$", "description": "Version segment must equal version exactly." },
+        "manifestSha256": { "$ref": "#/$defs/hash" }, "compatibilitySha256": { "$ref": "#/$defs/hash" }
+      }
+    }
+  }
+}

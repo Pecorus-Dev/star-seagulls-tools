@@ -1,0 +1,175 @@
+namespace StarSeagulls.Publisher;
+
+public sealed class Builder
+{
+    public const long MaxCounter = 9007199254740991;
+    public sealed record Analysis(GitSource Source, Snapshot Baseline, Snapshot Candidate, SteamQualification Qualification,
+        PatchManifest Manifest, BuildReport Report, byte[] Notes);
+
+    public static void RequireText(params string[] values)
+    {
+        if (values.Any(string.IsNullOrWhiteSpace)) throw new PublisherException("Preuve/identité obligatoire manquante.");
+    }
+    public static void Hash(string value)
+    {
+        if (value.Length != 64 || value.Any(c => !"0123456789abcdef".Contains(c))) throw new PublisherException("Empreinte SHA-256 invalide.");
+    }
+    public Analysis Analyze(BuildRequest request, Action<string>? progress = null)
+    {
+        SafePaths.Version(request.Version);
+        if (request.Build < 1 || request.MinLauncherBuild < 1 || request.Build > MaxCounter || request.MinLauncherBuild > MaxCounter) throw new PublisherException("Les builds doivent être des entiers positifs exacts sur tous les clients (maximum 2^53-1).");
+        var source = new GitSource(request.Repository);
+        var baseline = source.Inspect(request.BaselineRef, progress); var candidate = source.Inspect(request.CandidateRef, progress);
+        var qualification = Json.Read<SteamQualification>(request.QualificationFile);
+        var rules = Json.Read<List<ContentRule>>(request.RulesFile); SafePaths.Unique(rules.Select(r => r.Path));
+        foreach (var rule in rules)
+        {
+            RequireText(rule.Reason);
+            if (rule.Usage is not ("multiplayer" or "solo" or "shared" or "preserve" or "exclude")) throw new PublisherException($"Usage inconnu : {rule.Path}");
+        }
+        var blockers = new List<string>(); var differences = new List<Difference>();
+        var origin = source.Origin;
+        if (origin != "ssh://git@10.0.0.7:222/forgejo/Star-Seagulls-Game.git") blockers.Add("Le dépôt source ne correspond pas au Forgejo privé attendu.");
+        if (qualification.Commit != baseline.Commit || qualification.InventorySha256 != baseline.InventorySha256) blockers.Add("La qualification Steam ne correspond pas au commit et à l'inventaire exacts.");
+        if (!ulong.TryParse(qualification.AppId, out var appId) || appId == 0 || !ulong.TryParse(qualification.BuildId, out var steamBuild) || steamBuild == 0 || qualification.DepotManifests.Count == 0 ||
+            qualification.DepotManifests.Any(d => !ulong.TryParse(d.Key, out var depot) || depot == 0 || !ulong.TryParse(d.Value, out var depotManifest) || depotManifest == 0) ||
+            string.IsNullOrWhiteSpace(qualification.Evidence) || string.IsNullOrWhiteSpace(qualification.QualifiedBy) || qualification.QualifiedAt == default || qualification.QualifiedAt > DateTimeOffset.UtcNow)
+            blockers.Add("Qualification Steam incomplète : build, dépôts, preuve indépendante et responsable requis.");
+        var baseMap = baseline.Files.ToDictionary(f => f.Path, StringComparer.Ordinal); var candidateMap = candidate.Files.ToDictionary(f => f.Path, StringComparer.Ordinal);
+        // Detect case-only renames across sources as well as within each tree.
+        SafePaths.Unique(baseMap.Keys.Concat(candidateMap.Keys).Distinct(StringComparer.Ordinal));
+        PatchManifest? previous = null;
+        if (!string.IsNullOrWhiteSpace(request.PreviousManifest))
+        {
+            previous = PackageVerifier.ReadManifest(request.PreviousManifest);
+            if (previous.Steam.Commit != baseline.Commit || previous.Steam.InventorySha256 != baseline.InventorySha256) blockers.Add("Changement de base Steam : migration/restauration à qualifier séparément.");
+            if (request.Build <= previous.Build || request.Version == previous.Version) blockers.Add("Version immuable et build strictement croissant requis.");
+        }
+        var history = previous?.ManagedHistory.ToDictionary(h => h.Path, h => h with { KnownPatchHashes = [.. h.KnownPatchHashes] }, StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
+        foreach (var managed in history.Values)
+        {
+            baseMap.TryGetValue(managed.Path, out var original);
+            if (managed.OriginalSha256 != original?.Sha256) blockers.Add($"Historique incompatible avec la base : {managed.Path}");
+            if (rules.Any(r => r.Path == managed.Path && r.Usage == "preserve")) blockers.Add($"Un ancien fichier géré devient personnel : migration explicite requise pour {managed.Path}");
+        }
+        var files = new List<PatchFile>();
+        foreach (var path in baseMap.Keys.Union(candidateMap.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            baseMap.TryGetValue(path, out var original); candidateMap.TryGetValue(path, out var changed);
+            if (original?.Sha256 == changed?.Sha256) continue;
+            var rule = rules.SingleOrDefault(r => r.Path == path); var excluded = SafePaths.Excluded(path);
+            if (excluded != null || rule?.Usage is "exclude" or "preserve")
+            {
+                differences.Add(new(path, "excluded", rule?.Usage ?? "exclude", changed?.Size ?? 0, changed?.Sha256, excluded ?? rule!.Reason)); continue;
+            }
+            if (rule == null)
+            {
+                blockers.Add($"Différence non classée : {path}"); differences.Add(new(path, "unclassified", "review", changed?.Size ?? 0, changed?.Sha256, "Décision explicite requise")); continue;
+            }
+            if (changed == null) { blockers.Add($"Suppression d'un original non prise en charge en V1 : {path}"); differences.Add(new(path, "blocked-delete-original", rule.Usage, 0, null, rule.Reason)); continue; }
+            var operation = original == null ? "add" : "replace";
+            files.Add(new(path, rule.Usage, operation, changed.Size, changed.Sha256, original?.Sha256, "payload/" + path));
+            var priorFile = previous?.Files.SingleOrDefault(f => f.Path == path);
+            var status = priorFile?.Sha256 == changed.Sha256 ? "retained" : priorFile == null ? operation : "changed";
+            differences.Add(new(path, status, rule.Usage, changed.Size, changed.Sha256, rule.Reason));
+            if (!history.TryGetValue(path, out var managed)) managed = new(path, rule.Usage, original?.Sha256, []);
+            if (managed.OriginalSha256 != original?.Sha256) blockers.Add($"Original historique incohérent : {path}");
+            if (!managed.KnownPatchHashes.Contains(changed.Sha256)) managed.KnownPatchHashes.Add(changed.Sha256);
+            history[path] = managed;
+        }
+        var retirements = history.Values.Where(h => files.All(f => f.Path != h.Path)).OrderBy(h => h.Path, StringComparer.Ordinal)
+            .Select(h => new Retirement(h.Path, h.OriginalSha256 == null ? "remove-owned-addition" : "restore-original", h.OriginalSha256, h.KnownPatchHashes)).ToList();
+        foreach (var retirement in retirements) differences.Add(new(retirement.Path, retirement.Operation, history[retirement.Path].Usage, 0, retirement.OriginalSha256,
+            "Uniquement si empreinte locale connue ; sinon conflit. Original compatible depuis sauvegarde vérifiée."));
+        var notes = File.ReadAllBytes(request.NotesFile);
+        var manifest = new PatchManifest("star-seagulls.publisher-draft/1", "client", request.Version, request.Build, request.MinLauncherBuild,
+            qualification, origin, candidate.Commit, previous == null ? null : Json.FileHash(request.PreviousManifest!), files,
+            history.Values.OrderBy(h => h.Path, StringComparer.Ordinal).ToList(), retirements, Json.Hash(notes));
+        var report = new BuildReport(baseline.Commit, candidate.Commit, request.Version, files.Sum(f => f.Size), differences, blockers);
+        return new(source, baseline, candidate, qualification, manifest, report, notes);
+    }
+    public PreparedPackage Prepare(Analysis analysis, string outputRoot)
+    {
+        if (analysis.Report.Blockers.Count > 0) throw new PublisherException(string.Join(Environment.NewLine, analysis.Report.Blockers));
+        var output = Path.GetFullPath(outputRoot);
+        foreach (var protectedRoot in new[] { analysis.Source.Repository, @"W:\StarGameDev\ReadOnly_StarConflict", @"W:\Codex_StarSeagulls_Game_Writable", @"W:\Codex_StarSeagulls_Game_Worktrees" })
+        {
+            var relative = Path.GetRelativePath(protectedRoot, output);
+            if (relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar) && !Path.IsPathRooted(relative)) throw new PublisherException("Les sorties doivent rester hors des sources et installations du jeu.");
+        }
+        SafePaths.RejectLinks(outputRoot); Directory.CreateDirectory(outputRoot);
+        var destination = SafePaths.Under(outputRoot, analysis.Manifest.Version);
+        if (Directory.Exists(destination) || File.Exists(destination)) throw new PublisherException("Version déjà préparée : choisir une nouvelle version ou réutiliser le paquet existant.");
+        var staging = SafePaths.Under(outputRoot, ".pending-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(staging);
+        // An interrupted attempt remains private and unannounced, for inspection; never erase other work.
+        foreach (var file in analysis.Manifest.Files)
+            analysis.Source.Export(analysis.Candidate.Files.Single(f => f.Path == file.Path), SafePaths.Under(staging, file.Download));
+        File.WriteAllBytes(SafePaths.Under(staging, "release-notes.fr.md"), analysis.Notes);
+        File.WriteAllBytes(SafePaths.Under(staging, "manifest.json"), Json.Bytes(analysis.Manifest));
+        // Report is private (contains excluded paths), deliberately outside the upload file set.
+        File.WriteAllBytes(SafePaths.Under(staging, "private-report.json"), Json.Bytes(analysis.Report));
+        PackageVerifier.Verify(staging);
+        Directory.Move(staging, destination);
+        return new(destination, Json.FileHash(Path.Combine(destination, "manifest.json")), analysis.Manifest, analysis.Report);
+    }
+}
+
+public static class PackageVerifier
+{
+    public static PatchManifest ReadManifest(string path)
+    {
+        var m = Json.Read<PatchManifest>(path); Validate(m); return m;
+    }
+    public static void Validate(PatchManifest m)
+    {
+        if (m.Schema != "star-seagulls.publisher-draft/1" || m.Product != "client" || m.Build < 1 || m.MinLauncherBuild < 1 || m.Build > Builder.MaxCounter || m.MinLauncherBuild > Builder.MaxCounter) throw new PublisherException("Manifeste non pris en charge.");
+        SafePaths.Version(m.Version); Builder.Hash(m.NotesSha256); Builder.Hash(m.Steam.InventorySha256);
+        if (m.ForgejoRepository != "ssh://git@10.0.0.7:222/forgejo/Star-Seagulls-Game.git") throw new PublisherException("Provenance Forgejo invalide.");
+        SafePaths.Unique(m.Files.Select(f => f.Path)); SafePaths.Unique(m.ManagedHistory.Select(f => f.Path)); SafePaths.Unique(m.Retirements.Select(f => f.Path));
+        foreach (var h in m.ManagedHistory)
+        {
+            if (SafePaths.Excluded(h.Path) != null || h.Usage is not ("solo" or "multiplayer" or "shared") || h.KnownPatchHashes.Count == 0) throw new PublisherException("Historique géré invalide.");
+            if (h.OriginalSha256 != null) Builder.Hash(h.OriginalSha256);
+            foreach (var hash in h.KnownPatchHashes) Builder.Hash(hash);
+        }
+        foreach (var f in m.Files)
+        {
+            Builder.Hash(f.Sha256);
+            var h = m.ManagedHistory.SingleOrDefault(h => h.Path == f.Path);
+            if (f.Size < 0 || f.Download != "payload/" + f.Path || h == null || h.Usage != f.Usage || h.OriginalSha256 != f.OriginalSha256 || !h.KnownPatchHashes.Contains(f.Sha256) ||
+                f.Operation != (f.OriginalSha256 == null ? "add" : "replace")) throw new PublisherException("Fichier/manifeste incohérent.");
+        }
+        foreach (var r in m.Retirements)
+        {
+            var h = m.ManagedHistory.SingleOrDefault(h => h.Path == r.Path);
+            if (h == null || m.Files.Any(f => f.Path == r.Path) || h.OriginalSha256 != r.OriginalSha256 ||
+                r.Operation != (r.OriginalSha256 == null ? "remove-owned-addition" : "restore-original") || !r.AllowedCurrentHashes.SequenceEqual(h.KnownPatchHashes)) throw new PublisherException("Retrait incohérent.");
+        }
+        if (m.ManagedHistory.Count != m.Files.Count + m.Retirements.Count) throw new PublisherException("Historique incomplet.");
+    }
+    public static PatchManifest Verify(string directory)
+    {
+        SafePaths.RejectLinks(directory);
+        var m = ReadManifest(SafePaths.Under(directory, "manifest.json"));
+        foreach (var f in m.Files)
+        {
+            var path = SafePaths.Under(directory, f.Download);
+            if (!File.Exists(path) || new FileInfo(path).Length != f.Size || Json.FileHash(path) != f.Sha256) throw new PublisherException($"Paquet altéré/incomplet : {f.Path}");
+        }
+        if (Json.FileHash(SafePaths.Under(directory, "release-notes.fr.md")) != m.NotesSha256) throw new PublisherException("Notes altérées.");
+        return m;
+    }
+    public static IReadOnlyList<string> PublicFiles(PatchManifest m) => m.Files.Select(f => f.Download).Concat(["release-notes.fr.md", "manifest.json"]).ToList();
+}
+
+// Contract simulator only. The real launcher must journal installation and verify its installed-state record.
+public static class RestorationPolicy
+{
+    public static string Decide(Retirement retirement, string? currentHash, string? backupHash, bool owned)
+    {
+        if (currentHash == null) return retirement.OriginalSha256 == null ? "already-absent" : "conflict";
+        if (currentHash == retirement.OriginalSha256) return "already-original";
+        if (!owned || !retirement.AllowedCurrentHashes.Contains(currentHash)) return "conflict";
+        return retirement.OriginalSha256 == null ? "remove-owned-addition" : backupHash == retirement.OriginalSha256 ? "restore-original" : "missing-compatible-backup";
+    }
+}
