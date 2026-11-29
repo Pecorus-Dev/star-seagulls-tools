@@ -16,8 +16,12 @@ dotnet build publisher/Publisher.Windows/Publisher.Windows.csproj -c Release
 L'exécutable est dépendant du runtime Windows Desktop, pas autonome. Pour produire un dossier de livraison local :
 
 ```powershell
-dotnet publish publisher/Publisher.Windows/Publisher.Windows.csproj -c Release --no-self-contained -o .publisher/app
+./publisher/publish.ps1
 ```
+
+Le script prépare aussi `publisher-tools.json`, avec les chemins locaux de Git et d'OpenSSH détectés sur le poste. Conserver ce fichier avec l'exécutable et ses DLL : l'Explorateur n'hérite pas nécessairement du PATH du terminal ou de Codex. Publisher lance désormais les exécutables par leurs chemins absolus, avec repli sur le PATH et les emplacements d'installation habituels. Il complète uniquement l'environnement du processus Git pour ses outils auxiliaires, sans modifier le PATH utilisateur/système. Les entrées relatives du PATH ne servent pas à chercher Git dans le dossier du jeu. En cas d'outil ou de clone absent, le message distingue les deux situations.
+
+Cette configuration décrit le poste de préparation et ne contient ni clé ni contenu du jeu. Elle n'est pas destinée au launcher des joueurs ou au serveur Web. Si les outils changent d'emplacement et qu'aucune installation habituelle n'est disponible, préparer de nouveau le dossier Publisher avec ce script. Pour livrer dans un nouveau dossier en préservant une instance ouverte : `./publisher/publish.ps1 -OutputDirectory .publisher/app-git-fix`.
 
 Vérification reproductible (aucun service ni jeu lancé, aucune connexion réseau des tests) :
 

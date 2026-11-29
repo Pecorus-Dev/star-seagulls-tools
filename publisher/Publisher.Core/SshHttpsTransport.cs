@@ -22,7 +22,7 @@ public sealed class SshHttpsTransport : IPublicationTransport, IDisposable
     private static string Url(string relative) => Origin + string.Join('/', SafePaths.Relative(relative).Split('/').Select(Uri.EscapeDataString));
     private async Task Command(string command, Stream? input, CancellationToken ct)
     {
-        var info = new ProcessStartInfo("ssh") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var info = new ProcessStartInfo(ExternalTools.ResolveSsh()) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", "-i", sshKey, "coredockerusr@10.0.0.20", command }) info.ArgumentList.Add(arg);
         using var p = Process.Start(info) ?? throw new PublisherException("OpenSSH indisponible.");
         using var registration = ct.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });

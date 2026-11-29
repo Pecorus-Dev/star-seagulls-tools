@@ -14,10 +14,13 @@ public sealed partial class GitSource(string repository)
     [GeneratedRegex("^[0-9a-f]{40,64}$")] private static partial Regex ObjectPattern();
     private Process Start(params string[] args)
     {
-        var info = new ProcessStartInfo("git") { WorkingDirectory = repository, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        if (!Directory.Exists(repository)) throw new PublisherException("Le dossier du clone est introuvable. Sélectionnez le clone local du jeu dans l'étape Sources.");
+        var info = new ProcessStartInfo(ExternalTools.ResolveGit()) { WorkingDirectory = repository, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        ExternalTools.ConfigureGitProcess(info, info.FileName);
         GitEnvironment.PreserveArguments(info);
         foreach (var arg in args) info.ArgumentList.Add(arg);
-        return Process.Start(info) ?? throw new PublisherException("Git indisponible.");
+        try { return Process.Start(info) ?? throw new PublisherException("Git indisponible."); }
+        catch (System.ComponentModel.Win32Exception) { throw new PublisherException("Git a été localisé mais ne peut pas démarrer. Vérifiez que son installation et le dossier du clone sont accessibles."); }
     }
     private byte[] Run(params string[] args)
     {

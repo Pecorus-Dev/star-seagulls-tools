@@ -22,8 +22,9 @@ public sealed partial class GitSource
     {
         if (Origin != expectedOrigin) throw new PublisherException("Le clone ne correspond pas au dépôt Forgejo attendu.");
         // Only remote-tracking refs and a Publisher tag namespace change. No checkout, pull, prune or local branch rewrite.
-        await RunAsync(ct, "-c", "core.sshCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15", "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/publisher/tags/*");
-        var advertised = Encoding.UTF8.GetString(await RunAsync(ct, "-c", "core.sshCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15", "ls-remote", "--refs", "--heads", "--tags", "origin"));
+        var sshSetting = ExternalTools.GitSshSetting;
+        await RunAsync(ct, "-c", sshSetting, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/publisher/tags/*");
+        var advertised = Encoding.UTF8.GetString(await RunAsync(ct, "-c", sshSetting, "ls-remote", "--refs", "--heads", "--tags", "origin"));
         var candidates = new List<RemoteCandidate>();
         foreach (var line in advertised.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -62,6 +63,6 @@ public sealed partial class GitSource
     {
         if (sources.Repository != Repository || Origin != GameOrigin) throw new PublisherException("Sources LFS incompatibles avec ce clone.");
         var baseline = Resolve(sources.BaselineCommit); var candidate = Resolve(sources.CandidateCommit);
-        await RunAsync(ct, "-c", "core.sshCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15", "lfs", "fetch", "origin", baseline, candidate);
+        await RunAsync(ct, "-c", ExternalTools.GitSshSetting, "lfs", "fetch", "origin", baseline, candidate);
     }
 }
