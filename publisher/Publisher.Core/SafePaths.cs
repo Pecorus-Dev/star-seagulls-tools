@@ -38,7 +38,7 @@ public static partial class SafePaths
     public static string? Excluded(string path)
     {
         var parts = path.Split('/'); var name = parts[^1];
-        if (parts.Any(p => p.StartsWith('.') || new[] { "backups", "backup", "saves", "save", "accounts", "database", "databases", "logs", "personal", "node_modules" }.Contains(p, StringComparer.OrdinalIgnoreCase))) return "Métadonnées, données privées ou sauvegardes";
+        if (parts.Any(p => p.StartsWith('.') || new[] { "steamapps", "backups", "backup", "saves", "save", "accounts", "database", "databases", "logs", "personal", "node_modules" }.Contains(p, StringComparer.OrdinalIgnoreCase))) return "Métadonnées, données privées ou sauvegardes";
         if (name.Equals("AGENTS.md", StringComparison.OrdinalIgnoreCase) || name.StartsWith("README", StringComparison.OrdinalIgnoreCase) ||
             new[] { ".bak", ".backup", ".db", ".sqlite", ".log", ".pem", ".key", ".pfx", ".p12" }.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase))) return "Administration, secret ou données personnelles";
         return null;

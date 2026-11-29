@@ -6,6 +6,8 @@ Livrables : application Windows native, moteur indépendant, tests synthétiques
 
 Le [compte rendu de vérification](publisher-validation.md) détaille les 64 contrôles réussis, le parcours du formulaire, la compilation et les limites du contrôle visuel. Le commit de livraison se relève avec `git rev-parse HEAD` dans ce worktree ; il est communiqué dans le message de livraison.
 
+Évolution ultérieure demandée et validée : [parcours guidé avec sauvegarde automatique](publisher-guided-workflow.md), fondé sur ce commit, avec 95 contrôles, actualisation des références Forgejo et détection des métadonnées Steam. Ce document décrit l'état actuel de l'interface ; le compte rendu initial reste l'historique de la première livraison.
+
 ## Passation à Launcher Dev (préparée, non envoyée)
 
 Examiner/adopter ou corriger les schémas draft, l'enveloppe P-256 P1363 et les octets exacts signés. Implémenter le consommateur HTTPS et la chaîne index → manifeste/notes/payload, trust store, compteurs/expiration et limites JSON. Valider l'historique cumulatif/les règles de propriété, restauration, conflit local et rollback transactionnel. La V1 Publisher refuse les suppressions d'originaux, migrations Steam et retours de build ; une évolution exige un contrat coordonné. Le README Launcher 0.1.8 ne prouve pas de consommateur de paquets Web opérationnel.

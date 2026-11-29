@@ -1,6 +1,6 @@
 # Qualification explicite de la référence Steam
 
-La référence privée `baseline/original-2026-11-24` et `.publisher/original-inventory.json` ne prouvent pas le build Steam exact. Aucun build réel n'a été identifié par cette livraison. L'appmanifest du client de test actif peut avoir évolué ; il ne suffit pas.
+La référence privée `baseline/original-2026-11-24` et `.publisher/original-inventory.json` ne prouvent pas le build Steam exact. L'appmanifest conservé dans ReadOnly déclare AppID `212070`, build `26399053`, dépôts `212071` (manifeste `4671880549512631840`) et `212072` (manifeste `2395171073235023620`). Publisher détecte désormais ces champs. Cette identité déclarée reste à qualifier en la reliant aux contenus ; l'appmanifest du client de test actif, qui peut avoir évolué, ne suffit pas non plus.
 
 Procédure proposée, à effectuer sur un emplacement Steam de qualification attribué, sans modifier l'original conservé ni le client de jeu actif :
 

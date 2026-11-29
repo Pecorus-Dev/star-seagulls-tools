@@ -1,149 +1,375 @@
-using System.Security.Cryptography;
+using System.ComponentModel;
+using System.Text;
 
 namespace StarSeagulls.Publisher.Windows;
 
-public sealed class PublisherForm : Form
+public sealed partial class PublisherForm : Form
 {
+    private static readonly string[] StepNames = ["Sources", "Version et contenu", "Vérifications", "Paquet prêt"];
     private readonly Dictionary<string, TextBox> fields = [];
-    private readonly BindingSource rows = new();
-    private readonly TableLayoutPanel inputs = new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
-    private readonly TextBox summary = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
-    private readonly FlowLayoutPanel actions = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-    private readonly Button prepare = new() { Text = "Préparer le paquet", AutoSize = true, Enabled = false };
-    private readonly Button beta = new() { Text = "Publier beta…", AutoSize = true, Enabled = false };
-    private readonly Button stable = new() { Text = "Promouvoir stable…", AutoSize = true, Enabled = false };
-    private readonly Label status = new() { Text = "Sélectionnez des commits figés. Aucune modification du jeu actif.", Dock = DockStyle.Fill, AutoSize = true };
+    private readonly Panel[] pages = new Panel[4];
+    private readonly Button[] crumbs = new Button[4];
+    private readonly FlowLayoutPanel navigation = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+    private readonly FlowLayoutPanel footer = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+    private readonly Panel content = new() { Dock = DockStyle.Fill };
+    private readonly Label heading = new() { AutoSize = true, Dock = DockStyle.Fill, Padding = new(0, 8, 0, 8) };
+    private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill, MaximumSize = new(1300, 0) };
+    private readonly Label saveStatus = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "Préparation enregistrée automatiquement sur ce poste." };
+    private readonly TextBox sourceSummary = ReadOnlyBox();
+    private readonly TextBox summary = ReadOnlyBox();
+    private readonly TextBox packageSummary = ReadOnlyBox();
+    private readonly Button previous = new() { Text = "Précédent", AutoSize = true };
+    private readonly Button next = new() { Text = "Suivant", AutoSize = true };
+    private readonly Button beta = new() { Text = "Publier en beta…", AutoSize = true, Enabled = false };
+    private readonly Button stable = new() { Text = "Promouvoir en stable…", AutoSize = true, Enabled = false };
+    private readonly BindingSource reportRows = new();
+    private readonly BindingList<RuleRow> ruleRows = [];
+    private readonly DataGridView rulesGrid = new() { Dock = DockStyle.Fill, AutoGenerateColumns = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false };
+    private readonly System.Windows.Forms.Timer autosave = new() { Interval = 500 };
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly Builder builder = new();
+    private readonly DraftStore store;
+    private readonly bool smokeTest;
+    private readonly FileStream? profileLease;
+    private PreparationDraft draft = new();
+    private RefreshedSources? refreshed;
+    private SteamIdentity? steam;
     private Builder.Analysis? analysis;
     private string? packageDirectory;
-    private readonly Builder builder = new();
-    private readonly CancellationTokenSource cancellation = new();
+    private string? analysisStamp;
+    private bool loading;
+    private bool ready;
+    private bool busy;
+    private bool viewingSavedPackage;
+    private TextBox? ruleEditor;
+    private Panel? welcome;
 
-    public PublisherForm()
+    public PublisherForm(bool smokeTest = false, string? draftDirectory = null)
     {
-        Text = "Star Seagulls — Build Publisher"; Width = 1200; Height = 920; MinimumSize = new(900, 700); AutoScaleMode = AutoScaleMode.Dpi;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new(12) };
-        layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.AutoSize));
-        var title = new Label { Text = "Préparer → vérifier → beta → recette Launcher → stable", AutoSize = true, Font = new(Font, FontStyle.Bold), Margin = new(0, 0, 0, 12) }; layout.Controls.Add(title);
-        inputs.ColumnStyles.Add(new(SizeType.Absolute, 190)); inputs.ColumnStyles.Add(new(SizeType.Percent, 100)); inputs.ColumnStyles.Add(new(SizeType.Absolute, 45));
-        AddField(inputs, "repository", "Dépôt privé Git", "", "folder");
-        AddField(inputs, "baseline", "Référence Steam Git", "baseline/original-2026-11-24");
-        AddField(inputs, "candidate", "Commit/tag candidat", "");
-        AddField(inputs, "qualification", "Qualification Steam", "", "file");
-        AddField(inputs, "rules", "Classement des fichiers", "", "file");
-        AddField(inputs, "previous", "Manifeste précédent", "", "file");
-        AddField(inputs, "version", "Version cible", "");
-        AddField(inputs, "build", "Build client croissant", "1");
-        AddField(inputs, "launcher", "Build minimal du launcher", "1");
-        AddField(inputs, "notes", "Notes françaises", "", "file");
-        AddField(inputs, "output", "Dossier privé des paquets", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages"), "folder");
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        body.ColumnStyles.Add(new(SizeType.Percent, 48)); body.ColumnStyles.Add(new(SizeType.Percent, 52));
-        var sourcePanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; sourcePanel.Controls.Add(inputs); body.Controls.Add(sourcePanel, 0, 0);
-        var results = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        results.RowStyles.Add(new(SizeType.Percent, 60)); results.RowStyles.Add(new(SizeType.Percent, 40)); body.Controls.Add(results, 1, 0); layout.Controls.Add(body, 0, 1);
-        var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AutoGenerateColumns = true, DataSource = rows, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false, AccessibleName = "Rapport des différences" };
-        results.Controls.Add(grid, 0, 0); results.Controls.Add(summary, 0, 1);
-        Button Button(string text, Func<Task> action) { var button = new Button { Text = text, AutoSize = true }; button.Click += async (_, _) => await Run(action); actions.Controls.Add(button); return button; }
-        Button("Charger une session…", () => { var file = SelectFile(); if (file != null) LoadRequest(Json.Read<BuildRequest>(file)); return Task.CompletedTask; });
-        Button("Enregistrer la session…", () => { using var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "publisher-session.json" }; if (dialog.ShowDialog(this) == DialogResult.OK) File.WriteAllBytes(dialog.FileName, Json.Bytes(Request())); return Task.CompletedTask; });
-        Button("Inventorier la base…", Inventory);
-        Button("Analyser", Analyze);
-        prepare.Click += async (_, _) => await Run(Prepare); actions.Controls.Add(prepare);
-        Button("Ouvrir/vérifier un paquet…", OpenPackage);
-        Button("Exporter le rapport…", () => { if (analysis == null) throw new PublisherException("Analyse requise."); using var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "rapport-prive.json" }; if (dialog.ShowDialog(this) == DialogResult.OK) File.WriteAllBytes(dialog.FileName, Json.Bytes(analysis.Report)); return Task.CompletedTask; });
-        beta.Click += async (_, _) => await Run(() => Publish("beta")); stable.Click += async (_, _) => await Run(() => Publish("stable")); actions.Controls.Add(beta); actions.Controls.Add(stable);
-        layout.Controls.Add(actions, 0, 2); layout.Controls.Add(status, 0, 3); Controls.Add(layout);
-        FormClosing += (_, _) => cancellation.Cancel();
-    }
-    private void AddField(TableLayoutPanel panel, string name, string label, string initial, string? picker = null)
-    {
-        var row = panel.RowCount++; var box = new TextBox { Text = initial, Dock = DockStyle.Fill, AccessibleName = label }; fields[name] = box;
-        panel.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row); panel.Controls.Add(box, 1, row);
-        box.TextChanged += (_, _) => { analysis = null; prepare.Enabled = false; };
-        if (picker == null) return;
-        var button = new Button { Text = "…", AccessibleName = "Parcourir : " + label, Dock = DockStyle.Fill }; button.Click += (_, _) =>
+        this.smokeTest = smokeTest;
+        store = new(draftDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation"));
+        if (!smokeTest) profileLease = store.AcquireOwner();
+        Text = "Star Seagulls — Build Publisher"; Width = 1400; Height = 980; MinimumSize = new(1050, 760); AutoScaleMode = AutoScaleMode.Dpi;
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new(16) };
+        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
+        for (var i = 0; i < 4; i++)
         {
-            if (picker == "file") { var path = SelectFile(); if (path != null) box.Text = path; }
-            else { using var dialog = new FolderBrowserDialog(); if (dialog.ShowDialog(this) == DialogResult.OK) box.Text = dialog.SelectedPath; }
-        }; panel.Controls.Add(button, 2, row);
+            var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
+            button.Click += (_, _) => Navigate(step); crumbs[i] = button; navigation.Controls.Add(button);
+        }
+        layout.Controls.Add(navigation, 0, 0); layout.Controls.Add(heading, 0, 1); layout.Controls.Add(content, 0, 2);
+        pages[0] = SourcesPage(); pages[1] = ContentPage(); pages[2] = ReportPage(); pages[3] = PackagePage();
+        foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
+        previous.Click += (_, _) => { if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); } else Navigate(Math.Max(0, draft.Step - 1)); }; next.Click += async (_, _) => await Run(Advance);
+        footer.Controls.Add(previous); footer.Controls.Add(next);
+        AddButton(footer, "Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? La sauvegarde précédente et les paquets conservés restent sur ce poste.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
+        AddButton(footer, "Importer une session…", ImportSession);
+        AddButton(footer, "Paquets conservés…", OpenPackage);
+        layout.Controls.Add(footer, 0, 3); layout.Controls.Add(status, 0, 4); layout.Controls.Add(saveStatus, 0, 5); Controls.Add(layout);
+        autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
+        ruleRows.ListChanged += (_, _) => Edited(1);
+        rulesGrid.EditingControlShowing += (_, e) =>
+        {
+            if (ruleEditor != null) ruleEditor.TextChanged -= RuleEditorChanged;
+            ruleEditor = e.Control as TextBox;
+            if (ruleEditor != null) ruleEditor.TextChanged += RuleEditorChanged;
+        };
+        rulesGrid.CurrentCellDirtyStateChanged += (_, _) => { if (rulesGrid.IsCurrentCellDirty) rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+        rulesGrid.DataError += (_, e) => { e.ThrowException = false; status.Text = "Choisissez un usage dans la liste du tableau."; };
+        Shown += (_, _) => StartSession();
+        FormClosing += (_, e) =>
+        {
+            if (busy) { cancellation.Cancel(); status.Text = "Arrêt demandé. Attendez la fin de l'opération en cours avant de fermer."; e.Cancel = true; return; }
+            rulesGrid.EndEdit(); autosave.Stop(); if (ready) SaveDraft(); cancellation.Cancel();
+        };
+        FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); profileLease?.Dispose(); };
+        Defaults(); Render();
     }
-    private string? SelectFile(string title = "Sélectionner un fichier") { using var d = new OpenFileDialog { Title = title, Filter = "Tous les fichiers|*.*" }; return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null; }
-    private BuildRequest Request() => new(fields["repository"].Text, fields["baseline"].Text, fields["candidate"].Text, fields["qualification"].Text, fields["rules"].Text,
-        string.IsNullOrWhiteSpace(fields["previous"].Text) ? null : fields["previous"].Text, fields["version"].Text, long.Parse(fields["build"].Text), long.Parse(fields["launcher"].Text), fields["notes"].Text, fields["output"].Text);
-    private void LoadRequest(BuildRequest r)
+    private static TextBox ReadOnlyBox() => new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true };
+    private static TableLayoutPanel Table() { var t = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 }; t.ColumnStyles.Add(new(SizeType.Absolute, 230)); t.ColumnStyles.Add(new(SizeType.Percent, 100)); t.ColumnStyles.Add(new(SizeType.Absolute, 55)); return t; }
+    private static TableLayoutPanel PageLayout() { var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.Percent, 100)); return t; }
+    private static Label Hint(string text) => new() { Text = text, Dock = DockStyle.Top, AutoSize = true, MaximumSize = new(1250, 0), Padding = new(0, 4, 0, 8) };
+    private Button AddButton(Control parent, string text, Func<Task> action)
     {
-        var values = new[] { r.Repository, r.BaselineRef, r.CandidateRef, r.QualificationFile, r.RulesFile, r.PreviousManifest ?? "", r.Version, r.Build.ToString(), r.MinLauncherBuild.ToString(), r.NotesFile, r.OutputRoot };
-        foreach (var pair in fields.Keys.Zip(values)) fields[pair.First].Text = pair.Second;
+        var b = new Button { Text = text, AutoSize = true }; b.Click += async (_, _) => await Run(action); parent.Controls.Add(b); return b;
     }
-    // Automated UI workflow check: no publication, uses the same form actions and bindings as the buttons.
-    internal async Task VerifyFixtureSession(string session)
+    private TextBox Field(TableLayoutPanel table, string name, string label, int earliest, string? picker = null)
     {
-        LoadRequest(Json.Read<BuildRequest>(session)); await Analyze();
-        if (!prepare.Enabled || rows.Count == 0 || analysis == null) throw new PublisherException("Rapport ou état de préparation invalide.");
-        await Prepare();
-        if (packageDirectory == null || !beta.Enabled || !stable.Enabled || prepare.Enabled || string.IsNullOrWhiteSpace(summary.Text)) throw new PublisherException("État d'interface après préparation invalide.");
-        PackageVerifier.Verify(packageDirectory);
+        var row = table.RowCount++; var box = new TextBox { Dock = DockStyle.Fill, AccessibleName = label }; fields[name] = box;
+        table.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row); table.Controls.Add(box, 1, row);
+        box.TextChanged += (_, _) => { if (name == "repository") refreshed = null; if (name == "steamRoot") steam = null; Edited(earliest); };
+        if (picker != null)
+        {
+            var b = new Button { Text = "…", AccessibleName = "Parcourir : " + label, Dock = DockStyle.Fill };
+            b.Click += (_, _) => { if (picker == "folder") { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath; } else { var path = SelectFile(label); if (path != null) box.Text = path; } }; table.Controls.Add(b, 2, row);
+        }
+        return box;
+    }
+    private Panel SourcesPage()
+    {
+        var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
+        top.Controls.Add(Hint("Choisissez le clone local du jeu, actualisez Forgejo, puis sélectionnez le candidat. Les fichiers de votre installation de jeu restent préservés."));
+        var table = Table(); Field(table, "repository", "Clone local du jeu", 0, "folder"); Field(table, "steamRoot", "Copie originale Steam", 0, "folder");
+        var candidate = Field(table, "candidate", "Version Forgejo à préparer", 0); candidate.AutoCompleteMode = AutoCompleteMode.SuggestAppend; candidate.AutoCompleteSource = AutoCompleteSource.CustomSource; top.Controls.Add(table);
+        var advanced = Table(); Field(advanced, "baseline", "Référence originale dans Git", 0); Field(advanced, "qualification", "Attestation Steam qualifiée", 0, "file"); advanced.Visible = false;
+        var details = new LinkLabel { Text = "Réglages de la référence originale", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible;
+        top.Controls.Add(details); top.Controls.Add(advanced); body.Controls.Add(top, 0, 0);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+        AddButton(actions, "Actualiser depuis Forgejo", RefreshForgejo); AddButton(actions, "Détecter le build Steam", DetectSteam);
+        AddButton(actions, "Charger la qualification Steam…", () => { var p = SelectFile("Attestation de qualification Steam"); if (p != null) fields["qualification"].Text = p; return Task.CompletedTask; });
+        AddButton(actions, "Inventorier la référence…", Inventory); body.Controls.Add(actions, 0, 1); body.Controls.Add(sourceSummary, 0, 2); return panel;
+    }
+    private Panel ContentPage()
+    {
+        var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
+        var table = Table(); Field(table, "version", "Version du patch", 1); Field(table, "previous", "Dernière publication (si présente)", 1, "file");
+        fields["previous"].TextChanged += (_, _) => { if (!loading && File.Exists(fields["previous"].Text)) { try { fields["build"].Text = checked(PackageVerifier.ReadManifest(fields["previous"].Text).Build + 1).ToString(); } catch (Exception ex) { status.Text = "Publication précédente à vérifier : " + ex.Message; } } };
+        var notes = Field(table, "notesText", "Notes de cette version", 1); notes.Multiline = true; notes.Height = 95; notes.ScrollBars = ScrollBars.Vertical;
+        var advanced = Table(); Field(advanced, "build", "Numéro de build du patch", 1); Field(advanced, "launcher", "Build minimal du launcher", 1); Field(advanced, "output", "Dossier privé des paquets", 1, "folder"); advanced.Visible = false;
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
+        top.Controls.Add(table); var link = new LinkLabel { Text = "Détails techniques et dossier des paquets", AutoSize = true }; link.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; top.Controls.Add(link); top.Controls.Add(advanced); body.Controls.Add(top, 0, 0);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+        actions.Controls.Add(Hint("Classez chaque différence : multijoueur, Solo, les deux ou à préserver. Une différence « À examiner » bloque la préparation."));
+        AddButton(actions, "Importer un classement…", () => { var path = SelectFile("Classement existant"); if (path != null) SetRules(Json.Read<List<ContentRule>>(path)); Edited(1); return Task.CompletedTask; });
+        AddButton(actions, "Importer des notes…", () => { var path = SelectFile("Notes de version"); if (path != null) fields["notesText"].Text = File.ReadAllText(path); return Task.CompletedTask; }); body.Controls.Add(actions, 0, 1);
+        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45 });
+        rulesGrid.Columns.Add(new DataGridViewComboBoxColumn { DataPropertyName = "Usage", HeaderText = "Usage", DataSource = new[] { new UsageChoice("review", "À examiner"), new("shared", "Client et Solo"), new("multiplayer", "Multijoueur"), new("solo", "Solo"), new("preserve", "Préserver (personnel)"), new("exclude", "Exclure") }, DisplayMember = "Label", ValueMember = "Value", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 25 });
+        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 }); rulesGrid.DataSource = ruleRows; body.Controls.Add(rulesGrid, 0, 2); return panel;
+    }
+    private Panel ReportPage()
+    {
+        var panel = new Panel(); var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; body.RowStyles.Add(new(SizeType.AutoSize)); body.RowStyles.Add(new(SizeType.Percent, 55)); body.RowStyles.Add(new(SizeType.Percent, 45)); panel.Controls.Add(body);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        AddButton(actions, "Vérifier le contenu", Analyze); AddButton(actions, "Exporter le rapport…", ExportReport); body.Controls.Add(actions, 0, 0);
+        body.Controls.Add(new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, DataSource = reportRows, AutoGenerateColumns = true, AllowUserToAddRows = false, RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells, AccessibleName = "Rapport du patch complet" }, 0, 1);
+        body.Controls.Add(summary, 0, 2); return panel;
+    }
+    private Panel PackagePage()
+    {
+        var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
+        body.Controls.Add(Hint("Le paquet préparé conserve son contenu exact. Une publication beta exige sa propre validation, puis une recette via le launcher avant toute promotion stable."), 0, 0);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        beta.Click += async (_, _) => await Run(() => Publish("beta")); stable.Click += async (_, _) => await Run(() => Publish("stable")); actions.Controls.Add(beta); actions.Controls.Add(stable);
+        AddButton(actions, "Ouvrir un paquet conservé…", OpenPackage); body.Controls.Add(actions, 0, 1); body.Controls.Add(packageSummary, 0, 2); return panel;
+    }
+    private void Defaults()
+    {
+        loading = true;
+        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["steamRoot"] = @"W:\StarGameDev\ReadOnly_StarConflict", ["candidate"] = "origin/main", ["baseline"] = "baseline/original-2026-11-24", ["qualification"] = "", ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
+        foreach (var field in values) fields[field.Key].Text = field.Value; loading = false;
+    }
+    private void StartSession()
+    {
+        if (smokeTest) return;
+        if (!store.Exists) { ready = true; return; }
+        welcome = new Panel { Dock = DockStyle.Fill }; var box = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new(16) };
+        box.Controls.Add(Hint("Une préparation est enregistrée sur ce poste. Reprenez vos choix et votre étape ; les contrôles nécessaires seront revérifiés."));
+        AddButton(box, "Reprendre ma préparation", () => { RestoreDraft(store.Load()); DismissWelcome(); return Task.CompletedTask; });
+        AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
+    }
+    private void DismissWelcome() { if (welcome != null) { content.Controls.Remove(welcome); welcome.Dispose(); welcome = null; } ready = true; Render(); }
+    private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); loading = true; draft = new(); viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
+    private void RestoreDraft(DraftData data)
+    {
+        var restored = PreparationDraft.Restore(data);
+        loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null;
+        foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
+        if (data.Sources != null) { fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
+        SetRules(data.Rules); loading = false; status.Text = "Préparation reprise. Actualisez Forgejo et revérifiez les sources avant de poursuivre ; le candidat conservé reste figé.";
+        sourceSummary.Text = status.Text; packageSummary.Text = data.PackageDirectory == null ? "Aucun paquet préparé." : $"Paquet conservé : {data.PackageDirectory}\r\nIl reste distinct du brouillon. Ouvrez-le explicitement pour le vérifier et accéder à ses actions."; Render();
+    }
+    private void Edited(int earliest)
+    {
+        if (loading) return;
+        draft.Changed(earliest); analysis = null; analysisStamp = null; packageDirectory = null;
+        status.Text = "Choix modifiés : les vérifications concernées sont à refaire."; summary.Text = status.Text;
+        if (draft.PackageDirectory != null) packageSummary.Text = $"Ancien paquet conservé : {draft.PackageDirectory}\r\nLe brouillon courant a changé. Aucune publication de cet ancien paquet n'est sélectionnée.";
+        if (ready) { autosave.Stop(); autosave.Start(); saveStatus.Text = "Enregistrement des modifications…"; } Render();
+    }
+    private void SaveDraft()
+    {
+        if (!ready || loading) return;
+        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Rules = Rules(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
+        catch (Exception ex) { saveStatus.Text = "Sauvegarde impossible : " + ex.Message; }
+    }
+    private void RuleEditorChanged(object? sender, EventArgs e) => Edited(1);
+    private void Navigate(int step)
+    {
+        if (busy || welcome != null) return;
+        try { draft.Go(step); viewingSavedPackage = false; SaveDraft(); Render(); } catch (PublisherException ex) { status.Text = ex.Message; }
+    }
+    private void Render()
+    {
+        footer.Enabled = !busy && welcome == null;
+        for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 3 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
+        heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 4 — {StepNames[draft.Step]}";
+        next.Text = draft.Step switch { 0 => "Vérifier les sources et continuer", 1 => "Passer aux vérifications", 2 => "Préparer le paquet", _ => "Paquet préparé" };
+        next.Enabled = !busy && welcome == null && draft.Step < 3 && (draft.Step != 2 || draft.ReportVerified);
+        next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : "Précédent";
+        previous.Enabled = !busy && welcome == null && (draft.Step > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
+        beta.Enabled = stable.Enabled = !busy && packageDirectory != null;
     }
     private async Task Run(Func<Task> action)
     {
-        actions.Enabled = false; inputs.Enabled = false; UseWaitCursor = true; status.Text = "Opération en cours…";
-        try { await action(); status.Text = "Opération terminée. Consultez le rapport et les prérequis."; }
-        catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; MessageBox.Show(this, ex.Message, "Publisher — action bloquée", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { if (!IsDisposed) { actions.Enabled = true; inputs.Enabled = true; UseWaitCursor = false; } }
+        if (busy) return; busy = true; content.Enabled = false; UseWaitCursor = true; Render(); status.Text = "Opération en cours…";
+        try { await action(); if (!status.Text.StartsWith("Bloqué :", StringComparison.Ordinal)) status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
+        catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; if (!smokeTest) MessageBox.Show(this, ex.Message, "Publisher — étape à compléter", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        finally { busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
     }
-    private async Task Inventory()
+    private async Task Advance()
     {
-        var source = new GitSource(fields["repository"].Text); var reference = fields["baseline"].Text;
-        var snapshot = await Task.Run(() => source.Inspect(reference));
-        summary.Text = $"Base : {snapshot.Commit}\r\nInventaire SHA-256 : {snapshot.InventorySha256}\r\n{snapshot.Files.Count} fichiers\r\nNON QUALIFIÉ : l'inventaire seul ne prouve ni le build Steam ni la propreté de la base. Fournir preuves indépendantes et identifiants réels de dépôts.";
-        using var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "baseline-inventory.private.json" };
-        if (dialog.ShowDialog(this) == DialogResult.OK) File.WriteAllBytes(dialog.FileName, Json.Bytes(snapshot));
+        rulesGrid.EndEdit();
+        switch (draft.Step)
+        {
+            case 0: await ValidateSources(); draft.Go(1); break;
+            case 1:
+                if (draft.Sources == null || draft.AvailableThrough < 1) throw new PublisherException("Revenez aux Sources pour les vérifier à nouveau.");
+                SafePaths.Version(fields["version"].Text); Request(); draft.ContentReady(); draft.Go(2); break;
+            case 2: await Prepare(); break;
+        }
+    }
+    private async Task RefreshForgejo()
+    {
+        var repository = fields["repository"].Text; refreshed = null; draft.Changed(0); analysis = null; packageDirectory = null;
+        sourceSummary.Text = "Actualisation Forgejo en cours. Aucune référence distante n'est encore validée pour cette préparation.";
+        try { refreshed = await new GitSource(repository).Refresh(cancellation.Token); }
+        catch { sourceSummary.Text = "Actualisation échouée ou annulée. Les sources ne sont pas validées ; vérifiez l'accès puis recommencez."; throw; }
+        var choices = new AutoCompleteStringCollection(); choices.AddRange(refreshed.Candidates.Select(c => c.Reference).ToArray()); fields["candidate"].AutoCompleteCustomSource = choices;
+        sourceSummary.Text = $"Forgejo actualisé : {refreshed.At.LocalDateTime:g}\r\n{refreshed.Candidates.Count} branches/tags récupérés. Le candidat saisi reste inchangé.\r\n" + string.Join("\r\n", refreshed.Candidates.Take(30).Select(c => c.Reference + " → " + c.Commit[..12]));
+    }
+    private Task DetectSteam()
+    {
+        var identity = SteamDetection.Detect(fields["steamRoot"].Text);
+        if (steam != null && steam.MetadataSha256 != identity.MetadataSha256) Edited(0);
+        steam = identity;
+        sourceSummary.AppendText($"\r\nSteam détecté : AppID {steam.AppId}, build {steam.BuildId}.\r\nIdentité détectée ; qualification des fichiers à contrôler.\r\n" + string.Join("\r\n", steam.DepotManifests.Select(d => $"Dépôt {d.Key} : manifeste {d.Value}"))); return Task.CompletedTask;
+    }
+    private async Task ValidateSources()
+    {
+        if (refreshed == null) throw new PublisherException("Cliquez d'abord sur « Actualiser depuis Forgejo ». En cas d'échec, vérifiez le VPN et l'accès au dépôt privé.");
+        var source = new GitSource(fields["repository"].Text); var baseline = fields["baseline"].Text; var candidate = fields["candidate"].Text;
+        var pins = await Task.Run(() => source.Pin(refreshed, baseline, candidate)); if (steam == null) await DetectSteam();
+        if (!smokeTest) CheckSteamUnchanged();
+        if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1) return;
+        if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); await source.FetchLfs(pins, cancellation.Token); }
+        var paths = await Task.Run(() => source.ChangedPaths(pins.BaselineCommit, pins.CandidateCommit)); var existing = Rules().ToDictionary(r => r.Path, StringComparer.Ordinal);
+        var rules = paths.Union(existing.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(path => SafePaths.Excluded(path) is string reason ? new ContentRule(path, "exclude", reason) : existing.TryGetValue(path, out var rule) ? rule : new ContentRule(path, "review", "")).ToList();
+        loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; SetRules(rules); loading = false;
+        draft.Pin(pins); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
+    }
+    private List<ContentRule> Rules() => ruleRows.Select(r => new ContentRule(r.Path, r.Usage, r.Reason)).ToList();
+    private void SetRules(List<ContentRule> rules)
+    {
+        SafePaths.Unique(rules.Select(r => r.Path));
+        if (rules.Any(r => r.Usage is not ("review" or "shared" or "multiplayer" or "solo" or "preserve" or "exclude"))) throw new PublisherException("Classement incompatible : usage inconnu.");
+        var before = loading; loading = true;
+        try { ruleRows.Clear(); foreach (var rule in rules) ruleRows.Add(new(rule.Path, rule.Usage, rule.Reason)); }
+        finally { loading = before; }
+    }
+    private BuildRequest Request()
+    {
+        if (!long.TryParse(fields["build"].Text, out var build) || !long.TryParse(fields["launcher"].Text, out var launcher)) throw new PublisherException("Les numéros de build doivent être des entiers. Consultez les détails techniques.");
+        var pins = draft.Sources ?? throw new PublisherException("Vérifiez les sources avant de continuer.");
+        var rules = store.Materialize("draft-rules.json", Json.Bytes(Rules().Where(r => r.Usage != "review").ToList())); var notes = store.Materialize("draft-notes.fr.md", Encoding.UTF8.GetBytes(fields["notesText"].Text));
+        return new(pins.Repository, pins.BaselineCommit, pins.CandidateCommit, fields["qualification"].Text, rules, string.IsNullOrWhiteSpace(fields["previous"].Text) ? null : fields["previous"].Text, fields["version"].Text, build, launcher, notes, fields["output"].Text);
+    }
+    private string InputStamp()
+    {
+        string? HashFile(string key) { var path = fields[key].Text; return File.Exists(path) ? Json.FileHash(path) : null; }
+        return Json.Hash(Json.Bytes(new { fields = fields.ToDictionary(p => p.Key, p => p.Value.Text), rules = Rules(), qualification = HashFile("qualification"), previous = HashFile("previous"), steam = steam?.MetadataSha256 }));
     }
     private async Task Analyze()
     {
-        analysis = null; prepare.Enabled = false;
-        var request = Request(); analysis = await Task.Run(() => builder.Analyze(request)); rows.DataSource = analysis.Report.Differences;
-        summary.Text = $"Base : {analysis.Baseline.Commit}\r\nCandidat : {analysis.Candidate.Commit}\r\nPatch complet : {analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\n" +
-            (analysis.Report.Blockers.Count == 0 ? "Préparation locale possible. Publication : contrat commun, confiance, compatibilité et validation du paquet encore requis." : string.Join("\r\n", analysis.Report.Blockers));
-        prepare.Enabled = analysis.Report.Blockers.Count == 0;
+        analysis = null; analysisStamp = null; draft.Changed(2);
+        if (!smokeTest) CheckSteamUnchanged();
+        if (draft.Sources == null || draft.AvailableThrough < 2) throw new PublisherException("Revérifiez les Sources puis la Version avant l'analyse.");
+        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La référence Steam est seulement détectée. À l'étape Sources, chargez son attestation de qualification pour préparer un paquet.");
+        var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
+        if (steam == null || qualification.AppId != steam.AppId || qualification.BuildId != steam.BuildId || !qualification.DepotManifests.OrderBy(d => d.Key).SequenceEqual(steam.DepotManifests.OrderBy(d => d.Key))) throw new PublisherException("La qualification ne correspond pas à l'identité Steam détectée. Revérifiez la référence à l'étape Sources.");
+        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => builder.Analyze(request)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
+        summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {qualification.BuildId}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
+        if (analysis.Report.Blockers.Count == 0) draft.Verified();
     }
     private async Task Prepare()
     {
-        var current = analysis ?? throw new PublisherException("Nouvelle analyse requise."); var output = fields["output"].Text;
-        var package = await Task.Run(() => builder.Prepare(current, output)); packageDirectory = package.Directory; beta.Enabled = stable.Enabled = true;
-        summary.AppendText($"\r\nPaquet préparé : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée."); prepare.Enabled = false;
+        if (!smokeTest) CheckSteamUnchanged();
+        var current = analysis ?? throw new PublisherException("Lancez les vérifications avant de préparer le paquet.");
+        if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
+        var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output)); packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
+        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis.";
+    }
+    private void CheckSteamUnchanged()
+    {
+        if (steam == null || SteamDetection.Detect(fields["steamRoot"].Text).MetadataSha256 != steam.MetadataSha256)
+            throw new PublisherException("Les métadonnées Steam doivent être détectées à nouveau à l'étape Sources.");
+    }
+    private async Task Inventory()
+    {
+        var source = new GitSource(fields["repository"].Text); var reference = fields["baseline"].Text; var snapshot = await Task.Run(() => source.Inspect(reference));
+        sourceSummary.AppendText($"\r\nInventaire : {snapshot.Commit}\r\nSHA-256 : {snapshot.InventorySha256}\r\n{snapshot.Files.Count} fichiers. Cet inventaire seul ne qualifie pas la base Steam.");
+        using var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "baseline-inventory.private.json" }; if (dialog.ShowDialog(this) == DialogResult.OK) File.WriteAllBytes(dialog.FileName, Json.Bytes(snapshot));
+    }
+    private Task ExportReport()
+    {
+        if (analysis == null) throw new PublisherException("Lancez une analyse pour exporter le rapport."); using var d = new SaveFileDialog { Filter = "JSON|*.json", FileName = "rapport-prive.json" }; if (d.ShowDialog(this) == DialogResult.OK) File.WriteAllBytes(d.FileName, Json.Bytes(analysis.Report)); return Task.CompletedTask;
     }
     private async Task OpenPackage()
     {
-        using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) != DialogResult.OK) return;
-        var manifest = await Task.Run(() => PackageVerifier.Verify(d.SelectedPath)); packageDirectory = d.SelectedPath; beta.Enabled = stable.Enabled = true;
-        summary.Text = $"Paquet vérifié : {manifest.Version} / build {manifest.Build}\r\n{Json.FileHash(Path.Combine(packageDirectory, "manifest.json"))}\r\nLa vérification locale ne vaut pas recette Launcher ni publication."; rows.DataSource = manifest.Files;
+        using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) != DialogResult.OK) return; var m = await Task.Run(() => PackageVerifier.Verify(d.SelectedPath)); packageDirectory = d.SelectedPath; viewingSavedPackage = true;
+        packageSummary.Text = $"Paquet conservé ouvert explicitement : {m.Version} / build {m.Build}\r\n{packageDirectory}\r\nManifeste : {Json.FileHash(Path.Combine(packageDirectory, "manifest.json"))}\r\nCe paquet est indépendant du brouillon courant. Aucune publication effectuée.";
     }
-    private async Task Publish(string channel)
+    private string? SelectFile(string title) { using var d = new OpenFileDialog { Title = title, Filter = "Tous les fichiers|*.*" }; return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null; }
+    private Task ImportSession()
     {
-        var directory = packageDirectory ?? throw new PublisherException("Ouvrir un paquet vérifié.");
-        var configPath = SelectFile("Prérequis adoptés et accès privés (PublicationSettings JSON)"); if (configPath == null) return;
-        var config = Json.Read<PublicationSettings>(configPath);
-        var adoption = Json.Read<Adoption>(config.AdoptionFile); var approval = Json.Read<PublicationApproval>(config.ApprovalFile);
-        var acceptance = config.AcceptanceFile == null ? null : Json.Read<Acceptance>(config.AcceptanceFile);
-        var receipt = config.BetaReceiptFile == null ? null : Json.Read<PublicationReceipt>(config.BetaReceiptFile);
-        ProtectKey(config.SigningKeyFile, directory); ProtectKey(config.SshKeyFile, directory);
-        ProtectKey(config.SigningKeyFile, fields["output"].Text); ProtectKey(config.SshKeyFile, fields["output"].Text);
-        var manifest = await Task.Run(() => PackageVerifier.Verify(directory)); var hash = Json.FileHash(Path.Combine(directory, "manifest.json"));
-        if (approval.ManifestSha256 != hash || approval.Channel != channel) throw new PublisherException("Le fichier d'approbation ne vise pas ce paquet/canal.");
-        if (MessageBox.Show(this, $"Publier réellement sur le site Star Seagulls ?\r\nCanal : {channel}\r\nVersion : {manifest.Version} / build {manifest.Build}\r\nManifeste : {hash}\r\nValidation : {approval.ApprovedBy}\r\nLes prérequis documentés doivent être adoptés et prouvés.", "Validation du paquet précis", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        using var key = ECDsa.Create(); key.ImportFromPem(File.ReadAllText(config.SigningKeyFile));
-        using var transport = new SshHttpsTransport(config.SshKeyFile);
-        var result = await new PublicationService().Publish(directory, channel, approval.Revision, DateTimeOffset.UtcNow.AddHours(12), config.ContractFile, adoption, approval, key, transport, acceptance, receipt, cancellation.Token);
-        summary.AppendText($"\r\nAnnonce {result.Channel} confirmée : {result.IndexSha256}");
+        var path = SelectFile("Préparation enregistrée ou ancienne session Publisher"); if (path == null) return Task.CompletedTask; using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+        if (doc.RootElement.TryGetProperty("schema", out _)) RestoreDraft(Json.Read<DraftData>(path)); else LoadRequest(Json.Read<BuildRequest>(path)); return Task.CompletedTask;
     }
-    private static void ProtectKey(string key, string directory)
+    private void LoadRequest(BuildRequest r)
     {
-        var full = Path.GetFullPath(key); SafePaths.RejectLinks(full);
-        var current = Path.GetDirectoryName(full);
-        while (current != null) { if (Directory.Exists(Path.Combine(current, ".git")) || File.Exists(Path.Combine(current, ".git"))) throw new PublisherException("Les clés doivent rester hors de tout dépôt Git."); current = Path.GetDirectoryName(current); }
-        if (Path.GetRelativePath(directory, full) is var relative && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar) && !Path.IsPathRooted(relative)) throw new PublisherException("Clé interdite dans le paquet.");
+        var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile);
+        SafePaths.Unique(importedRules.Select(rule => rule.Path));
+        loading = true; draft = new(); viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null;
+        var values = new Dictionary<string, string> { ["repository"] = r.Repository, ["baseline"] = r.BaselineRef, ["candidate"] = r.CandidateRef, ["qualification"] = r.QualificationFile, ["previous"] = r.PreviousManifest ?? "", ["version"] = r.Version, ["build"] = r.Build.ToString(), ["launcher"] = r.MinLauncherBuild.ToString(), ["notesText"] = importedNotes, ["output"] = r.OutputRoot };
+        try { foreach (var value in values) fields[value.Key].Text = value.Value; SetRules(importedRules); }
+        finally { loading = false; }
+        Render();
+    }
+    internal async Task VerifyFixtureSession(string session)
+    {
+        ready = true; var request = Json.Read<BuildRequest>(session); LoadRequest(request); var q = Json.Read<SteamQualification>(request.QualificationFile);
+        // In-memory source receipts only in this smoke test. Fetch and Steam parsing have separate isolated tests.
+        refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("fixture", new GitSource(request.Repository).Resolve(request.CandidateRef))]); steam = new(q.AppId, q.BuildId, q.DepotManifests, new('a', 64));
+        await Advance(); Render(); if (draft.Step != 1 || draft.Sources == null) throw new Exception("Sources non figées.");
+        var editable = ruleRows.Select((row, index) => new { row, index }).First(r => r.row.Usage != "exclude");
+        var originalReason = editable.row.Reason; rulesGrid.CurrentCell = rulesGrid.Rows[editable.index].Cells[2]; rulesGrid.BeginEdit(false);
+        if (rulesGrid.EditingControl is not TextBox editing) throw new Exception("Éditeur de motif indisponible.");
+        editing.Text = originalReason + " autosave edit"; SaveDraft();
+        if (store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason != editing.Text) throw new Exception("La cellule en cours d'édition n'est pas sauvegardée.");
+        rulesGrid.EndEdit(); editable.row.Reason = originalReason;
+        Navigate(0); Navigate(1); if (draft.Sources == null) throw new Exception("Consultation invalide les sources.");
+        await Advance(); Render(); await Analyze(); Render(); if (!next.Enabled || !draft.ReportVerified || reportRows.Count == 0) throw new Exception("Rapport non lié ou préparation désactivée.");
+        Navigate(0); await Advance(); await Advance(); Render(); if (!draft.ReportVerified || analysis == null) throw new Exception("Retour avec Suivant a invalidé les résultats sans modification.");
+        SaveDraft(); var saved = store.Load(); var pinned = draft.Sources.CandidateCommit;
+        RestoreDraft(saved); if (fields["candidate"].Text != pinned || draft.ReportVerified || beta.Enabled) throw new Exception("Reprise non sûre.");
+        Navigate(0); refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("fixture", pinned)]); steam = new(q.AppId, q.BuildId, q.DepotManifests, new('a', 64));
+        await Advance(); await Advance(); await Analyze(); await Advance(); Render();
+        if (draft.Step != 3 || packageDirectory == null || !beta.Enabled || !stable.Enabled) throw new Exception("État paquet invalide."); PackageVerifier.Verify(packageDirectory);
+        Navigate(1); fields["notesText"].Text += "\r\nChanged draft"; Render();
+        if (draft.ReportVerified || packageDirectory != null || beta.Enabled || draft.PackageDirectory == null) throw new Exception("Ancien paquet encore sélectionné après modification.");
+        var retainedPackage = draft.PackageDirectory; NewDraft();
+        if (draft.Step != 0 || draft.Sources != null || packageDirectory != null || !File.Exists(Path.Combine(retainedPackage, "manifest.json"))) throw new Exception("Nouvelle préparation incorrecte.");
+        var archived = Directory.GetFiles(store.Directory, "preparation.archived-*.json");
+        if (archived.Length == 0 || !archived.Select(Json.Read<DraftData>).Any(d => d.Fields["notesText"].EndsWith("Changed draft", StringComparison.Ordinal))) throw new Exception("Le dernier brouillon n'a pas été archivé.");
     }
 }
 
-public sealed record PublicationSettings(string ContractFile, string AdoptionFile, string ApprovalFile, string SigningKeyFile, string SshKeyFile, string? AcceptanceFile, string? BetaReceiptFile);
+public sealed record UsageChoice(string Value, string Label);
+public sealed class RuleRow(string path, string usage, string reason) : INotifyPropertyChanged
+{
+    public string Path { get; } = path;
+    private string usageValue = usage; private string reasonValue = reason;
+    public string Usage { get => usageValue; set { if (usageValue != value) { usageValue = value; PropertyChanged?.Invoke(this, new(nameof(Usage))); } } }
+    public string Reason { get => reasonValue; set { if (reasonValue != value) { reasonValue = value; PropertyChanged?.Invoke(this, new(nameof(Reason))); } } }
+    public event PropertyChangedEventHandler? PropertyChanged;
+}

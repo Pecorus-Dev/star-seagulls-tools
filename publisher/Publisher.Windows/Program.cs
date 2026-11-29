@@ -8,7 +8,14 @@ internal static class Program
     private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        using var form = new PublisherForm();
+        var isSmoke = args.Contains("--smoke-test");
+        var sessionIndex = Array.IndexOf(args, "--session");
+        var smokeStore = isSmoke && sessionIndex >= 0 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[sessionIndex + 1]))!, "ui-state") : null;
+        var dataIndex = Array.IndexOf(args, "--data-directory");
+        PublisherForm form;
+        try { form = new PublisherForm(isSmoke, smokeStore ?? (dataIndex >= 0 ? args[dataIndex + 1] : null)); }
+        catch (IOException) { MessageBox.Show("Le dossier de préparation est indisponible ou déjà utilisé par une autre instance de Publisher.", "Publisher", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+        using var formLifetime = form;
         var exitCode = 0;
         if (args.Contains("--smoke-test"))
         {
@@ -20,7 +27,7 @@ internal static class Program
                     var session = Array.IndexOf(args, "--session");
                     if (session >= 0) await form.VerifyFixtureSession(args[session + 1]);
                 }
-                catch { exitCode = 1; }
+                catch (Exception ex) { exitCode = 1; if (smokeStore != null) { Directory.CreateDirectory(smokeStore); File.WriteAllText(Path.Combine(smokeStore, "smoke-failure.txt"), ex.ToString()); } }
                 finally { form.Close(); }
             };
         }
