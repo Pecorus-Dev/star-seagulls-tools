@@ -37,6 +37,10 @@ Chaque exécution des tests crée un dossier privé unique `.publisher/tests-{id
 
 Dans l'environnement Codex Windows restreint, le SDK peut tenter d'écrire son état de télémétrie/cache hors du workspace. Le script [verify.ps1](verify.ps1) place cet état sous `.publisher` et désactive l'initialisation de télémétrie/certificat ; il ne modifie aucune configuration partagée. Il désactive seulement l'audit NuGet de restauration pour cette vérification sans packages applicatifs. La restauration normale garde ses options habituelles.
 
+## Mettre à jour la base Steam
+
+Le menu **Préparation → Mettre à jour la base Steam…** ouvre un assistant distinct : examiner une acquisition propre, enregistrer/publier une baseline privée, puis préparer une branche d'adaptation et suivre sa recette. L'import utilise un worktree sparse ; seule l'adaptation matérialise une copie complète de travail. Les validations portent sur le rapport, le commit et l'état testé précis. La qualification est générée automatiquement après contrôles et confirmation humaine de la provenance. Voir le [guide de l'assistant Steam](docs/publisher-steam-maintenance.md) pour les prérequis, la reprise et les limites. Aucun import réel n'est lancé à l'ouverture de l'assistant.
+
 ## Préparer un paquet
 
 ### Connexion aux publications du jeu

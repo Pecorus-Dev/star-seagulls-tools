@@ -151,4 +151,5 @@ Save("ui-session.json", Request(v1, "ui-fixture", 1) with { OutputRoot = Path.Co
 checks += await GuidedWorkflowChecks.Run(root, repo, baseline, v1);
 checks += ExternalToolChecks.Run(root, repo, v1);
 checks += await ForgejoChecks.Run(root, repo, baseline, v1);
+checks += await SteamMaintenanceChecks.Run(root);
 Console.WriteLine($"\n{checks} checks passed. Private fixtures: {root}");

@@ -70,6 +70,7 @@ public sealed partial class PublisherForm : Form
         void PreparationAction(string text, Func<Task> action) { var item = new ToolStripMenuItem(text); item.Click += async (_, _) => await Run(action); preparationMenu.DropDownItems.Add(item); }
         PreparationAction("Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? Le brouillon précédent sera archivé et les paquets conservés.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
         PreparationAction("Importer une préparation enregistrée…", ImportSession);
+        PreparationAction("Mettre à jour la base Steam…", () => { using var assistant = new SteamMaintenanceForm(fields["repository"].Text, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "steam-operations")); assistant.ShowDialog(this); return Task.CompletedTask; });
         PreparationAction("Consulter un paquet déjà créé…", OpenPackage); settingsMenu.Items.Insert(0, preparationMenu);
         layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
@@ -407,7 +408,7 @@ public sealed partial class PublisherForm : Form
     }
     internal async Task VerifyFixtureSession(string session)
     {
-        ready = true; VerifyForgejoControls(); WindowsCredentialChecks.Run(); var request = Json.Read<BuildRequest>(session); LoadRequest(request); var q = Json.Read<SteamQualification>(request.QualificationFile);
+        ready = true; VerifyForgejoControls(); WindowsCredentialChecks.Run(); using (var assistant = new SteamMaintenanceForm("synthetic-fixture", Path.Combine(store.Directory, "steam-operations"))) { assistant.Show(this); assistant.VerifyLayout(store.Directory); assistant.Close(); } var request = Json.Read<BuildRequest>(session); LoadRequest(request); var q = Json.Read<SteamQualification>(request.QualificationFile);
         // In-memory source receipts only in this smoke test. Fetch and Steam parsing have separate isolated tests.
         refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("fixture", new GitSource(request.Repository).Resolve(request.CandidateRef))]); steam = new(q.AppId, q.BuildId, q.DepotManifests, new('a', 64));
         await Advance(); Render(); if (draft.Step != 1 || draft.Sources == null) throw new Exception("Sources non figées.");
