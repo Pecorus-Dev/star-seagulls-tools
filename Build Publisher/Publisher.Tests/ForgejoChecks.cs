@@ -1,0 +1,74 @@
+using System.Net;
+using System.Text;
+using StarSeagulls.Publisher;
+
+internal static class ForgejoChecks
+{
+    private sealed class Replies(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.FromResult(reply(request)); }
+    }
+    private static HttpResponseMessage Ok(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    private static string Release(long id, string tag = "v1", string notes = "source notes", bool draft = false, bool prerelease = false) =>
+        System.Text.Json.JsonSerializer.Serialize(new { id, name = "Fixture", tag_name = tag, body = notes, draft, prerelease, published_at = "2026-01-01T00:00:00Z" });
+    public static async Task<int> Run(string root, string repo, string baseline, string candidate)
+    {
+        var checks = 0;
+        void Check(bool yes, string name) { if (!yes) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS " + name); }
+        async Task Reject(Func<Task> run, string name) { try { await run(); } catch (Exception ex) when (ex is PublisherException or OperationCanceledException) { Check(true, name); return; } throw new Exception("FAIL expected rejection " + name); }
+        var c = new ForgejoConnection("https://forgejo.invalid/", "fixture", "game").Validate();
+        Check(c.Server == "https://forgejo.invalid" && c.CredentialTarget != (c with { Repository = "other" }).CredentialTarget, "credential identity bound to normalized server and repository");
+        await Reject(() => Task.Run(() => new ForgejoConnection("https://user:password@fixture.invalid", "fixture", "game").Validate()), "credential-bearing server URL rejected");
+        await Reject(() => Task.Run(() => new ForgejoConnection("https://fixture.invalid/?access_token=secret", "fixture", "game").Validate()), "query token cannot enter connection settings");
+        var visited = new List<string>();
+        using (var client = new ForgejoClient(c, "fixture-token", new Replies(request =>
+        {
+            Check(request.Headers.Authorization?.ToString() == "token fixture-token" && !request.RequestUri!.Query.Contains("token"), "API authorization travels only in header");
+            var path = request.RequestUri!.PathAndQuery; visited.Add(path);
+            if (path == "/api/v1/version") return Ok("{\"version\":\"15.0.3\"}");
+            if (path == "/api/v1/repos/fixture/game") return Ok(System.Text.Json.JsonSerializer.Serialize(new { full_name = "fixture/game", ssh_url = GitSource.GameOrigin }));
+            if (path.Contains("page=1&")) return Ok("[" + Release(1) + "," + Release(2, draft: true) + "]");
+            if (path.Contains("page=2&")) return Ok("[" + Release(3, "v2-beta", prerelease: true) + "]");
+            if (path.Contains("page=3&")) return Ok("[]");
+            return Ok(Release(1));
+        })))
+        {
+            Check((await client.TestConnection(GitSource.GameOrigin)).Version == "15.0.3", "API identity and exact SSH origin checked");
+            var releases = await client.Releases();
+            Check(releases.Count == 2 && releases.Single(r => r.Id == 3).Prerelease && visited.Any(p => p.Contains("page=3&")), "all pages loaded including short pages and prereleases excluding drafts");
+            await client.EnsureUnchanged(releases.Single(r => r.Id == 1)); Check(true, "unchanged publication accepted");
+        }
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) Check((await client.Releases()).Count == 0, "empty release catalog accepted without automatic selection");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[" + Release(1) + "]")))) await Reject(async () => await client.Releases(), "repeated page never reported as complete");
+        using (var client = new ForgejoClient(c, "", new Replies(r => r.RequestUri!.Query.Contains("page=1&") ? Ok("[" + Release(1) + "]") : new(HttpStatusCode.ServiceUnavailable)))) await Reject(async () => await client.Releases(), "interrupted pagination fails without a partial catalog");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => new(HttpStatusCode.Forbidden)))) await Reject(async () => await client.Releases(), "read access refused gives a blocker");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://other.invalid/") } }))) await Reject(async () => await client.Releases(), "redirect response is rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("broken json")))) await Reject(async () => await client.Releases(), "invalid API JSON rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("{}")))) await Reject(async () => await client.Releases(), "non-list catalog rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) await Reject(async () => await client.TestConnection(GitSource.GameOrigin), "non-object server identity rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[" + Release(1) + "," + Release(1) + "]")))) await Reject(async () => await client.Releases(), "duplicate release identity rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[{}]")))) await Reject(async () => await client.Releases(), "incompatible release schema rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(new string(' ', 4 * 1024 * 1024 + 1))))) await Reject(async () => await client.Releases(), "oversized API body rejected");
+        var selected = new ForgejoRelease(1, "Fixture", "v1", "source notes", DateTimeOffset.Parse("2026-01-01T00:00:00Z"), false);
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(Release(1, notes: "modified"))))) await Reject(() => client.EnsureUnchanged(selected), "changed publication notes require explicit review");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(Release(1, tag: "different"))))) await Reject(() => client.EnsureUnchanged(selected), "publication retargeted to another tag rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(Release(1, draft: true))))) await Reject(() => client.EnsureUnchanged(selected), "publication reverted to draft rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => new(HttpStatusCode.NotFound)))) await Reject(() => client.EnsureUnchanged(selected), "deleted publication rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(r => r.RequestUri!.AbsolutePath.EndsWith("version") ? Ok("{\"version\":\"fixture\"}") : Ok("{\"full_name\":\"fixture/game\",\"ssh_url\":\"ssh://other.invalid/game\"}")))) await Reject(async () => await client.TestConnection(GitSource.GameOrigin), "API cannot select a different Git repository");
+        using (var cancelled = new CancellationTokenSource())
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) { cancelled.Cancel(); await Reject(async () => await client.Releases(cancelled.Token), "cancelled catalog cannot become current"); }
+
+        var source = new GitSource(repo); var selection = new ReleaseSelection(c, selected, null, DateTimeOffset.UtcNow);
+        var refs = new RefreshedSources(repo, DateTimeOffset.UtcNow, [new("refs/publisher/tags/v1", candidate)]);
+        Check(ReleaseBinding.Pin(source, refs, baseline, selection).CandidateCommit == candidate, "publication resolves its exact fetched tag to the pinned commit");
+        await Reject(() => Task.Run(() => ReleaseBinding.Pin(source, refs with { Candidates = [new("refs/remotes/origin/main", candidate)] }, baseline, selection)), "branch reachability alone cannot prove publication tag");
+        await Reject(() => Task.Run(() => ReleaseBinding.Pin(source, refs, baseline, selection with { Commit = baseline })), "moved publication tag cannot change saved candidate");
+        var draft = new PreparationDraft { Release = selection with { Commit = candidate } }; draft.Fields["notesText"] = "my edited notes";
+        var store = new DraftStore(Path.Combine(root, "forgejo-draft")); store.Save(draft.Capture()); var restored = PreparationDraft.Restore(store.Load());
+        Check(restored.Release == draft.Release && restored.Fields["notesText"] == "my edited notes" && restored.AvailableThrough == 0, "release provenance and edited notes resume without trusting prior verification");
+        var legacy = draft.Capture() with { Schema = "star-seagulls.publisher-preparation/1", Release = null };
+        Check(PreparationDraft.Restore(legacy).Release == null && PreparationDraft.Restore(legacy).Fields["notesText"] == "my edited notes", "legacy drafts retain notes and require explicit publication association");
+        Check(!Encoding.UTF8.GetString(Json.Bytes(draft.Capture())).Contains("fixture-token"), "draft contains no API authorization");
+        return checks;
+    }
+}

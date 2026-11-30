@@ -1,0 +1,104 @@
+namespace StarSeagulls.Publisher.Windows;
+
+public sealed partial class PublisherForm
+{
+    private readonly ComboBox releaseList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Publication Forgejo du jeu", DropDownWidth = 1000 };
+    private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
+    private readonly Label notesOrigin = new() { AutoSize = true, MaximumSize = new(900, 0) };
+    private string ConnectionPath => Path.Combine(store.Directory, "forgejo-connection.json");
+    private Task ConfigureForgejo()
+    {
+        using var dialog = new ForgejoSettingsForm(ConnectionPath);
+        if (dialog.ShowDialog(this) == DialogResult.OK) { refreshed = null; Edited(0); sourceSummary.Text = "Connexion mémorisée. Actualisez les publications pour continuer."; }
+        return Task.CompletedTask;
+    }
+    private ForgejoClient ConnectForgejo(out ForgejoConnection connection)
+    {
+        if (!File.Exists(ConnectionPath)) throw new PublisherException("Ouvrez « Connexion Forgejo… » pour configurer et tester l'accès aux publications du jeu.");
+        connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
+        var token = WindowsCredentials.Read(connection.CredentialTarget) ?? throw new PublisherException("L'accès mémorisé est absent. Configurez de nouveau la connexion Forgejo.");
+        return new(connection, token);
+    }
+    private static string ReleaseDescription(ForgejoRelease release) => $"{release.Title}\r\nTag : {release.Tag} — {release.PublishedAt.LocalDateTime:g}" +
+        (release.Prerelease ? " — préversion Forgejo (canal du paquet indépendant)" : "") + "\r\n\r\n" + release.Notes;
+    private void SelectRelease()
+    {
+        if (releaseList.SelectedItem is not ForgejoRelease release) return;
+        releasePreview.Text = ReleaseDescription(release);
+        if (loading) return;
+        var connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
+        if (draft.Release is { } same && same.Connection == connection && same.Release.Fingerprint == release.Fingerprint) return;
+        var notes = fields["notesText"].Text; var replace = string.IsNullOrWhiteSpace(notes) || notes == draft.Release?.Release.Notes;
+        if (!replace)
+        {
+            var answer = smokeTest ? DialogResult.No : MessageBox.Show(this, "Des notes personnalisées sont présentes.\r\nOui : reprendre les notes de la publication choisie.\r\nNon : conserver vos notes.\r\nAnnuler : garder la sélection précédente.", "Notes du paquet", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel)
+            {
+                loading = true; releaseList.SelectedItem = releaseList.Items.Cast<ForgejoRelease>().FirstOrDefault(r => r.Fingerprint == draft.Release?.Release.Fingerprint); loading = false;
+                releasePreview.Text = draft.Release == null ? "Aucune publication confirmée." : ReleaseDescription(draft.Release.Release); return;
+            }
+            replace = answer == DialogResult.Yes;
+        }
+        draft.Release = new(connection, release, null, DateTimeOffset.UtcNow);
+        loading = true; fields["candidate"].Clear(); if (replace) fields["notesText"].Text = release.Notes; loading = false;
+        UpdateNotesOrigin(); Edited(0); SaveDraft();
+    }
+    private void UpdateNotesOrigin() => notesOrigin.Text = draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :
+        "Source des notes : " + draft.Release.Release.Tag + (fields["notesText"].Text == draft.Release.Release.Notes ? " — texte Forgejo" : " — notes du paquet personnalisées/conservées");
+    private async Task ReconfirmRelease()
+    {
+        if (releaseList.SelectedItem is not ForgejoRelease chosen || draft.Release is not { } previousSelection || previousSelection.Release.Fingerprint != chosen.Fingerprint)
+            throw new PublisherException("Actualisez et choisissez d'abord une publication à revoir.");
+        using var client = ConnectForgejo(out var connection);
+        if (connection != previousSelection.Connection) throw new PublisherException("La connexion a changé. Actualisez les publications.");
+        await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(chosen, cancellation.Token);
+        var source = new GitSource(fields["repository"].Text); var fresh = await source.Refresh(cancellation.Token);
+        var reviewed = previousSelection with { Commit = null, SelectedAt = DateTimeOffset.UtcNow };
+        var pins = ReleaseBinding.Pin(source, fresh, fields["baseline"].Text, reviewed);
+        if (MessageBox.Show(this, $"Confirmer de nouveau {chosen.Tag} ?\r\nAncien commit : {previousSelection.Commit ?? "non confirmé"}\r\nCommit actuel : {pins.CandidateCommit}\r\nLes vérifications seront à refaire. Vos notes sont conservées.", "Revue de la sélection", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        draft.Release = reviewed with { Commit = pins.CandidateCommit }; refreshed = fresh;
+        loading = true; fields["candidate"].Text = pins.CandidateCommit; loading = false; Edited(0);
+    }
+    private Task ReuseReleaseNotes()
+    {
+        var release = draft.Release?.Release ?? throw new PublisherException("Choisissez d'abord une publication dans Sources.");
+        if (fields["notesText"].Text != release.Notes && MessageBox.Show(this, "Remplacer les notes du paquet par les notes Forgejo de " + release.Tag + " ?", "Reprendre les notes", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return Task.CompletedTask;
+        fields["notesText"].Text = release.Notes; UpdateNotesOrigin(); return Task.CompletedTask;
+    }
+    private async Task RecheckRelease()
+    {
+        var selection = draft.Release ?? throw new PublisherException("Associez une publication Forgejo avant de préparer ce brouillon.");
+        var pins = draft.Sources ?? throw new PublisherException("Vérifiez les sources.");
+        try
+        {
+            using var client = ConnectForgejo(out var connection);
+            if (selection.Connection != connection || selection.Commit != pins.CandidateCommit) throw new PublisherException("La provenance a changé. Revérifiez les sources.");
+            await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
+            var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token);
+            ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
+        }
+        catch { refreshed = null; Edited(0); throw; }
+    }
+    private void VerifyForgejoControls()
+    {
+        // Synthetic settings only, in the isolated smoke profile. No API calls, no production authorization.
+        var c = new ForgejoConnection("https://forgejo.invalid", "fixture", "game");
+        Directory.CreateDirectory(store.Directory); File.WriteAllBytes(ConnectionPath, Json.Bytes(c));
+        fields["notesText"].Clear();
+        var first = new ForgejoRelease(1, "Première fixture", "v1", "Notes source", DateTimeOffset.UtcNow, false);
+        var second = first with { Id = 2, Tag = "v2-beta", Notes = "Autres notes", Prerelease = true };
+        releaseList.Items.AddRange([first, second]); releaseList.SelectedItem = first;
+        if (draft.Release?.Release != first || fields["notesText"].Text != first.Notes || !releasePreview.Text.Contains(first.Tag) || !releaseList.Text.Contains(first.Tag)) throw new Exception("Sélection et préremplissage Forgejo incorrects.");
+        PerformLayout(); using (var picture = new Bitmap(Width, Height)) { DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "forgejo-selection.fixture.png")); }
+        using (var dialog = new ForgejoSettingsForm(ConnectionPath))
+        {
+            dialog.Show(this); dialog.PerformLayout(); dialog.Refresh(); using var picture = new Bitmap(dialog.Width, dialog.Height); dialog.DrawToBitmap(picture, new(0, 0, dialog.Width, dialog.Height)); picture.Save(Path.Combine(store.Directory, "forgejo-settings.fixture.png")); dialog.Close();
+        }
+        fields["notesText"].Text = "Mes corrections"; releaseList.SelectedItem = second;
+        if (fields["notesText"].Text != "Mes corrections" || draft.Release?.Release != second || !notesOrigin.Text.Contains("personnalisées")) throw new Exception("Notes locales écrasées ou provenance absente.");
+        SaveDraft(); var saved = store.Load(); RestoreDraft(saved);
+        if (draft.Release?.Release != second || fields["notesText"].Text != "Mes corrections" || draft.AvailableThrough != 0 || !releasePreview.Text.Contains("revérifier")) throw new Exception("Reprise Forgejo non sûre.");
+        RestoreDraft(saved with { Schema = "star-seagulls.publisher-preparation/1", Release = null });
+        if (fields["notesText"].Text != "Mes corrections" || !releasePreview.Text.Contains("Ancienne préparation")) throw new Exception("Migration de l'ancien brouillon incorrecte.");
+    }
+}
