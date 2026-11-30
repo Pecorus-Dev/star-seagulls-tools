@@ -4,7 +4,7 @@
 
 ## Objets et chaîne de confiance proposés
 
-Les [types C#](../publisher/Publisher.Core/Models.cs), les [schémas machine](publisher-schemas/distribution.schema.json) et les validateurs du moteur forment une proposition revue conjointement avant adoption. JSON UTF-8, noms camelCase, entiers de build/révision positifs, SHA-256 hexadécimaux minuscules. Les octets exacts stockés sont signés ; aucun tri JSON ou réencodage chez le vérificateur. Le parser du Launcher devra refuser les clés dupliquées, champs inconnus, tailles excessives et dépassements numériques. Le Publisher charge des documents locaux de confiance ; son parseur strict refuse les champs inconnus mais ne constitue pas un parseur de métadonnées réseau complet pour le joueur.
+Les [types C#](../Publisher.Core/Models.cs), les [schémas machine](publisher-schemas/distribution.schema.json) et les validateurs du moteur forment une proposition revue conjointement avant adoption. JSON UTF-8, noms camelCase, entiers de build/révision positifs, SHA-256 hexadécimaux minuscules. Les octets exacts stockés sont signés ; aucun tri JSON ou réencodage chez le vérificateur. Le parser du Launcher devra refuser les clés dupliquées, champs inconnus, tailles excessives et dépassements numériques. Le Publisher charge des documents locaux de confiance ; son parseur strict refuse les champs inconnus mais ne constitue pas un parseur de métadonnées réseau complet pour le joueur.
 
 | Objet | Emplacement et rôle |
 | --- | --- |

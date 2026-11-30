@@ -2,7 +2,7 @@
 
 Développement local démarré après autorisation explicite du mainteneur, plan canonique lu via Pages le 29 novembre 2026. Base Tools : `04a7b329a015c159c74df95db1b38478ee2c23c3`. Branche : `agent/publisher/build-publisher`. Worktree attribué : `W:\Codex_StarSeagulls_Tools\worktrees\build-publisher`. Un seul écrivain, aucun autre worktree modifié. Les travaux `tools-repository-reference`, traduction et règles partagées sont préservés.
 
-Livrables : application Windows native, moteur indépendant, tests synthétiques privés, transport SSH/HTTPS conditionné, proposition de contrat et méthode de qualification Steam. Voir [instructions](../publisher/README.md), [contrat draft](publisher-contract-draft.md), [qualification](publisher-steam-qualification.md). Les fichiers de référence Web ont été lus depuis leur copie locale ; cette lecture n'atteste pas de leur déploiement actuel.
+Livrables : application Windows native, moteur indépendant, tests synthétiques privés, transport SSH/HTTPS conditionné, proposition de contrat et méthode de qualification Steam. Voir [instructions](../README.md), [contrat draft](publisher-contract-draft.md), [qualification](publisher-steam-qualification.md). Les fichiers de référence Web ont été lus depuis leur copie locale ; cette lecture n'atteste pas de leur déploiement actuel.
 
 Le [compte rendu de vérification](publisher-validation.md) détaille les 64 contrôles réussis, le parcours du formulaire, la compilation et les limites du contrôle visuel. Le commit de livraison se relève avec `git rev-parse HEAD` dans ce worktree ; il est communiqué dans le message de livraison.
 
