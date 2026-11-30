@@ -136,8 +136,7 @@ public sealed class ForgejoClient : IDisposable
         using var version = await Get("version", ct); using var repo = await Get(connection.RepoPath, ct);
         if (version.RootElement.ValueKind != JsonValueKind.Object || repo.RootElement.ValueKind != JsonValueKind.Object) throw new PublisherException("Identité Forgejo incompatible.");
         var fullName = Text(repo.RootElement, "full_name"); var ssh = Text(repo.RootElement, "ssh_url");
-        if (!string.Equals(fullName, connection.Owner + "/" + connection.Repository, StringComparison.OrdinalIgnoreCase) || ssh != expectedSshOrigin)
-            throw new PublisherException("Le dépôt de l'API ne correspond pas à l'origin SSH attendu du jeu.");
+        SshRepositoryIdentity.Verify(connection, fullName, ssh, expectedSshOrigin);
         return new(Text(version.RootElement, "version"), fullName, ssh);
     }
     private static ForgejoRelease? ParseRelease(JsonElement e)
@@ -175,6 +174,13 @@ public sealed class ForgejoClient : IDisposable
         var current = ParseRelease(doc.RootElement);
         if (current == null || current.Fingerprint != selected.Fingerprint)
             throw new PublisherException("La publication a changé ou est devenue un brouillon. Actualisez et confirmez explicitement votre choix.");
+    }
+    public async Task EnsureTagCommit(ForgejoRelease release, string expectedCommit, CancellationToken ct = default)
+    {
+        using var doc = await Get(connection.RepoPath + "/tags/" + Uri.EscapeDataString(release.Tag), ct);
+        var tag = doc.RootElement;
+        if (tag.ValueKind != JsonValueKind.Object || Text(tag, "name") != release.Tag || !tag.TryGetProperty("commit", out var commit) || commit.ValueKind != JsonValueKind.Object || Text(commit, "sha") != expectedCommit)
+            throw new PublisherException("Le commit du tag annoncé par l'API diffère de celui récupéré par Git. Actualisez et revoyez la sélection avant de préparer le paquet.");
     }
     public void Dispose() => http.Dispose();
 }

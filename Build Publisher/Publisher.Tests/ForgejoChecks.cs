@@ -16,7 +16,21 @@ internal static class ForgejoChecks
         var checks = 0;
         void Check(bool yes, string name) { if (!yes) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS " + name); }
         async Task Reject(Func<Task> run, string name) { try { await run(); } catch (Exception ex) when (ex is PublisherException or OperationCanceledException) { Check(true, name); return; } throw new Exception("FAIL expected rejection " + name); }
+        const string fixtureOrigin = "ssh://git@forgejo.invalid:222/fixture/game.git";
         var c = new ForgejoConnection("https://forgejo.invalid/", "fixture", "game").Validate();
+        SshRepositoryIdentity.Verify(c, "fixture/game", "git@forgejo.invalid:fixture/game.git", fixtureOrigin);
+        Check(true, "SCP-style advertised URL accepted on known API server despite external SSH port");
+        SshRepositoryIdentity.Verify(c, "fixture/game", "ssh://git@container.invalid:22/fixture/game.git", fixtureOrigin);
+        Check(true, "internal SSH route metadata accepted only with known API host and matching repository");
+        Check(SshRepositoryIdentity.Parse("git@forgejo.invalid:fixture/game.git") == SshRepositoryIdentity.Parse("ssh://git@FORGEJO.invalid:22/fixture/game"), "equivalent SSH URL forms normalize to one identity");
+        await Reject(() => Task.Run(() => SshRepositoryIdentity.Verify(c, "fixture/other", fixtureOrigin, fixtureOrigin)), "API repository name must match both selection and expected game");
+        await Reject(() => Task.Run(() => SshRepositoryIdentity.Verify(c, "fixture/game", "git@forgejo.invalid:fixture/other.git", fixtureOrigin)), "same API host cannot excuse another advertised repository");
+        await Reject(() => Task.Run(() => SshRepositoryIdentity.Verify(c with { Server = "https://unrelated.invalid" }, "fixture/game", "git@another.invalid:fixture/game.git", fixtureOrigin)), "unknown API and SSH host combination rejected");
+        await Reject(() => Task.Run(() => SshRepositoryIdentity.Verify(c, "fixture/game", "ssh://root@forgejo.invalid:222/fixture/game.git", fixtureOrigin)), "different SSH user rejected");
+        var tagged = new ForgejoRelease(8, "Fixture", "v1", "", DateTimeOffset.UtcNow, false);
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("{\"name\":\"v1\",\"commit\":{\"sha\":\"" + candidate + "\"}}")))) { await client.EnsureTagCommit(tagged, candidate); Check(true, "API tag commit matches exact Git content"); }
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("{\"name\":\"v1\",\"commit\":{\"sha\":\"" + baseline + "\"}}")))) await Reject(() => client.EnsureTagCommit(tagged, candidate), "API Git commit disagreement blocks preparation");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("{\"name\":\"other-tag\",\"commit\":{\"sha\":\"" + candidate + "\"}}")))) await Reject(() => client.EnsureTagCommit(tagged, candidate), "API cannot substitute another tag with the same commit");
         Check(ForgejoConnection.FromAddress("192.168.50.10:3000", "fixture", "game").Server == "http://192.168.50.10:3000", "local host and port accepted without protocol and displayed as HTTP");
         Check(ForgejoConnection.FromAddress("forgejo.invalid", "fixture", "game").Server == "https://forgejo.invalid", "public hostname without protocol defaults to HTTPS");
         var pasted = ForgejoConnection.FromAddress("https://forgejo.invalid/base/team/game/releases/tag/v1", "other", "other");
@@ -42,14 +56,14 @@ internal static class ForgejoChecks
             Check(request.Headers.Authorization?.ToString() == "token fixture-token" && !request.RequestUri!.Query.Contains("token"), "API authorization travels only in header");
             var path = request.RequestUri!.PathAndQuery; visited.Add(path);
             if (path == "/api/v1/version") return Ok("{\"version\":\"15.0.3\"}");
-            if (path == "/api/v1/repos/fixture/game") return Ok(System.Text.Json.JsonSerializer.Serialize(new { full_name = "fixture/game", ssh_url = GitSource.GameOrigin }));
+            if (path == "/api/v1/repos/fixture/game") return Ok(System.Text.Json.JsonSerializer.Serialize(new { full_name = "fixture/game", ssh_url = fixtureOrigin }));
             if (path.Contains("page=1&")) return Ok("[" + Release(1) + "," + Release(2, draft: true) + "]");
             if (path.Contains("page=2&")) return Ok("[" + Release(3, "v2-beta", prerelease: true) + "]");
             if (path.Contains("page=3&")) return Ok("[]");
             return Ok(Release(1));
         })))
         {
-            Check((await client.TestConnection(GitSource.GameOrigin)).Version == "15.0.3", "API identity and exact SSH origin checked");
+            Check((await client.TestConnection(fixtureOrigin)).Version == "15.0.3", "API identity and exact SSH origin checked");
             var releases = await client.Releases();
             Check(releases.Count == 2 && releases.Single(r => r.Id == 3).Prerelease && visited.Any(p => p.Contains("page=3&")), "all pages loaded including short pages and prereleases excluding drafts");
             await client.EnsureUnchanged(releases.Single(r => r.Id == 1)); Check(true, "unchanged publication accepted");
@@ -61,7 +75,7 @@ internal static class ForgejoChecks
         using (var client = new ForgejoClient(c, "", new Replies(_ => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://other.invalid/") } }))) await Reject(async () => await client.Releases(), "redirect response is rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("broken json")))) await Reject(async () => await client.Releases(), "invalid API JSON rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("{}")))) await Reject(async () => await client.Releases(), "non-list catalog rejected");
-        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) await Reject(async () => await client.TestConnection(GitSource.GameOrigin), "non-object server identity rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) await Reject(async () => await client.TestConnection(fixtureOrigin), "non-object server identity rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[" + Release(1) + "," + Release(1) + "]")))) await Reject(async () => await client.Releases(), "duplicate release identity rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[{}]")))) await Reject(async () => await client.Releases(), "incompatible release schema rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(new string(' ', 4 * 1024 * 1024 + 1))))) await Reject(async () => await client.Releases(), "oversized API body rejected");
@@ -70,7 +84,7 @@ internal static class ForgejoChecks
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(Release(1, tag: "different"))))) await Reject(() => client.EnsureUnchanged(selected), "publication retargeted to another tag rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok(Release(1, draft: true))))) await Reject(() => client.EnsureUnchanged(selected), "publication reverted to draft rejected");
         using (var client = new ForgejoClient(c, "", new Replies(_ => new(HttpStatusCode.NotFound)))) await Reject(() => client.EnsureUnchanged(selected), "deleted publication rejected");
-        using (var client = new ForgejoClient(c, "", new Replies(r => r.RequestUri!.AbsolutePath.EndsWith("version") ? Ok("{\"version\":\"fixture\"}") : Ok("{\"full_name\":\"fixture/game\",\"ssh_url\":\"ssh://other.invalid/game\"}")))) await Reject(async () => await client.TestConnection(GitSource.GameOrigin), "API cannot select a different Git repository");
+        using (var client = new ForgejoClient(c, "", new Replies(r => r.RequestUri!.AbsolutePath.EndsWith("version") ? Ok("{\"version\":\"fixture\"}") : Ok("{\"full_name\":\"fixture/game\",\"ssh_url\":\"ssh://other.invalid/game\"}")))) await Reject(async () => await client.TestConnection(fixtureOrigin), "API cannot select a different Git repository");
         using (var cancelled = new CancellationTokenSource())
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) { cancelled.Cancel(); await Reject(async () => await client.Releases(cancelled.Token), "cancelled catalog cannot become current"); }
 

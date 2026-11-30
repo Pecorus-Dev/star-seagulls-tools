@@ -293,6 +293,7 @@ public sealed partial class PublisherForm : Form
             await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
             refreshed = await source.Refresh(cancellation.Token);
             pins = await Task.Run(() => ReleaseBinding.Pin(source, refreshed, baseline, selection));
+            await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
             draft.Release = selection with { Commit = pins.CandidateCommit };
         }
         if (steam == null) await DetectSteam();

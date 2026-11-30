@@ -74,6 +74,7 @@ public sealed partial class PublisherForm
         var source = new GitSource(fields["repository"].Text); var fresh = await source.Refresh(cancellation.Token);
         var reviewed = previousSelection with { Commit = null, SelectedAt = DateTimeOffset.UtcNow };
         var pins = ReleaseBinding.Pin(source, fresh, fields["baseline"].Text, reviewed);
+        await client.EnsureTagCommit(chosen, pins.CandidateCommit, cancellation.Token);
         if (MessageBox.Show(this, $"Confirmer de nouveau {chosen.Tag} ?\r\nAncien commit : {previousSelection.Commit ?? "non confirmé"}\r\nCommit actuel : {pins.CandidateCommit}\r\nLes vérifications seront à refaire. Vos notes sont conservées.", "Revue de la sélection", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         draft.Release = reviewed with { Commit = pins.CandidateCommit }; refreshed = fresh;
         loading = true; fields["candidate"].Text = pins.CandidateCommit; loading = false; Edited(0);
@@ -95,6 +96,7 @@ public sealed partial class PublisherForm
             await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
             var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token);
             ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
+            await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
         }
         catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); throw; }
     }
