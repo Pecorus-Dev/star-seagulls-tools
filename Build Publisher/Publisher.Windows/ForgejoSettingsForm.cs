@@ -8,6 +8,7 @@ internal sealed class ForgejoSettingsForm : Form
     private readonly TextBox token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "Jeton de lecture ; vide pour réutiliser l'accès mémorisé de cette cible" };
     private readonly Label result = new() { AutoSize = true, MaximumSize = new(650, 0) };
     private readonly string settingsPath;
+    internal bool AccessForgotten { get; private set; }
     public ForgejoSettingsForm(string settingsPath)
     {
         this.settingsPath = settingsPath; Text = "Connexion Forgejo du jeu"; Width = 840; Height = 600; MinimumSize = new(760, 560); StartPosition = FormStartPosition.CenterParent;
@@ -37,7 +38,7 @@ internal sealed class ForgejoSettingsForm : Form
             catch (Exception ex) { result.Text = ex is PublisherException ? ex.Message : "Configuration impossible. Vérifiez les champs et le stockage local."; }
             finally { if (!IsDisposed) table.Enabled = true; }
         };
-        forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); token.Clear(); result.Text = "Accès oublié pour cette cible. Une nouvelle autorisation sera demandée."; } catch (PublisherException ex) { result.Text = ex.Message; } };
+        forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); AccessForgotten = true; token.Clear(); result.Text = "Accès oublié pour cette cible. Une nouvelle autorisation sera demandée."; } catch (PublisherException ex) { result.Text = ex.Message; } };
         close.Click += (_, _) => Close(); buttons.Controls.AddRange([test, forget, close]);
         table.Controls.Add(buttons, 0, 5); table.SetColumnSpan(buttons, 2); table.Controls.Add(result, 0, 6); table.SetColumnSpan(result, 2); Controls.Add(table);
         if (File.Exists(settingsPath)) { var c = Json.Read<ForgejoConnection>(settingsPath).Validate(); server.Text = c.Server; owner.Text = c.Owner; repository.Text = c.Repository; }

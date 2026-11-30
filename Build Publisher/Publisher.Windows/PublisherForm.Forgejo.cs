@@ -2,6 +2,10 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
+    private readonly ToolStripMenuItem forgejoSettingsItem = new("&Forgejo…");
+    private readonly Label connectionStatus = new() { AutoSize = true, Padding = new(0, 3, 8, 3) };
+    private readonly LinkLabel connectionSettingsLink = new() { Text = "Configurer…", AutoSize = true, Padding = new(0, 3, 0, 3), AccessibleName = "Ouvrir les paramètres de connexion Forgejo" };
+    private string? verifiedConnectionTarget;
     private readonly ComboBox releaseList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Publication Forgejo du jeu", DropDownWidth = 1000 };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
     private readonly Label notesOrigin = new() { AutoSize = true, MaximumSize = new(900, 0) };
@@ -9,12 +13,27 @@ public sealed partial class PublisherForm
     private Task ConfigureForgejo()
     {
         using var dialog = new ForgejoSettingsForm(ConnectionPath);
-        if (dialog.ShowDialog(this) == DialogResult.OK) { refreshed = null; Edited(0); sourceSummary.Text = "Connexion mémorisée. Actualisez les publications pour continuer."; }
+        var result = dialog.ShowDialog(this);
+        if (result == DialogResult.OK || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = result == DialogResult.OK ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = result == DialogResult.OK ? "Connexion mémorisée. Actualisez les publications pour continuer." : "Accès oublié. Configurez la connexion avant de poursuivre."; }
+        UpdateConnectionStatus();
         return Task.CompletedTask;
+    }
+    private void UpdateConnectionStatus()
+    {
+        connectionStatus.Text = "Connexion à configurer"; connectionSettingsLink.Text = "Configurer…";
+        try
+        {
+            if (!File.Exists(ConnectionPath)) return;
+            var connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
+            if (WindowsCredentials.Read(connection.CredentialTarget) == null) return;
+            connectionStatus.Text = verifiedConnectionTarget == connection.CredentialTarget ? "Forgejo connecté" : "Forgejo : accès mémorisé — à vérifier";
+            connectionSettingsLink.Text = "Paramètres…";
+        }
+        catch { connectionStatus.Text = "Connexion à vérifier dans les paramètres"; }
     }
     private ForgejoClient ConnectForgejo(out ForgejoConnection connection)
     {
-        if (!File.Exists(ConnectionPath)) throw new PublisherException("Ouvrez « Connexion Forgejo… » pour configurer et tester l'accès aux publications du jeu.");
+        if (!File.Exists(ConnectionPath)) throw new PublisherException("Ouvrez Paramètres → Connexions → Forgejo pour configurer l'accès aux publications du jeu.");
         connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
         var token = WindowsCredentials.Read(connection.CredentialTarget) ?? throw new PublisherException("L'accès mémorisé est absent. Configurez de nouveau la connexion Forgejo.");
         return new(connection, token);
@@ -77,7 +96,7 @@ public sealed partial class PublisherForm
             var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token);
             ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
         }
-        catch { refreshed = null; Edited(0); throw; }
+        catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); throw; }
     }
     private void VerifyForgejoControls()
     {

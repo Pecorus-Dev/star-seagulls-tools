@@ -4,6 +4,8 @@ Plan [Publisher — améliorations du workflow](https://chatgpt.com/space/page_3
 
 ## Fonctionnement livré
 
+Évolution de l'interface demandée ensuite par le mainteneur : les réglages de connexion sont accessibles dans le menu global **Paramètres → Connexions → Forgejo…**. L'étape Sources garde l'état de connexion, un raccourci vers les paramètres et les commandes de sélection des publications. Une autorisation mémorisée n'est pas présentée comme une connexion fraîchement vérifiée. L'oubli de l'accès invalide les sources après fermeture de la fenêtre de paramètres.
+
 - Réglages de connexion séparés du brouillon et autorisation persistée via Windows Generic Credentials (`CredWriteW`, persistance pour le compte Windows courant). Cible propre à l'adresse normalisée, au propriétaire et au dépôt ; lecture, test et oubli disponibles. Aucun fichier de repli contenant le jeton.
 - Lecteur de l'API Forgejo : contrôle de version et de l'identité du dépôt (`full_name`, `ssh_url` attendu), lecture de toutes les pages jusqu'à une page vide, exclusion des brouillons et maintien des préversions publiées. Réponses bornées, répétition de page et identités dupliquées refusées. Seules des requêtes GET sont utilisées ; le jeton est transmis par en-tête et aucune redirection n'est suivie.
 - Sélection dans une liste et aperçu en texte du titre, tag, date et notes. La validation associe la publication au tag exact annoncé par Git, puis au commit figé ; LFS conserve ses contrôles existants. L'archive ZIP de la publication n'est pas utilisée. Le canal beta/stable reste indépendant du statut de préversion Forgejo.

@@ -12,6 +12,7 @@ public sealed partial class PublisherForm : Form
     private readonly FlowLayoutPanel navigation = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly FlowLayoutPanel footer = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly Panel content = new() { Dock = DockStyle.Fill };
+    private readonly MenuStrip settingsMenu = new() { Dock = DockStyle.Fill, AutoSize = true };
     private readonly Label heading = new() { AutoSize = true, Dock = DockStyle.Fill, Padding = new(0, 8, 0, 8) };
     private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill, MaximumSize = new(1300, 0) };
     private readonly Label saveStatus = new() { AutoSize = true, Dock = DockStyle.Fill, Text = "Préparation enregistrée automatiquement sur ce poste." };
@@ -50,14 +51,17 @@ public sealed partial class PublisherForm : Form
         store = new(draftDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation"));
         if (!smokeTest) profileLease = store.AcquireOwner();
         Text = "Star Seagulls — Build Publisher"; Width = 1400; Height = 980; MinimumSize = new(1050, 760); AutoScaleMode = AutoScaleMode.Dpi;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new(16) };
-        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new(16) };
+        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
+        var parameters = new ToolStripMenuItem("&Paramètres"); var connections = new ToolStripMenuItem("&Connexions");
+        connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); settingsMenu.Items.Add(parameters);
+        forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
         for (var i = 0; i < 4; i++)
         {
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
             button.Click += (_, _) => Navigate(step); crumbs[i] = button; navigation.Controls.Add(button);
         }
-        layout.Controls.Add(navigation, 0, 0); layout.Controls.Add(heading, 0, 1); layout.Controls.Add(content, 0, 2);
+        layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(heading, 0, 2); layout.Controls.Add(content, 0, 3);
         pages[0] = SourcesPage(); pages[1] = ContentPage(); pages[2] = ReportPage(); pages[3] = PackagePage();
         foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
         previous.Click += (_, _) => { if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); } else Navigate(Math.Max(0, draft.Step - 1)); }; next.Click += async (_, _) => await Run(Advance);
@@ -65,7 +69,7 @@ public sealed partial class PublisherForm : Form
         AddButton(footer, "Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? La sauvegarde précédente et les paquets conservés restent sur ce poste.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
         AddButton(footer, "Importer une session…", ImportSession);
         AddButton(footer, "Paquets conservés…", OpenPackage);
-        layout.Controls.Add(footer, 0, 3); layout.Controls.Add(status, 0, 4); layout.Controls.Add(saveStatus, 0, 5); Controls.Add(layout);
+        layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
         ruleRows.ListChanged += (_, _) => Edited(1);
         rulesGrid.EditingControlShowing += (_, e) =>
@@ -83,7 +87,7 @@ public sealed partial class PublisherForm : Form
             rulesGrid.EndEdit(); autosave.Stop(); if (ready) SaveDraft(); cancellation.Cancel();
         };
         FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); profileLease?.Dispose(); };
-        Defaults(); Render();
+        Defaults(); UpdateConnectionStatus(); Render();
     }
     private static TextBox ReadOnlyBox() => new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true };
     private static TableLayoutPanel Table() { var t = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 }; t.ColumnStyles.Add(new(SizeType.Absolute, 230)); t.ColumnStyles.Add(new(SizeType.Percent, 100)); t.ColumnStyles.Add(new(SizeType.Absolute, 55)); return t; }
@@ -110,6 +114,9 @@ public sealed partial class PublisherForm : Form
         var panel = new Panel { AutoScroll = true }; var body = PageLayout(); body.MinimumSize = new(850, 650); panel.Controls.Add(body);
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
         top.Controls.Add(Hint("Actualisez les publications Forgejo du jeu, consultez leurs changements, puis choisissez la version à préparer."));
+        var connectionLine = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        connectionLine.Controls.Add(connectionStatus); connectionLine.Controls.Add(connectionSettingsLink);
+        connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo); top.Controls.Add(connectionLine);
         var table = Table(); Field(table, "repository", "Clone local du jeu", 0, "folder"); Field(table, "steamRoot", "Copie originale Steam", 0, "folder");
         var candidate = Field(table, "candidate", "Commit source retenu", 0); candidate.ReadOnly = true; top.Controls.Add(table);
         top.Controls.Add(Hint("Publication Forgejo à préparer")); top.Controls.Add(releaseList); top.Controls.Add(releasePreview);
@@ -122,7 +129,7 @@ public sealed partial class PublisherForm : Form
         var details = new LinkLabel { Text = "Réglages de la référence originale", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible;
         top.Controls.Add(details); top.Controls.Add(advanced); body.Controls.Add(top, 0, 0);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
-        AddButton(actions, "Connexion Forgejo…", ConfigureForgejo); AddButton(actions, "Actualiser les publications", RefreshForgejo); AddButton(actions, "Détecter le build Steam", DetectSteam);
+        AddButton(actions, "Actualiser les publications", RefreshForgejo); AddButton(actions, "Détecter le build Steam", DetectSteam);
         AddButton(actions, "Revoir la sélection…", ReconfirmRelease);
         AddButton(actions, "Charger la qualification Steam…", () => { var p = SelectFile("Attestation de qualification Steam"); if (p != null) fields["qualification"].Text = p; return Task.CompletedTask; });
         AddButton(actions, "Inventorier la référence…", Inventory); body.Controls.Add(actions, 0, 1); body.Controls.Add(sourceSummary, 0, 2); return panel;
@@ -211,6 +218,7 @@ public sealed partial class PublisherForm : Form
     }
     private void Render()
     {
+        settingsMenu.Enabled = !busy;
         footer.Enabled = !busy && welcome == null;
         for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 3 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 4 — {StepNames[draft.Step]}";
@@ -241,11 +249,12 @@ public sealed partial class PublisherForm : Form
     }
     private async Task RefreshForgejo()
     {
-        refreshed = null; Edited(0); sourceSummary.Text = "Actualisation des publications et références Git…";
+        refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); sourceSummary.Text = "Actualisation des publications et références Git…";
         using var client = ConnectForgejo(out var connection);
         try
         {
             await client.TestConnection(GitSource.GameOrigin, cancellation.Token);
+            verifiedConnectionTarget = connection.CredentialTarget; UpdateConnectionStatus();
             var releases = await client.Releases(cancellation.Token);
             var references = await new GitSource(fields["repository"].Text).Refresh(cancellation.Token);
             loading = true;
@@ -260,7 +269,7 @@ public sealed partial class PublisherForm : Form
             sourceSummary.Text = $"Actualisation complète : {releases.Count} publications, {references.At.LocalDateTime:g}.\r\n" +
                 (releaseList.SelectedItem == null ? "Choisissez explicitement une publication. La sélection sauvegardée éventuelle reste consultable ; une publication absente ou modifiée n'est pas revalidée." : "Sélection conservée. Vérifiez les sources pour continuer.");
         }
-        catch { refreshed = null; sourceSummary.Text = "Actualisation échouée : travail conservé, sources non vérifiées. Recommencez après avoir rétabli l'accès."; throw; }
+        catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); sourceSummary.Text = "Actualisation échouée : travail conservé, sources non vérifiées. Recommencez après avoir rétabli l'accès."; throw; }
     }
     private Task DetectSteam()
     {
