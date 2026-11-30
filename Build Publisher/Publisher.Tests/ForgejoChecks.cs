@@ -89,13 +89,22 @@ internal static class ForgejoChecks
         using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[]")))) { cancelled.Cancel(); await Reject(async () => await client.Releases(cancelled.Token), "cancelled catalog cannot become current"); }
 
         var source = new GitSource(repo); var selection = new ReleaseSelection(c, selected, null, DateTimeOffset.UtcNow);
+        var originalTag = new BaselineSelection("refs/publisher/tags/baseline/fixture-original", baseline);
+        var originalRefs = new RefreshedSources(repo, DateTimeOffset.UtcNow, [new(originalTag.Reference, baseline), new("refs/publisher/tags/v1", candidate), new("refs/remotes/origin/main", candidate)]);
+        Check(BaselineChoices.From(originalRefs).Count == 1, "baseline selector excludes game tags and branches");
+        Check(BaselineChoices.Verify(originalRefs, originalTag) == baseline, "selected original tag freezes exact fetched commit");
+        await Reject(() => Task.Run(() => BaselineChoices.Verify(originalRefs, null)), "manual baseline text cannot replace an explicit tag choice");
+        await Reject(() => Task.Run(() => BaselineChoices.Verify(originalRefs, originalTag with { Commit = candidate })), "moved original tag rejected without explicit reselection");
+        await Reject(() => Task.Run(() => BaselineChoices.Verify(originalRefs with { Candidates = [] }, originalTag)), "deleted original tag rejected");
+        await Reject(() => Task.Run(() => BaselineChoices.Verify(originalRefs, new("refs/publisher/tags/v1", candidate))), "game release tag cannot masquerade as original baseline");
         var refs = new RefreshedSources(repo, DateTimeOffset.UtcNow, [new("refs/publisher/tags/v1", candidate)]);
         Check(ReleaseBinding.Pin(source, refs, baseline, selection).CandidateCommit == candidate, "publication resolves its exact fetched tag to the pinned commit");
         await Reject(() => Task.Run(() => ReleaseBinding.Pin(source, refs with { Candidates = [new("refs/remotes/origin/main", candidate)] }, baseline, selection)), "branch reachability alone cannot prove publication tag");
         await Reject(() => Task.Run(() => ReleaseBinding.Pin(source, refs, baseline, selection with { Commit = baseline })), "moved publication tag cannot change saved candidate");
-        var draft = new PreparationDraft { Release = selection with { Commit = candidate } }; draft.Fields["notesText"] = "my edited notes";
+        var draft = new PreparationDraft { Release = selection with { Commit = candidate }, Baseline = originalTag }; draft.Fields["notesText"] = "my edited notes";
         var store = new DraftStore(Path.Combine(root, "forgejo-draft")); store.Save(draft.Capture()); var restored = PreparationDraft.Restore(store.Load());
         Check(restored.Release == draft.Release && restored.Fields["notesText"] == "my edited notes" && restored.AvailableThrough == 0, "release provenance and edited notes resume without trusting prior verification");
+        Check(restored.Baseline == originalTag, "original baseline tag and commit survive draft restart");
         var legacy = draft.Capture() with { Schema = "star-seagulls.publisher-preparation/1", Release = null };
         Check(PreparationDraft.Restore(legacy).Release == null && PreparationDraft.Restore(legacy).Fields["notesText"] == "my edited notes", "legacy drafts retain notes and require explicit publication association");
         Check(!Encoding.UTF8.GetString(Json.Bytes(draft.Capture())).Contains("fixture-token"), "draft contains no API authorization");

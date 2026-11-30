@@ -32,3 +32,15 @@ La qualification Steam, les accès Web, l'adoption et les tests croisés Launche
 
 Les mots de passe, comme les jetons, restent dans Windows Credentials. Les anciennes autorisations par jeton sont lisibles sans migration destructive. Les tests supplémentaires vérifient les adresses sans protocole, l'URL du dépôt collée, les identifiants uniquement en en-tête, la compatibilité des autorisations mémorisées et l'absence du mot de passe dans les projections JSON ou diagnostics. Le menu Paramètres affiche un fond distinct, une icône et une flèche, visibles avant survol.
 La suite complète comporte désormais 150 contrôles réussis. La compilation et les smoke tests Windows passent avec le formulaire simplifié ; la connexion par mot de passe au compte réel reste à vérifier dans l'application.
+
+## Original sélectionnable et simplification des actions
+
+La référence originale se choisit dans une liste de tags `baseline/` récupérés depuis Forgejo, avec leur commit. La saisie du commit original est en lecture seule dans les détails. Aucun tag de version modifiée ni branche ne figure dans ce choix. Le tag et son commit sont sauvegardés ; un tag déplacé ou supprimé doit être revu explicitement avant de préparer un paquet. Une ancienne préparation conserve son contenu mais doit être associée à un tag original récupéré. Un tag seul ne qualifie pas la propreté Steam : la preuve de build/inventaire reste nécessaire.
+
+**Actualiser les choix Forgejo** récupère à la fois les tags originaux et les publications du jeu. **Vérifier les sources et continuer** déclenche automatiquement la détection Steam et les vérifications Git/LFS ; il n'est pas nécessaire de lancer auparavant un bouton de détection. **Preuve Steam et outils avancés…** regroupe le choix d'une preuve existante, l'affichage des commits, la relecture du build, la revue d'un tag de publication déplacé et l'export technique d'empreintes Git. La preuve est choisie par un sélecteur de fichier, sans saisie libre de son chemin. Le bouton **Aide pour cette étape** explique la différence entre tag, détection, inventaire et preuve Steam.
+
+Le menu **Préparation** regroupe nouvelle préparation, import d'un brouillon et consultation d'un paquet existant. Le bas de la fenêtre conserve uniquement Précédent et Continuer. Ces opérations conservent les sauvegardes et paquets antérieurs.
+
+Après réussite, la fenêtre de connexion reste ouverte et affiche « Connecté » en vert avec l'heure de vérification. Une réouverture pendant la même session conserve l'indication de connexion vérifiée ; une autorisation simplement mémorisée est présentée comme restant à vérifier. Modifier les informations ou oublier l'accès invalide cet état.
+
+Vérifications : 167 contrôles console, dont sélection des seuls tags originaux, interdiction du remplacement par texte libre, détection d'un tag déplacé/supprimé et sauvegarde du tag/commit. Les smoke tests Windows couvrent le sélecteur original et le parcours existant ; les captures servent à vérifier que les actions restent visibles et que les détails défilent. Aucun jeu, original Steam ou serveur n'est modifié par ces vérifications.

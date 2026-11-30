@@ -12,21 +12,22 @@ public sealed partial class PublisherForm
     private string ConnectionPath => Path.Combine(store.Directory, "forgejo-connection.json");
     private Task ConfigureForgejo()
     {
-        using var dialog = new ForgejoSettingsForm(ConnectionPath);
-        var result = dialog.ShowDialog(this);
-        if (result == DialogResult.OK || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = result == DialogResult.OK ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = result == DialogResult.OK ? "Connexion mémorisée. Actualisez les publications pour continuer." : "Accès oublié. Configurez la connexion avant de poursuivre."; }
+        using var dialog = new ForgejoSettingsForm(ConnectionPath, verifiedConnectionTarget);
+        dialog.ShowDialog(this);
+        if (dialog.AccessUpdated || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = dialog.ConnectionVerified ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = dialog.ConnectionVerified ? "Connexion réussie. Actualisez les choix pour continuer." : "Accès modifié ou oublié. Vérifiez la connexion avant de poursuivre."; }
         UpdateConnectionStatus();
         return Task.CompletedTask;
     }
     private void UpdateConnectionStatus()
     {
-        connectionStatus.Text = "Connexion à configurer"; connectionSettingsLink.Text = "Configurer…";
+        connectionStatus.Text = "Connexion à configurer"; connectionStatus.ForeColor = SystemColors.ControlText; connectionSettingsLink.Text = "Configurer…";
         try
         {
             if (!File.Exists(ConnectionPath)) return;
             var connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
             if (WindowsCredentials.Read(connection.CredentialTarget) == null) return;
             connectionStatus.Text = verifiedConnectionTarget == connection.CredentialTarget ? "Forgejo connecté" : "Forgejo : accès mémorisé — à vérifier";
+            connectionStatus.ForeColor = verifiedConnectionTarget == connection.CredentialTarget ? Color.DarkGreen : SystemColors.ControlText;
             connectionSettingsLink.Text = "Paramètres…";
         }
         catch { connectionStatus.Text = "Connexion à vérifier dans les paramètres"; }
@@ -73,7 +74,7 @@ public sealed partial class PublisherForm
         await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(chosen, cancellation.Token);
         var source = new GitSource(fields["repository"].Text); var fresh = await source.Refresh(cancellation.Token);
         var reviewed = previousSelection with { Commit = null, SelectedAt = DateTimeOffset.UtcNow };
-        var pins = ReleaseBinding.Pin(source, fresh, fields["baseline"].Text, reviewed);
+        var pins = ReleaseBinding.Pin(source, fresh, BaselineChoices.Verify(fresh, draft.Baseline), reviewed);
         await client.EnsureTagCommit(chosen, pins.CandidateCommit, cancellation.Token);
         if (MessageBox.Show(this, $"Confirmer de nouveau {chosen.Tag} ?\r\nAncien commit : {previousSelection.Commit ?? "non confirmé"}\r\nCommit actuel : {pins.CandidateCommit}\r\nLes vérifications seront à refaire. Vos notes sont conservées.", "Revue de la sélection", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         draft.Release = reviewed with { Commit = pins.CandidateCommit }; refreshed = fresh;
@@ -96,6 +97,7 @@ public sealed partial class PublisherForm
             await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
             var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token);
             ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
+            if (BaselineChoices.Verify(fresh, draft.Baseline) != pins.BaselineCommit) throw new PublisherException("La référence originale a changé. Revérifiez les sources.");
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
         }
         catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); throw; }
@@ -105,6 +107,9 @@ public sealed partial class PublisherForm
         // Synthetic settings only, in the isolated smoke profile. No API calls, no production authorization.
         var c = new ForgejoConnection("https://forgejo.invalid", "fixture", "game");
         Directory.CreateDirectory(store.Directory); File.WriteAllBytes(ConnectionPath, Json.Bytes(c));
+        loading = true; PopulateBaselines(new(store.Directory, DateTimeOffset.UtcNow, [new("refs/publisher/tags/baseline/fixture-original", new('a', 40))])); loading = false;
+        baselineList.SelectedIndex = 0;
+        if (draft.Baseline == null || !fields["baseline"].ReadOnly || fields["baseline"].Text != draft.Baseline.Commit) throw new Exception("Choix de la baseline incorrect ou éditable.");
         fields["notesText"].Clear();
         var first = new ForgejoRelease(1, "Première fixture", "v1", "Notes source", DateTimeOffset.UtcNow, false);
         var second = first with { Id = 2, Tag = "v2-beta", Notes = "Autres notes", Prerelease = true };

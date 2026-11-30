@@ -13,7 +13,9 @@ internal sealed class ForgejoSettingsForm : Form
     private readonly Label result = new() { AutoSize = true, MaximumSize = new(700, 0) };
     private readonly string settingsPath;
     internal bool AccessForgotten { get; private set; }
-    public ForgejoSettingsForm(string settingsPath)
+    internal bool ConnectionVerified { get; private set; }
+    internal bool AccessUpdated { get; private set; }
+    public ForgejoSettingsForm(string settingsPath, string? verifiedTarget = null)
     {
         this.settingsPath = settingsPath; Text = "Connexion Forgejo du jeu"; Width = 880; Height = 660; MinimumSize = new(780, 600); StartPosition = FormStartPosition.CenterParent;
         var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new(16) };
@@ -36,7 +38,7 @@ internal sealed class ForgejoSettingsForm : Form
         var connect = new Button { Text = "Se connecter", AutoSize = true }; var forget = new Button { Text = "Oublier l'accès", AutoSize = true }; var close = new Button { Text = "Fermer", AutoSize = true };
         connect.Click += async (_, _) =>
         {
-            table.Enabled = false;
+            table.Enabled = false; ConnectionVerified = false; result.ForeColor = SystemColors.ControlText; result.Text = "Connexion en cours…";
             try
             {
                 var connection = Current(); var saved = WindowsCredentials.Read(connection.CredentialTarget); var remembered = saved == null ? null : ForgejoAuthorization.FromWindows(saved);
@@ -46,12 +48,12 @@ internal sealed class ForgejoSettingsForm : Form
                 using var client = new ForgejoClient(connection, authorization); var identity = await client.TestConnection(GitSource.GameOrigin);
                 WindowsCredentials.Write(connection.CredentialTarget, authorization.ForWindows());
                 Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!); File.WriteAllBytes(settingsPath, Json.Bytes(connection));
-                password.Clear(); token.Clear(); result.Text = "Connecté à " + identity.FullName; DialogResult = DialogResult.OK; Close();
+                password.Clear(); token.Clear(); ConnectionVerified = true; AccessUpdated = true; result.ForeColor = Color.DarkGreen; result.Text = "✓ Connecté à " + identity.FullName + " — vérifié à " + DateTime.Now.ToString("HH:mm:ss"); connect.Text = "Vérifier la connexion";
             }
-            catch (Exception ex) { result.Text = ex is PublisherException ? ex.Message : "Connexion impossible. Vérifiez l'adresse et les informations saisies."; }
+            catch (Exception ex) { result.ForeColor = Color.Firebrick; result.Text = ex is PublisherException ? ex.Message : "Connexion impossible. Vérifiez l'adresse et les informations saisies."; }
             finally { if (!IsDisposed) table.Enabled = true; }
         };
-        forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); AccessForgotten = true; password.Clear(); token.Clear(); result.Text = "Accès oublié pour ce dépôt."; } catch (PublisherException ex) { result.Text = ex.Message; } };
+        forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); AccessForgotten = true; ConnectionVerified = false; password.Clear(); token.Clear(); result.ForeColor = SystemColors.ControlText; result.Text = "Accès oublié pour ce dépôt."; } catch (PublisherException ex) { result.Text = ex.Message; } };
         close.Click += (_, _) => Close(); buttons.Controls.AddRange([connect, forget, close]); Span(buttons); Span(result);
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; scroll.Controls.Add(table); Controls.Add(scroll); AcceptButton = connect; CancelButton = close;
         var originParts = new Uri(GitSource.GameOrigin).AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -60,10 +62,10 @@ internal sealed class ForgejoSettingsForm : Form
         {
             var c = Json.Read<ForgejoConnection>(settingsPath).Validate(); address.Text = c.Server; owner.Text = c.Owner; repository.Text = c.Repository;
             var saved = WindowsCredentials.Read(c.CredentialTarget);
-            if (saved != null) { var auth = ForgejoAuthorization.FromWindows(saved); username.Text = auth.User; tokenMode.Checked = !auth.IsPassword; advanced.Visible = tokenMode.Checked; }
+            if (saved != null) { var auth = ForgejoAuthorization.FromWindows(saved); username.Text = auth.User; tokenMode.Checked = !auth.IsPassword; advanced.Visible = tokenMode.Checked; result.Text = "Accès mémorisé sur ce poste. Cliquez sur Se connecter pour vérifier la connexion."; if (verifiedTarget == c.CredentialTarget) { ConnectionVerified = true; result.ForeColor = Color.DarkGreen; result.Text = "✓ Connecté — vérifié pendant cette session."; connect.Text = "Vérifier la connexion"; } }
         }
         token.Enabled = tokenMode.Checked;
-        foreach (var box in new[] { address, owner, repository }) box.TextChanged += (_, _) => UpdateDestination(); UpdateDestination();
+        foreach (var box in new[] { address, owner, repository, username, password, token }) box.TextChanged += (_, _) => { if (ConnectionVerified) { ConnectionVerified = false; result.ForeColor = SystemColors.ControlText; result.Text = "Informations modifiées — connexion à vérifier."; } UpdateDestination(); }; UpdateDestination();
     }
     private ForgejoConnection Current() => ForgejoConnection.FromAddress(address.Text, owner.Text.Trim(), repository.Text.Trim());
     private void UpdateDestination()

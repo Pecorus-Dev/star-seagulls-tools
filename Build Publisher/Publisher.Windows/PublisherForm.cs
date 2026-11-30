@@ -66,9 +66,11 @@ public sealed partial class PublisherForm : Form
         foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
         previous.Click += (_, _) => { if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); } else Navigate(Math.Max(0, draft.Step - 1)); }; next.Click += async (_, _) => await Run(Advance);
         footer.Controls.Add(previous); footer.Controls.Add(next);
-        AddButton(footer, "Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? La sauvegarde précédente et les paquets conservés restent sur ce poste.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
-        AddButton(footer, "Importer une session…", ImportSession);
-        AddButton(footer, "Paquets conservés…", OpenPackage);
+        var preparationMenu = new ToolStripMenuItem("&Préparation ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5) };
+        void PreparationAction(string text, Func<Task> action) { var item = new ToolStripMenuItem(text); item.Click += async (_, _) => await Run(action); preparationMenu.DropDownItems.Add(item); }
+        PreparationAction("Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? Le brouillon précédent sera archivé et les paquets conservés.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
+        PreparationAction("Importer une préparation enregistrée…", ImportSession);
+        PreparationAction("Consulter un paquet déjà créé…", OpenPackage); settingsMenu.Items.Insert(0, preparationMenu);
         layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
         ruleRows.ListChanged += (_, _) => Edited(1);
@@ -87,7 +89,7 @@ public sealed partial class PublisherForm : Form
             rulesGrid.EndEdit(); autosave.Stop(); if (ready) SaveDraft(); cancellation.Cancel();
         };
         FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); profileLease?.Dispose(); };
-        Defaults(); UpdateConnectionStatus(); Render();
+        Defaults(); UpdateConnectionStatus(); UpdateBaselineDetails(); Render();
     }
     private static TextBox ReadOnlyBox() => new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true };
     private static TableLayoutPanel Table() { var t = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 }; t.ColumnStyles.Add(new(SizeType.Absolute, 230)); t.ColumnStyles.Add(new(SizeType.Percent, 100)); t.ColumnStyles.Add(new(SizeType.Absolute, 55)); return t; }
@@ -111,29 +113,43 @@ public sealed partial class PublisherForm : Form
     }
     private Panel SourcesPage()
     {
-        var panel = new Panel { AutoScroll = true }; var body = PageLayout(); body.MinimumSize = new(850, 650); panel.Controls.Add(body);
+        var panel = new Panel { AutoScroll = true }; var body = PageLayout(); body.Dock = DockStyle.Top; body.AutoSize = true; body.AutoSizeMode = AutoSizeMode.GrowAndShrink; body.RowStyles[2] = new(SizeType.Absolute, 150); body.MinimumSize = new(850, 650); panel.Controls.Add(body);
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
-        top.Controls.Add(Hint("Actualisez les publications Forgejo du jeu, consultez leurs changements, puis choisissez la version à préparer."));
+        top.Controls.Add(Hint("Actualisez les choix, sélectionnez l'original Steam figé, puis la version modifiée du jeu à préparer."));
         var connectionLine = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
         connectionLine.Controls.Add(connectionStatus); connectionLine.Controls.Add(connectionSettingsLink);
         connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo); top.Controls.Add(connectionLine);
-        var table = Table(); Field(table, "repository", "Clone local du jeu", 0, "folder"); Field(table, "steamRoot", "Copie originale Steam", 0, "folder");
-        var candidate = Field(table, "candidate", "Commit source retenu", 0); candidate.ReadOnly = true; top.Controls.Add(table);
-        top.Controls.Add(Hint("Publication Forgejo à préparer")); top.Controls.Add(releaseList); top.Controls.Add(releasePreview);
+        var folders = Table(); Field(folders, "repository", "Clone local du jeu", 0, "folder"); Field(folders, "steamRoot", "Jeu Steam original", 0, "folder"); top.Controls.Add(folders);
+        top.Controls.Add(Hint("1. Original Steam de référence — tag baseline/")); top.Controls.Add(baselineList); top.Controls.Add(baselineDetails);
+        baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
+        top.Controls.Add(Hint("2. Version modifiée du jeu — publication Forgejo")); top.Controls.Add(releaseList); releasePreview.Height = 110; top.Controls.Add(releasePreview);
         releaseList.SelectedIndexChanged += (_, _) =>
         {
             try { SelectRelease(); }
-            catch (Exception ex) { refreshed = null; Edited(0); status.Text = ex is PublisherException ? ex.Message : "Sélection impossible. Vérifiez la connexion et actualisez les publications."; }
+            catch (Exception ex) { refreshed = null; Edited(0); status.Text = ex is PublisherException ? ex.Message : "Sélection impossible. Vérifiez la connexion et actualisez les choix."; }
         };
-        var advanced = Table(); Field(advanced, "baseline", "Référence originale dans Git", 0); Field(advanced, "qualification", "Attestation Steam qualifiée", 0, "file"); advanced.Visible = false;
-        var details = new LinkLabel { Text = "Réglages de la référence originale", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible;
-        top.Controls.Add(details); top.Controls.Add(advanced); body.Controls.Add(top, 0, 0);
+        var advanced = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false };
+        var technical = Table(); technical.Width = 1100;
+        Field(technical, "baseline", "Commit de l'original", 0).ReadOnly = true;
+        Field(technical, "candidate", "Commit du jeu modifié", 0).ReadOnly = true;
+        Field(technical, "qualification", "Preuve d'original Steam", 0, "file").ReadOnly = true;
+        fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails();
+        advanced.Controls.Add(Hint("Le tag fige l'original dans Git. La preuve Steam confirme son build et ses fichiers intacts ; elle est nécessaire pour préparer un paquet."));
+        advanced.Controls.Add(technical);
+        var expertActions = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Width = 1100 };
+        AddButton(expertActions, "Relire la version Steam", DetectSteam);
+        AddButton(expertActions, "Revoir un tag de publication déplacé…", ReconfirmRelease);
+        AddButton(expertActions, "Exporter les empreintes Git…", Inventory);
+        advanced.Controls.Add(expertActions);
+        advanced.Controls.Add(Hint("Relire Steam affiche son build sans le qualifier. Exporter les empreintes crée un inventaire Git pour l'examen technique ; cela ne constitue pas une preuve Steam."));
+        var details = new LinkLabel { Text = "Preuve Steam et outils avancés…", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible;
+        top.Controls.Add(details); top.Controls.Add(advanced); body.Controls.Add(top, 0, 1);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
-        AddButton(actions, "Actualiser les publications", RefreshForgejo); AddButton(actions, "Détecter le build Steam", DetectSteam);
-        AddButton(actions, "Revoir la sélection…", ReconfirmRelease);
-        AddButton(actions, "Charger la qualification Steam…", () => { var p = SelectFile("Attestation de qualification Steam"); if (p != null) fields["qualification"].Text = p; return Task.CompletedTask; });
-        AddButton(actions, "Inventorier la référence…", Inventory); body.Controls.Add(actions, 0, 1); body.Controls.Add(sourceSummary, 0, 2); return panel;
+        AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo);
+        AddButton(actions, "Aide pour cette étape", () => { MessageBox.Show(this, "1. Actualiser récupère les tags de l'original et les publications du jeu, sans changer vos fichiers de jeu.\r\n2. Le tag baseline/ désigne le jeu original figé ; la publication désigne votre jeu modifié.\r\n3. Dans « Preuve Steam et outils avancés », chargez la preuve que l'original correspond au build Steam et à son inventaire. La détection du build seule ne suffit pas.\r\n4. Continuer vérifie les deux choix et récupère les contenus nécessaires.\r\n\r\nLe menu Préparation permet de recommencer, importer un brouillon ou consulter un paquet déjà créé. Vos choix sont sauvegardés automatiquement.", "Préparer les sources", MessageBoxButtons.OK, MessageBoxIcon.Information); return Task.CompletedTask; });
+        body.Controls.Add(actions, 0, 0); body.Controls.Add(sourceSummary, 0, 2); return panel;
     }
+
     private Panel ContentPage()
     {
         var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
@@ -172,7 +188,7 @@ public sealed partial class PublisherForm : Form
     private void Defaults()
     {
         loading = true;
-        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["steamRoot"] = @"W:\StarGameDev\ReadOnly_StarConflict", ["candidate"] = "", ["baseline"] = "baseline/original-2026-11-24", ["qualification"] = "", ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
+        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["steamRoot"] = @"W:\StarGameDev\ReadOnly_StarConflict", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
         foreach (var field in values) fields[field.Key].Text = field.Value; loading = false;
     }
     private void StartSession()
@@ -185,7 +201,7 @@ public sealed partial class PublisherForm : Form
         AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
     }
     private void DismissWelcome() { if (welcome != null) { content.Controls.Remove(welcome); welcome.Dispose(); welcome = null; } ready = true; Render(); }
-    private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); loading = true; draft = new(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
+    private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
     private void RestoreDraft(DraftData data)
     {
         var restored = PreparationDraft.Restore(data);
@@ -193,6 +209,7 @@ public sealed partial class PublisherForm : Form
         foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
         if (data.Sources != null) { fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
         SetRules(data.Rules); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
+        baselineList.Items.Clear(); UpdateBaselineDetails();
         UpdateNotesOrigin(); loading = false; status.Text = "Préparation reprise. Actualisez les publications et revérifiez les sources ; le candidat conservé reste figé.";
         sourceSummary.Text = status.Text; packageSummary.Text = data.PackageDirectory == null ? "Aucun paquet préparé." : $"Paquet conservé : {data.PackageDirectory}\r\nIl reste distinct du brouillon. Ouvrez-le explicitement pour le vérifier et accéder à ses actions."; Render();
     }
@@ -219,6 +236,7 @@ public sealed partial class PublisherForm : Form
     private void Render()
     {
         settingsMenu.Enabled = !busy;
+        settingsMenu.Items[0].Enabled = welcome == null;
         footer.Enabled = !busy && welcome == null;
         for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 3 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 4 — {StepNames[draft.Step]}";
@@ -260,6 +278,7 @@ public sealed partial class PublisherForm : Form
             loading = true;
             try
             {
+                PopulateBaselines(references);
                 releaseList.Items.Clear(); releaseList.Items.AddRange(releases.Cast<object>().ToArray()); releaseList.SelectedIndex = -1;
                 if (draft.Release is { } saved && saved.Connection == connection)
                     releaseList.SelectedItem = releases.SingleOrDefault(r => r.Id == saved.Release.Id && r.Fingerprint == saved.Release.Fingerprint);
@@ -292,6 +311,8 @@ public sealed partial class PublisherForm : Form
             if (connection != selection.Connection) throw new PublisherException("La connexion a changé. Actualisez les publications de cette cible.");
             await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
             refreshed = await source.Refresh(cancellation.Token);
+            baseline = BaselineChoices.Verify(refreshed, draft.Baseline);
+            if (baselineList.SelectedItem is not BaselineSelection selectedBaseline || selectedBaseline != draft.Baseline) throw new PublisherException("Choisissez une référence originale dans la liste actualisée.");
             pins = await Task.Run(() => ReleaseBinding.Pin(source, refreshed, baseline, selection));
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
             draft.Release = selection with { Commit = pins.CandidateCommit };
@@ -344,7 +365,7 @@ public sealed partial class PublisherForm : Form
         var current = analysis ?? throw new PublisherException("Lancez les vérifications avant de préparer le paquet.");
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
         var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
-        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
+        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
         packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
         packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis.";
     }
@@ -355,7 +376,7 @@ public sealed partial class PublisherForm : Form
     }
     private async Task Inventory()
     {
-        var source = new GitSource(fields["repository"].Text); var reference = fields["baseline"].Text; var snapshot = await Task.Run(() => source.Inspect(reference));
+        var source = new GitSource(fields["repository"].Text); var reference = draft.Baseline?.Commit ?? throw new PublisherException("Choisissez d'abord le tag de l'original dans la liste avant d'exporter ses empreintes."); var snapshot = await Task.Run(() => source.Inspect(reference));
         sourceSummary.AppendText($"\r\nInventaire : {snapshot.Commit}\r\nSHA-256 : {snapshot.InventorySha256}\r\n{snapshot.Files.Count} fichiers. Cet inventaire seul ne qualifie pas la base Steam.");
         using var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "baseline-inventory.private.json" }; if (dialog.ShowDialog(this) == DialogResult.OK) File.WriteAllBytes(dialog.FileName, Json.Bytes(snapshot));
     }
@@ -378,7 +399,7 @@ public sealed partial class PublisherForm : Form
     {
         var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile);
         SafePaths.Unique(importedRules.Select(rule => rule.Path));
-        loading = true; draft = new(); releaseList.Items.Clear(); releasePreview.Text = "Associez cette session à une publication Forgejo."; viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null;
+        loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Associez cette session à une publication Forgejo."; viewingSavedPackage = false; refreshed = null; steam = null; analysis = null; packageDirectory = null;
         var values = new Dictionary<string, string> { ["repository"] = r.Repository, ["baseline"] = r.BaselineRef, ["candidate"] = r.CandidateRef, ["qualification"] = r.QualificationFile, ["previous"] = r.PreviousManifest ?? "", ["version"] = r.Version, ["build"] = r.Build.ToString(), ["launcher"] = r.MinLauncherBuild.ToString(), ["notesText"] = importedNotes, ["output"] = r.OutputRoot };
         try { foreach (var value in values) fields[value.Key].Text = value.Value; SetRules(importedRules); }
         finally { loading = false; }

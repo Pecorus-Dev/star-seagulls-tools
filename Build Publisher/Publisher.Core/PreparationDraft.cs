@@ -2,7 +2,7 @@ namespace StarSeagulls.Publisher;
 
 public sealed record PinnedSources(string Repository, string BaselineCommit, string CandidateCommit, DateTimeOffset RefreshedAt);
 public sealed record DraftData(string Schema, Dictionary<string, string> Fields, List<ContentRule> Rules,
-    PinnedSources? Sources, int Step, string? PackageDirectory, string? PackageManifestSha256, ReleaseSelection? Release = null);
+    PinnedSources? Sources, int Step, string? PackageDirectory, string? PackageManifestSha256, ReleaseSelection? Release = null, BaselineSelection? Baseline = null);
 
 // UI-independent progression. Derived verification is intentionally never trusted across a restart.
 public sealed class PreparationDraft
@@ -17,6 +17,7 @@ public sealed class PreparationDraft
     public string? PackageManifestSha256 { get; private set; }
     public bool PackageMatchesDraft { get; private set; }
     public ReleaseSelection? Release { get; set; }
+    public BaselineSelection? Baseline { get; set; }
 
     public void Changed(int earliestStep)
     {
@@ -34,7 +35,7 @@ public sealed class PreparationDraft
         Builder.Hash(hash); PackageDirectory = directory; PackageManifestSha256 = hash; PackageMatchesDraft = true; AvailableThrough = 3; Step = 3;
     }
     public void Go(int step) { if (step < 0 || step > AvailableThrough) throw new PublisherException("Terminez les contrôles précédents pour accéder à cette étape."); Step = step; }
-    public DraftData Capture() => new("star-seagulls.publisher-preparation/2", new(Fields), [.. Rules], Sources, Step, PackageDirectory, PackageManifestSha256, Release);
+    public DraftData Capture() => new("star-seagulls.publisher-preparation/2", new(Fields), [.. Rules], Sources, Step, PackageDirectory, PackageManifestSha256, Release, Baseline);
     public static PreparationDraft Restore(DraftData data)
     {
         if (data.Schema is not ("star-seagulls.publisher-preparation/1" or "star-seagulls.publisher-preparation/2") || data.Step is < 0 or > 3) throw new PublisherException("Sauvegarde de préparation incompatible.");
@@ -42,7 +43,7 @@ public sealed class PreparationDraft
         SafePaths.Unique(data.Rules.Select(r => r.Path));
         if (data.Rules.Any(r => r.Usage is not ("review" or "shared" or "multiplayer" or "solo" or "preserve" or "exclude"))) throw new PublisherException("Classement de préparation incompatible.");
         draft.Rules = data.Rules;
-        draft.Sources = data.Sources; draft.Step = data.Step; draft.Release = data.Release;
+        draft.Sources = data.Sources; draft.Step = data.Step; draft.Release = data.Release; draft.Baseline = data.Baseline;
         draft.PackageDirectory = data.PackageDirectory; draft.PackageManifestSha256 = data.PackageManifestSha256;
         // Retain the visited screen, but require fresh source checks before advancing/reusing a report.
         draft.AvailableThrough = 0; draft.ReportVerified = false; draft.PackageMatchesDraft = false;
