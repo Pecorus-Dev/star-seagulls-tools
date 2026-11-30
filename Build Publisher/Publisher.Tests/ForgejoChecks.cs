@@ -17,6 +17,22 @@ internal static class ForgejoChecks
         void Check(bool yes, string name) { if (!yes) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS " + name); }
         async Task Reject(Func<Task> run, string name) { try { await run(); } catch (Exception ex) when (ex is PublisherException or OperationCanceledException) { Check(true, name); return; } throw new Exception("FAIL expected rejection " + name); }
         var c = new ForgejoConnection("https://forgejo.invalid/", "fixture", "game").Validate();
+        Check(ForgejoConnection.FromAddress("192.168.50.10:3000", "fixture", "game").Server == "http://192.168.50.10:3000", "local host and port accepted without protocol and displayed as HTTP");
+        Check(ForgejoConnection.FromAddress("forgejo.invalid", "fixture", "game").Server == "https://forgejo.invalid", "public hostname without protocol defaults to HTTPS");
+        var pasted = ForgejoConnection.FromAddress("https://forgejo.invalid/base/team/game/releases/tag/v1", "other", "other");
+        Check(pasted == new ForgejoConnection("https://forgejo.invalid/base", "team", "game"), "pasted repository or release URL supplies owner and repository");
+        await Reject(() => Task.Run(() => ForgejoConnection.FromAddress("https://user:password@forgejo.invalid/team/game", "fixture", "game")), "pasted URL cannot embed credentials");
+        var basic = ForgejoAuthorization.Password("fixture-user", "fixture-password:with-colon");
+        var restoredAccess = ForgejoAuthorization.FromWindows(basic.ForWindows());
+        Check(restoredAccess.IsPassword && restoredAccess.User == basic.User && restoredAccess.Secret == basic.Secret, "password access round trips through Windows credential material");
+        Check(ForgejoAuthorization.FromWindows("legacy-token").Header()?.ToString() == "token legacy-token", "previous token access remains compatible");
+        Check(!Encoding.UTF8.GetString(Json.Bytes(basic)).Contains(basic.Secret) && !basic.ToString().Contains(basic.Secret), "password is excluded from JSON projection and diagnostics");
+        using (var client = new ForgejoClient(c, basic, new Replies(request =>
+        {
+            var header = request.Headers.Authorization; var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header!.Parameter!));
+            Check(header.Scheme == "Basic" && decoded == basic.User + ":" + basic.Secret && !request.RequestUri!.AbsoluteUri.Contains(basic.User), "username and password travel in Basic authorization only");
+            return Ok("[]");
+        }))) Check((await client.Releases()).Count == 0, "publication reader supports password authentication");
         Check(c.Server == "https://forgejo.invalid" && c.CredentialTarget != (c with { Repository = "other" }).CredentialTarget, "credential identity bound to normalized server and repository");
         await Reject(() => Task.Run(() => new ForgejoConnection("https://user:password@fixture.invalid", "fixture", "game").Validate()), "credential-bearing server URL rejected");
         await Reject(() => Task.Run(() => new ForgejoConnection("https://fixture.invalid/?access_token=secret", "fixture", "game").Validate()), "query token cannot enter connection settings");

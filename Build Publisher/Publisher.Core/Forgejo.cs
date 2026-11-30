@@ -9,6 +9,34 @@ namespace StarSeagulls.Publisher;
 // Connection parameters are private local settings; the authorization never belongs in this model.
 public sealed record ForgejoConnection(string Server, string Owner, string Repository)
 {
+    public static ForgejoConnection FromAddress(string address, string owner, string repository)
+    {
+        address = address.Trim();
+        if (address.Length == 0) throw new PublisherException("Indiquez l'adresse du serveur ou collez l'adresse du dépôt Forgejo.");
+        if (!address.Contains("://", StringComparison.Ordinal))
+        {
+            if (!Uri.TryCreate("https://" + address, UriKind.Absolute, out var host)) throw new PublisherException("Adresse Forgejo invalide.");
+            var local = host.IsLoopback;
+            if (IPAddress.TryParse(host.Host, out var ip))
+            {
+                var bytes = ip.GetAddressBytes();
+                local |= bytes.Length == 4 && (bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31);
+            }
+            address = (local ? "http://" : "https://") + address;
+        }
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)) throw new PublisherException("Adresse Forgejo invalide.");
+        if (uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0) throw new PublisherException("Collez une adresse sans identifiant, mot de passe ni paramètres.");
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var releases = segments.IndexOf("releases"); if (releases >= 2) segments = segments.Take(releases).ToList();
+        if (segments.Count >= 2)
+        {
+            owner = Uri.UnescapeDataString(segments[^2]); repository = Uri.UnescapeDataString(segments[^1]);
+            if (repository.EndsWith(".git", StringComparison.Ordinal)) repository = repository[..^4];
+            var prefix = string.Join('/', segments.Take(segments.Count - 2));
+            address = uri.GetLeftPart(UriPartial.Authority) + (prefix.Length == 0 ? "" : "/" + prefix);
+        }
+        return new ForgejoConnection(address.TrimEnd('/'), owner, repository).Validate();
+    }
     public ForgejoConnection Validate()
     {
         if (!Uri.TryCreate(Server.TrimEnd('/') + "/", UriKind.Absolute, out var uri) ||
@@ -23,6 +51,39 @@ public sealed record ForgejoConnection(string Server, string Owner, string Repos
     [JsonIgnore] public string RepoPath => $"repos/{Uri.EscapeDataString(Owner)}/{Uri.EscapeDataString(Repository)}";
 }
 
+// Secrets are never connection parameters, draft fields or log values. Persist only in Windows Credentials.
+public sealed class ForgejoAuthorization
+{
+    public string User { get; }
+    [JsonIgnore] public string Secret { get; }
+    public bool IsPassword { get; }
+    private ForgejoAuthorization(string user, string secret, bool password) { User = user; Secret = secret; IsPassword = password; }
+    public static ForgejoAuthorization Token(string value) => new("", value, false);
+    public static ForgejoAuthorization Password(string user, string value)
+    {
+        if (string.IsNullOrWhiteSpace(user) || user.Contains(':') || user.Any(char.IsControl) || value.Length == 0) throw new PublisherException("Renseignez l'identifiant et le mot de passe Forgejo.");
+        return new(user, value, true);
+    }
+    public AuthenticationHeaderValue? Header()
+    {
+        if (Secret.Length > 16000 || Secret.Any(char.IsControl)) throw new PublisherException("Identifiant ou autorisation Forgejo invalide.");
+        return IsPassword ? new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(User + ":" + Secret))) : Secret.Length == 0 ? null : new("token", Secret);
+    }
+    public string ForWindows() => Header()?.ToString() ?? "token ";
+    public static ForgejoAuthorization FromWindows(string value)
+    {
+        if (!value.StartsWith("Basic ", StringComparison.Ordinal)) return Token(value.StartsWith("token ", StringComparison.Ordinal) ? value[6..] : value);
+        try
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(value[6..])); var colon = decoded.IndexOf(':');
+            if (colon <= 0) throw new FormatException();
+            return Password(decoded[..colon], decoded[(colon + 1)..]);
+        }
+        catch (FormatException) { throw new PublisherException("Accès Windows incompatible. Reconnectez-vous dans les paramètres."); }
+    }
+    public override string ToString() => "Forgejo authorization (redacted)";
+}
+
 public sealed record ForgejoRelease(long Id, string Title, string Tag, string Notes, DateTimeOffset PublishedAt, bool Prerelease)
 {
     [JsonIgnore] public string Fingerprint => Json.Hash(Json.Bytes(this));
@@ -35,23 +96,24 @@ public sealed class ForgejoClient : IDisposable
 {
     private readonly HttpClient http;
     private readonly ForgejoConnection connection;
-    private readonly string token;
+    private readonly AuthenticationHeaderValue? authorization;
     public ForgejoClient(ForgejoConnection connection, string token, HttpMessageHandler? handler = null)
+        : this(connection, ForgejoAuthorization.Token(token), handler) { }
+    public ForgejoClient(ForgejoConnection connection, ForgejoAuthorization access, HttpMessageHandler? handler = null)
     {
-        this.connection = connection.Validate(); this.token = token;
-        if (token.Length > 16000 || token.Any(char.IsControl)) throw new PublisherException("Autorisation Forgejo invalide.");
+        this.connection = connection.Validate(); authorization = access.Header();
         http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(30) };
     }
     private async Task<JsonDocument> Get(string path, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, connection.Server + "/api/v1/" + path);
-        if (token.Length != 0) request.Headers.Authorization = new AuthenticationHeaderValue("token", token);
+        request.Headers.Authorization = authorization;
         request.Headers.Accept.Add(new("application/json"));
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new PublisherException("Autorisation Forgejo refusée. Vérifiez l'accès en lecture du dépôt.");
+                throw new PublisherException("Connexion refusée. Vérifiez l'identifiant et le mot de passe ou le jeton. Si la double authentification est activée, utilisez un jeton dans les options avancées.");
             if (response.StatusCode == HttpStatusCode.NotFound) throw new PublisherException("Dépôt ou publication introuvable, ou accès non autorisé.");
             if (!response.IsSuccessStatusCode) throw new PublisherException($"Lecture Forgejo impossible (HTTP {(int)response.StatusCode}). Aucune actualisation n'est validée.");
             using var bytes = new MemoryStream(); using var stream = await response.Content.ReadAsStreamAsync(ct);

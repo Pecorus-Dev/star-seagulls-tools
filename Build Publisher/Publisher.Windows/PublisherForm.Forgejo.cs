@@ -36,7 +36,7 @@ public sealed partial class PublisherForm
         if (!File.Exists(ConnectionPath)) throw new PublisherException("Ouvrez Paramètres → Connexions → Forgejo pour configurer l'accès aux publications du jeu.");
         connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
         var token = WindowsCredentials.Read(connection.CredentialTarget) ?? throw new PublisherException("L'accès mémorisé est absent. Configurez de nouveau la connexion Forgejo.");
-        return new(connection, token);
+        return new(connection, ForgejoAuthorization.FromWindows(token));
     }
     private static string ReleaseDescription(ForgejoRelease release) => $"{release.Title}\r\nTag : {release.Tag} — {release.PublishedAt.LocalDateTime:g}" +
         (release.Prerelease ? " — préversion Forgejo (canal du paquet indépendant)" : "") + "\r\n\r\n" + release.Notes;

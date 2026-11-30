@@ -2,46 +2,73 @@ namespace StarSeagulls.Publisher.Windows;
 
 internal sealed class ForgejoSettingsForm : Form
 {
-    private readonly TextBox server = new() { Dock = DockStyle.Fill, PlaceholderText = "Adresse du serveur Forgejo" };
+    private readonly TextBox address = new() { Dock = DockStyle.Fill, PlaceholderText = "Adresse du serveur ou du dépôt Forgejo" };
+    private readonly TextBox username = new() { Dock = DockStyle.Fill, PlaceholderText = "Votre identifiant Forgejo" };
+    private readonly TextBox password = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "Vide pour conserver le mot de passe mémorisé" };
     private readonly TextBox owner = new() { Dock = DockStyle.Fill };
     private readonly TextBox repository = new() { Dock = DockStyle.Fill };
-    private readonly TextBox token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "Jeton de lecture ; vide pour réutiliser l'accès mémorisé de cette cible" };
-    private readonly Label result = new() { AutoSize = true, MaximumSize = new(650, 0) };
+    private readonly CheckBox tokenMode = new() { Text = "Utiliser un jeton à la place du mot de passe", AutoSize = true };
+    private readonly TextBox token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "Jeton de lecture du dépôt ; vide pour conserver le jeton mémorisé" };
+    private readonly Label destination = new() { AutoSize = true, MaximumSize = new(700, 0) };
+    private readonly Label result = new() { AutoSize = true, MaximumSize = new(700, 0) };
     private readonly string settingsPath;
     internal bool AccessForgotten { get; private set; }
     public ForgejoSettingsForm(string settingsPath)
     {
-        this.settingsPath = settingsPath; Text = "Connexion Forgejo du jeu"; Width = 840; Height = 600; MinimumSize = new(760, 560); StartPosition = FormStartPosition.CenterParent;
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new(16), AutoScroll = true };
-        table.ColumnStyles.Add(new(SizeType.Absolute, 170)); table.ColumnStyles.Add(new(SizeType.Percent, 100));
-        var controls = new[] { ("Serveur Forgejo", server), ("Propriétaire du dépôt", owner), ("Nom du dépôt du jeu", repository), ("Autorisation de lecture", token) };
-        for (var i = 0; i < controls.Length; i++) { table.RowStyles.Add(new(SizeType.AutoSize)); table.Controls.Add(new Label { Text = controls[i].Item1, AutoSize = true }, 0, i); table.Controls.Add(controls[i].Item2, 1, i); }
-        var hint = new Label { Text = "Utilisez un jeton Forgejo avec lecture du dépôt (read:repository). L'accès Git SSH reste indépendant. L'autorisation est mémorisée pour votre compte Windows et cette cible uniquement.", AutoSize = true, MaximumSize = new(650, 0), Padding = new(0, 12, 0, 12) };
-        table.Controls.Add(hint, 0, 4); table.SetColumnSpan(hint, 2);
+        this.settingsPath = settingsPath; Text = "Connexion Forgejo du jeu"; Width = 880; Height = 660; MinimumSize = new(780, 600); StartPosition = FormStartPosition.CenterParent;
+        var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new(16) };
+        table.ColumnStyles.Add(new(SizeType.Absolute, 160)); table.ColumnStyles.Add(new(SizeType.Percent, 100));
+        void Row(TableLayoutPanel target, string label, Control input)
+        {
+            var row = target.RowCount++; target.RowStyles.Add(new(SizeType.AutoSize)); target.Controls.Add(new Label { Text = label, AutoSize = true, Padding = new(0, 4, 0, 6) }, 0, row); target.Controls.Add(input, 1, row);
+        }
+        void Span(Control control) { var row = table.RowCount++; table.Controls.Add(control, 0, row); table.SetColumnSpan(control, 2); }
+        Row(table, "Adresse", address); Row(table, "Identifiant", username); Row(table, "Mot de passe", password);
+        Span(destination);
+        var advancedLink = new LinkLabel { Text = "Options avancées : dépôt et jeton", AutoSize = true, Padding = new(0, 12, 0, 8) }; Span(advancedLink);
+        var advanced = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Visible = false };
+        advanced.ColumnStyles.Add(new(SizeType.Absolute, 160)); advanced.ColumnStyles.Add(new(SizeType.Percent, 100));
+        Row(advanced, "Propriétaire", owner); Row(advanced, "Dépôt du jeu", repository); Row(advanced, "Authentification", tokenMode); Row(advanced, "Jeton", token); Span(advanced);
+        advancedLink.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible;
+        tokenMode.CheckedChanged += (_, _) => { username.Enabled = password.Enabled = !tokenMode.Checked; token.Enabled = tokenMode.Checked; };
+        var hint = new Label { Text = "Votre accès reste mémorisé dans Windows. Si votre compte exige la double authentification, utilisez un jeton dans les options avancées.", AutoSize = true, MaximumSize = new(750, 0), Padding = new(0, 12, 0, 12) }; Span(hint);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var test = new Button { Text = "Tester et mémoriser", AutoSize = true };
-        var forget = new Button { Text = "Oublier l'accès", AutoSize = true };
-        var close = new Button { Text = "Fermer", AutoSize = true };
-        test.Click += async (_, _) =>
+        var connect = new Button { Text = "Se connecter", AutoSize = true }; var forget = new Button { Text = "Oublier l'accès", AutoSize = true }; var close = new Button { Text = "Fermer", AutoSize = true };
+        connect.Click += async (_, _) =>
         {
             table.Enabled = false;
             try
             {
-                var connection = Current(); var authorization = token.Text.Length == 0 ? WindowsCredentials.Read(connection.CredentialTarget) ?? "" : token.Text;
-                using var client = new ForgejoClient(connection, authorization);
-                var identity = await client.TestConnection(GitSource.GameOrigin);
-                WindowsCredentials.Write(connection.CredentialTarget, authorization);
+                var connection = Current(); var saved = WindowsCredentials.Read(connection.CredentialTarget); var remembered = saved == null ? null : ForgejoAuthorization.FromWindows(saved);
+                ForgejoAuthorization authorization;
+                if (tokenMode.Checked) authorization = token.Text.Length != 0 ? ForgejoAuthorization.Token(token.Text) : remembered is { IsPassword: false } ? remembered : throw new PublisherException("Renseignez le jeton dans les options avancées.");
+                else authorization = password.Text.Length != 0 ? ForgejoAuthorization.Password(username.Text.Trim(), password.Text) : remembered is { IsPassword: true } && remembered.User == username.Text.Trim() ? remembered : throw new PublisherException("Renseignez votre identifiant et votre mot de passe.");
+                using var client = new ForgejoClient(connection, authorization); var identity = await client.TestConnection(GitSource.GameOrigin);
+                WindowsCredentials.Write(connection.CredentialTarget, authorization.ForWindows());
                 Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!); File.WriteAllBytes(settingsPath, Json.Bytes(connection));
-                token.Clear(); result.Text = $"Connexion vérifiée : {identity.FullName}, Forgejo {identity.Version}. Accès mémorisé.";
-                DialogResult = DialogResult.OK; Close();
+                password.Clear(); token.Clear(); result.Text = "Connecté à " + identity.FullName; DialogResult = DialogResult.OK; Close();
             }
-            catch (Exception ex) { result.Text = ex is PublisherException ? ex.Message : "Configuration impossible. Vérifiez les champs et le stockage local."; }
+            catch (Exception ex) { result.Text = ex is PublisherException ? ex.Message : "Connexion impossible. Vérifiez l'adresse et les informations saisies."; }
             finally { if (!IsDisposed) table.Enabled = true; }
         };
-        forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); AccessForgotten = true; token.Clear(); result.Text = "Accès oublié pour cette cible. Une nouvelle autorisation sera demandée."; } catch (PublisherException ex) { result.Text = ex.Message; } };
-        close.Click += (_, _) => Close(); buttons.Controls.AddRange([test, forget, close]);
-        table.Controls.Add(buttons, 0, 5); table.SetColumnSpan(buttons, 2); table.Controls.Add(result, 0, 6); table.SetColumnSpan(result, 2); Controls.Add(table);
-        if (File.Exists(settingsPath)) { var c = Json.Read<ForgejoConnection>(settingsPath).Validate(); server.Text = c.Server; owner.Text = c.Owner; repository.Text = c.Repository; }
+        forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); AccessForgotten = true; password.Clear(); token.Clear(); result.Text = "Accès oublié pour ce dépôt."; } catch (PublisherException ex) { result.Text = ex.Message; } };
+        close.Click += (_, _) => Close(); buttons.Controls.AddRange([connect, forget, close]); Span(buttons); Span(result);
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; scroll.Controls.Add(table); Controls.Add(scroll); AcceptButton = connect; CancelButton = close;
+        var originParts = new Uri(GitSource.GameOrigin).AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        owner.Text = originParts[^2]; repository.Text = originParts[^1].Replace(".git", "", StringComparison.Ordinal);
+        if (File.Exists(settingsPath))
+        {
+            var c = Json.Read<ForgejoConnection>(settingsPath).Validate(); address.Text = c.Server; owner.Text = c.Owner; repository.Text = c.Repository;
+            var saved = WindowsCredentials.Read(c.CredentialTarget);
+            if (saved != null) { var auth = ForgejoAuthorization.FromWindows(saved); username.Text = auth.User; tokenMode.Checked = !auth.IsPassword; advanced.Visible = tokenMode.Checked; }
+        }
+        token.Enabled = tokenMode.Checked;
+        foreach (var box in new[] { address, owner, repository }) box.TextChanged += (_, _) => UpdateDestination(); UpdateDestination();
     }
-    private ForgejoConnection Current() => new ForgejoConnection(server.Text.Trim(), owner.Text.Trim(), repository.Text.Trim()).Validate();
+    private ForgejoConnection Current() => ForgejoConnection.FromAddress(address.Text, owner.Text.Trim(), repository.Text.Trim());
+    private void UpdateDestination()
+    {
+        try { var c = Current(); destination.Text = "Connexion à : " + c.Server + " — dépôt : " + c.Owner + "/" + c.Repository; }
+        catch (PublisherException) { destination.Text = "Collez l'adresse du serveur ou celle du dépôt du jeu. Le protocole sera affiché ici."; }
+    }
 }
