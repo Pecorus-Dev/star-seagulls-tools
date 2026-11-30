@@ -53,6 +53,13 @@ internal static class SteamMaintenanceChecks
         Check(receipt.Published && Git(remote, "rev-parse", "upstream/steam") == receipt.ImportCommit && Git(remote, "rev-parse", "baseline/steam-990002^{commit}") == receipt.ImportCommit, "baseline branch and immutable tag published atomically to LOCAL fixture remote");
         Check(Git(repo, "rev-parse", "upstream/steam") == receipt.ImportCommit && Git(remote, "rev-parse", "main") == main, "publication advances original lineage without touching mod main");
         receipt = await service.PublishBaseline(receipt, receipt.ImportCommit); Check(receipt.Published, "baseline retry reconciles exact remote state without replacement");
+        var known = await service.FetchBaseline(repo);
+        Check(known.Commit == receipt.ImportCommit && known.BuildId == "990002", "Steam lookup identifies baseline from committed metadata rather than active client");
+        var acquired = new SteamAcquisition(source, new("990002", DateTimeOffset.UtcNow), SteamOriginal.Read(source), DateTimeOffset.UtcNow);
+        Check(await service.IsCurrentAcquisition(repo, acquired), "matching acquired build and effective files require no new baseline");
+        Write(source, "data/new.txt", "unexpected same-build difference");
+        await Reject(() => service.IsCurrentAcquisition(repo, acquired with { Inventory = SteamOriginal.Read(source) }), "same build with different acquired contents requires examination");
+        Write(source, "data/new.txt", "official addition");
         await Reject(async () => await service.Analyze(repo, source, Path.Combine(operationRoot, "other-operations")), "existing build baseline cannot be overwritten by another import");
         receipt = await service.StartAdaptation(receipt); var adaptation = SteamMaintenance.AdaptationDirectory(plan);
         Check(receipt.Conflicts?.Count == 0 && File.ReadAllText(Path.Combine(adaptation, "data/mod.lua")) == "synthetic mod\n" && File.ReadAllText(Path.Combine(adaptation, "data/game.txt")) == "official update\n", "isolated three-way adaptation combines official update and mod content");

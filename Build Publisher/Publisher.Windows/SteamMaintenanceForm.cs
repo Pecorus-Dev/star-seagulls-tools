@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace StarSeagulls.Publisher.Windows;
 
-internal sealed class SteamMaintenanceForm : Form
+internal sealed partial class SteamMaintenanceForm : Form
 {
     private readonly SteamMaintenance service = new();
     private readonly TextBox repository = new() { Dock = DockStyle.Fill };
@@ -29,7 +29,7 @@ internal sealed class SteamMaintenanceForm : Form
     private Button? analyzeButton, modifyButton, importButton, baselineButton, adaptationButton, resolutionButton, reviewButton, recipeButton, sendButton;
     private bool busy;
     private int page;
-    internal SteamMaintenanceForm(string repositoryPath, string operationRoot)
+    internal SteamMaintenanceForm(string repositoryPath, string operationRoot, string? settingsDirectory = null)
     {
         Text = "Publisher — Mettre à jour la base Steam"; Width = 1360; Height = 950; MinimumSize = new(1050, 760); Padding = new(16); StartPosition = FormStartPosition.CenterParent;
         repository.Text = repositoryPath; workspace.Text = operationRoot;
@@ -39,8 +39,11 @@ internal sealed class SteamMaintenanceForm : Form
         var container = new Panel { Dock = DockStyle.Fill };
         for (var i = 0; i < 4; i++) { pages[i] = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; container.Controls.Add(pages[i]); }
         var source = Table(); Folder(source, "Dépôt privé du jeu", repository); Folder(source, "Nouvel original Steam propre", original); Folder(source, "Espace privé des opérations", workspace);
-        var input = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false }; input.Controls.Add(Hint("Choisissez une acquisition Steam propre. Publisher lit ses métadonnées et ses fichiers ; il ne lance ni Steam ni le jeu et ne modifie pas cette installation.")); input.Controls.Add(source);
-        analyzeButton = Add(input, "Contrôler et comparer l'original", async () => { if (receipt != null) throw new PublisherException("Cette opération possède déjà un import. Ouvrez un nouvel assistant pour un autre original."); if (plan != null) throw new PublisherException("Utilisez Modifier les sources pour invalider le rapport avant un nouveau contrôle."); plan = await service.Analyze(repository.Text, original.Text, workspace.Text, cancellation.Token); page = 1; ShowPlan(); }); pages[0].Controls.Add(input);
+        var input = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        AddSteamCmdControls(input, settingsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher"));
+        var advanced = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false }; advanced.Controls.Add(Hint("Options avancées : modifier les chemins ou utiliser un original déjà acquis. Le dossier de téléchargement SteamCMD se règle dans Réglages SteamCMD.")); advanced.Controls.Add(source);
+        Add(input, "Options avancées / original déjà téléchargé…", () => { advanced.Visible = !advanced.Visible; return Task.CompletedTask; }); input.Controls.Add(advanced);
+        analyzeButton = Add(advanced, "Contrôler cet original existant", async () => { if (receipt != null) throw new PublisherException("Cette opération possède déjà un import. Ouvrez un nouvel assistant pour un autre original."); if (plan != null) throw new PublisherException("Utilisez Modifier les sources pour invalider le rapport avant un nouveau contrôle."); plan = await service.Analyze(repository.Text, original.Text, workspace.Text, cancellation.Token); page = 1; ShowPlan(); }); pages[0].Controls.Add(input);
         var approve = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         approve.Controls.Add(Hint("Les chemins sont figés après analyse. Pour les changer, cliquez « Modifier les sources ». La détection d'un build ne prouve pas sa propreté : indiquez comment l'acquisition a été obtenue/vérifiée et examinez notamment les suppressions."));
         var review = Table(); Row(review, "Responsable", responsible); Row(review, "Provenance / vérification Steam", evidence); approve.Controls.Add(review); approve.Controls.Add(acquisition);
@@ -118,17 +121,20 @@ internal sealed class SteamMaintenanceForm : Form
         if (reviewButton != null) reviewButton.Enabled = !busy && receipt?.AdaptationBranch != null && receipt.AdaptationCommit == null;
         if (recipeButton != null) recipeButton.Enabled = !busy && testedTree != null && receipt?.AdaptationCommit == null;
         if (sendButton != null) sendButton.Enabled = !busy && receipt is { AdaptationCommit: not null, AdaptationPublished: false };
+        RenderSteamCmd();
         heading.Text = new[] { "Examiner un original Steam contrôlé", "Valider l'import et publier la baseline privée", "Résoudre les conflits dans l'espace isolé", "Attester la recette et envoyer pour intégration" }[page];
     }
     internal void VerifyLayout(string directory)
     {
         PerformLayout(); if (navigation.Length != 4 || !repository.Enabled) throw new Exception("Assistant Steam indisponible.");
+        if (downloadSteamButton!.Enabled || !checkSteamButton!.Enabled || publicBuild != null) throw new Exception("Le téléchargement exige une recherche Steam préalable.");
         using var bitmap = new Bitmap(Width, Height); DrawToBitmap(bitmap, new(0, 0, Width, Height)); bitmap.Save(Path.Combine(directory, "steam-maintenance.fixture.png"));
+        using (var settings = new SteamCmdSettingsForm(steamSettings)) { settings.Show(this); settings.PerformLayout(); using var view = new Bitmap(settings.Width, settings.Height); settings.DrawToBitmap(view, new(0, 0, settings.Width, settings.Height)); view.Save(Path.Combine(directory, "steamcmd-settings.fixture.png")); settings.Close(); }
         var fixture = Path.Combine(Path.GetDirectoryName(directory)!, "steam-maintenance-ui-receipt.json");
         if (!File.Exists(fixture)) throw new Exception("Fixture de reprise Steam absente.");
         receipt = Json.Read<SteamMaintenanceReceipt>(fixture); plan = receipt.Plan; repository.Text = plan.Repository; original.Text = plan.Original; workspace.Text = plan.Workspace;
         page = 1; Render(); ShowReceipt(); PerformLayout();
-        if (!repository.ReadOnly || folderPickers.Any(p => p.Enabled) || !navigation[2].Enabled) throw new Exception("Sources de l'opération non figées après reprise.");
+        if (!repository.ReadOnly || folderPickers.Any(p => p.Enabled) || !navigation[2].Enabled || checkSteamButton.Enabled || steamSettingsButton!.Enabled) throw new Exception("Sources de l'opération non figées après reprise.");
         using var baselineView = new Bitmap(Width, Height); DrawToBitmap(baselineView, new(0, 0, Width, Height)); baselineView.Save(Path.Combine(directory, "steam-maintenance-baseline.fixture.png"));
         page = 3; Render(); PerformLayout();
         using var recipeView = new Bitmap(Width, Height); DrawToBitmap(recipeView, new(0, 0, Width, Height)); recipeView.Save(Path.Combine(directory, "steam-maintenance-recipe.fixture.png"));

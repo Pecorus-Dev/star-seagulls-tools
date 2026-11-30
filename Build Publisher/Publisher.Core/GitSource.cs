@@ -35,6 +35,13 @@ public sealed partial class GitSource(string repository)
         if (!ObjectPattern().IsMatch(sha)) throw new PublisherException("Commit non résolu.");
         return sha;
     }
+    public string ReadSmallText(string reference, string path)
+    {
+        var commit = Resolve(reference); SafePaths.Relative(path); var spec = commit + ":" + path;
+        var size = Encoding.UTF8.GetString(Run("cat-file", "-s", spec)).Trim();
+        if (!int.TryParse(size, out var length) || length > 1024 * 1024) throw new PublisherException("Métadonnées Git trop volumineuses.");
+        return new UTF8Encoding(false, true).GetString(Run("cat-file", "blob", spec));
+    }
     private string LfsPath(string oid)
     {
         var common = commonDirectory ??= Encoding.UTF8.GetString(Run("rev-parse", "--git-common-dir")).Trim();

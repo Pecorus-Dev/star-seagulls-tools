@@ -1,6 +1,7 @@
 namespace StarSeagulls.Publisher;
 
 public sealed record SteamChange(string Path, string Action, long Bytes);
+public sealed record SteamBaseline(string Commit, string? BuildId);
 public sealed record SteamUpdatePlan(string Id, string Repository, string Original, string Workspace, string Upstream, string Main, OriginalInventory Inventory, List<SteamChange> Changes)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string Fingerprint => Json.Hash(Json.Bytes(this));
@@ -51,6 +52,27 @@ public sealed class SteamMaintenance(string expectedOrigin = GitSource.GameOrigi
     private static void FreshSource(SteamUpdatePlan p, CancellationToken ct)
     {
         Paths(p); if (SteamOriginal.Read(p.Original, ct).Hash != p.Inventory.Hash) throw new PublisherException("L'original a changé après le contrôle. Relancez l'analyse ; aucun import n'est validé.");
+    }
+    public async Task<SteamBaseline> FetchBaseline(string repository, CancellationToken ct = default)
+    {
+        CheckOrigin(repository);
+        var announced = await Remote(repository, UpstreamRef, ct) ?? throw new PublisherException("La branche upstream/steam doit être initialisée dans Forgejo.");
+        await MaintenanceGit.Text(repository, ct, "fetch", "--no-tags", "--no-write-fetch-head", "origin", UpstreamRef + ":refs/publisher/steam-upstream");
+        if (new GitSource(repository).Resolve("refs/publisher/steam-upstream") != announced) throw new PublisherException("La baseline a changé pendant le contrôle. Recommencez.");
+        string? build = null;
+        try { var metadata = new GitSource(repository).ReadSmallText(announced, SteamOriginal.Manifest); build = SteamDetection.Parse(metadata, Json.Hash(System.Text.Encoding.UTF8.GetBytes(metadata))).BuildId; }
+        catch (PublisherException) { /* Legacy baseline: never infer a build from a tag/date or the active client. */ }
+        return new(announced, build);
+    }
+    public async Task<bool> IsCurrentAcquisition(string repository, SteamAcquisition acquisition, CancellationToken ct = default)
+    {
+        var baseline = await FetchBaseline(repository, ct);
+        if (baseline.BuildId != acquisition.Inventory.Steam.BuildId) return false;
+        var snapshot = await Task.Run(() => new GitSource(repository).Inspect(baseline.Commit), ct);
+        var before = snapshot.Files.Where(f => !SteamOriginal.Managed(f.Path) && f.Path != SteamOriginal.Manifest).Select(f => new OriginalFile(f.Path, f.Size, f.Sha256)).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        var after = acquisition.Inventory.Files.Where(f => f.Path != SteamOriginal.Manifest).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        if (Json.Hash(Json.Bytes(before)) != Json.Hash(Json.Bytes(after))) throw new PublisherException("Le même build Steam présente des contenus différents de la baseline. Examen requis ; aucun tag ni baseline remplacé.");
+        return true;
     }
     public async Task<SteamUpdatePlan> Analyze(string repository, string original, string workspace, CancellationToken ct = default)
     {
