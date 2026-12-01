@@ -2,6 +2,46 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
+    private async Task VerifySourcePreflight()
+    {
+        void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
+        void Capture(string name) { Render(); PerformLayout(); using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, name + ".png")); }
+        var preferences = Path.Combine(store.Directory, "preference-test.json");
+        ForgejoPreferences.Save(preferences, true); Check(ForgejoPreferences.Load(preferences), "Connexion automatique non mémorisée.");
+        ForgejoPreferences.Save(preferences, false); Check(!ForgejoPreferences.Load(preferences), "Désactivation non mémorisée.");
+        File.WriteAllText(preferences, "interrupted"); Check(!ForgejoPreferences.Load(preferences), "Préférence corrompue doit rester désactivée.");
+        automaticConnection.Checked = false; sourceStage = 0; originsAccepted = false; Render();
+        Check(WorkflowStep == 0 && !ConnectionLocked && pages[0].Visible && !pages[2].Visible, "L'origine doit être séparée des listes et des chemins."); Capture("workflow-origins");
+        await Advance(); Render();
+        Check(sourceStage == 1 && draft.Sources == null && !ConnectionLocked && automaticConnection.Enabled, "Suivant doit ouvrir la connexion sans valider les sources."); Capture("workflow-connection");
+        await ConnectSourceStage(() => Task.CompletedTask);
+        Check(sourceStage == 1 && !RepositoryChoicesAvailable && draft.Sources == null, "Une connexion annulée ne doit pas avancer.");
+        try { await ConnectSourceStage(() => throw new PublisherException("fixture indisponible")); throw new Exception("Erreur ignorée."); }
+        catch (PublisherException ex) when (ex.Message == "fixture indisponible") { }
+        var calls = 0;
+        Task Connected() { calls++; refreshed = new("fixture", DateTimeOffset.UtcNow, []); verifiedConnectionTarget = "fixture"; return Task.CompletedTask; }
+        automaticConnection.Checked = true;
+        await EnterConnectionStage(Connected); Render();
+        Check(calls == 1 && sourceStage == 1 && draft.Sources == null && !ConnectionLocked, "La connexion automatique doit attendre Suivant après réussite.");
+        await Advance(); Render();
+        Check(sourceStage == 2 && ConnectionLocked && !forgejoSettingsItem.Enabled && !cacheSettingsItem.Enabled && !automaticConnection.Enabled && draft.Sources == null, "Les paramètres doivent être verrouillés après connexion."); Capture("workflow-source-selection");
+        try { await ConfigureForgejo(); throw new Exception("Paramètres modifiables après validation."); } catch (PublisherException) { }
+        try { await ConfigureSourceCache(); throw new Exception("Cache modifiable après validation."); } catch (PublisherException) { }
+        var savedChoices = draft.Capture(); savedChoices.Fields["sourceStage"] = "2";
+        RestoreDraft(savedChoices); Render();
+        Check(sourceStage == 1 && originsAccepted && !RepositoryChoicesAvailable && !ConnectionLocked, "La reprise doit revenir à la connexion sans réutiliser sa validation.");
+        automaticConnection.Checked = false;
+        NavigateWorkflow(1); Render();
+        Check(sourceStage == 1 && !ConnectionLocked && draft.Sources == null && refreshed == null && forgejoSettingsItem.Enabled, "Le retour à la connexion doit déverrouiller et invalider les sources.");
+        foreach (var modes in new[] { (1, 1), (0, 1), (1, 0) })
+        {
+            NavigateWorkflow(0); baselineModeChoice.SelectedIndex = modes.Item1; candidateModeChoice.SelectedIndex = modes.Item2;
+            await Advance(); Render();
+            Check(sourceStage == (modes == (1, 1) ? 2 : 1), "Connexion conditionnelle incorrecte.");
+            Check(crumbs[1].Visible == NeedsRepository, "L'étape Connexion doit être ignorée en local/local.");
+        }
+        NavigateWorkflow(0); baselineModeChoice.SelectedIndex = candidateModeChoice.SelectedIndex = 0; Render();
+    }
     private async Task VerifyInitialRepositoryChoices()
     {
         var calls = 0;
@@ -64,6 +104,8 @@ public sealed partial class PublisherForm
             var manifest = PackageVerifier.Verify(packageDirectory);
             if ((manifest.Sources != null) != (localBaseline || localCandidate) || (localBaseline || localCandidate) && (beta.Enabled || stable.Enabled)) throw new Exception("Le paquet doit conserver sa provenance et son verrou de publication : " + version);
             SaveDraft(); var saved = store.Load(); var retained = packageDirectory;
+            NavigateWorkflow(0);
+            if (draft.Sources != null || draft.ReportVerified || packageDirectory != null || ConnectionLocked || !File.Exists(Path.Combine(retained, "manifest.json"))) throw new Exception("Le retour aux origines doit invalider les contrôles sans supprimer le paquet : " + version);
             candidateModeChoice.SelectedIndex = localCandidate ? 0 : 1;
             if (draft.Sources != null || draft.ReportVerified || packageDirectory != null || !File.Exists(Path.Combine(retained, "manifest.json"))) throw new Exception("Changer une origine doit invalider les calculs en conservant le paquet : " + version);
             RestoreDraft(saved); Render();

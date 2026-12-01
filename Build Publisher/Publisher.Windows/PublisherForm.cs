@@ -5,10 +5,10 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm : PublisherWindow
 {
-    private static readonly string[] StepNames = ["Choisir les sources", "Contenu du patch", "Version et notes", "Vérifier et préparer", "Publication et recette"];
+    private static readonly string[] StepNames = ["Origine des sources", "Connexion", "Sélection des sources", "Contenu du patch", "Version et notes", "Vérifier et préparer", "Publication et recette"];
     private readonly Dictionary<string, TextBox> fields = [];
-    private readonly Panel[] pages = new Panel[5];
-    private readonly Button[] crumbs = new Button[5];
+    private readonly Panel[] pages = new Panel[7];
+    private readonly Button[] crumbs = new Button[7];
     private readonly FlowLayoutPanel navigation = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly FlowLayoutPanel footer = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly Panel content = new() { Dock = DockStyle.Fill };
@@ -55,19 +55,18 @@ public sealed partial class PublisherForm : PublisherWindow
         foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
         var parameters = new ToolStripMenuItem("⚙ &Paramètres ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5), ToolTipText = "Ouvrir les réglages de l'application" }; var connections = new ToolStripMenuItem("&Connexions");
         connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); settingsMenu.Items.Add(parameters);
-        var cache = new ToolStripMenuItem("Cache Git…"); cache.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cache);
+        cacheSettingsItem.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cacheSettingsItem);
         var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
         forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
-        quickConnection.Click += async (_, _) => await Run(() => QuickConnect()); settingsMenu.Items.Add(new ToolStripControlHost(quickConnection) { Margin = new(8, 0, 0, 0) });
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 7; i++)
         {
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
-            button.Click += (_, _) => Navigate(step); crumbs[i] = button; navigation.Controls.Add(button);
+            button.Click += (_, _) => NavigateWorkflow(step); crumbs[i] = button; navigation.Controls.Add(button);
         }
         layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(heading, 0, 2); layout.Controls.Add(content, 0, 3);
-        pages[0] = SourcesPage(); pages[1] = ContentPage(); pages[2] = VersionPage(); pages[3] = ReportPage(); pages[4] = PackagePage();
+        pages[0] = OriginsPage(); pages[1] = ConnectionPage(); pages[2] = SourcesPage(); pages[3] = ContentPage(); pages[4] = VersionPage(); pages[5] = ReportPage(); pages[6] = PackagePage();
         foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
-        previous.Click += (_, _) => { if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); } else Navigate(Math.Max(0, draft.Step - 1)); }; next.Click += async (_, _) => await Run(Advance);
+        previous.Click += (_, _) => PreviousWorkflow(); next.Click += async (_, _) => await Run(Advance);
         footer.Controls.Add(previous); footer.Controls.Add(next);
         var preparationMenu = new ToolStripMenuItem("&Préparation ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5) };
         void PreparationAction(string text, Func<Task> action) { var item = new ToolStripMenuItem(text); item.Click += async (_, _) => await Run(action); preparationMenu.DropDownItems.Add(item); }
@@ -169,21 +168,26 @@ public sealed partial class PublisherForm : PublisherWindow
         if (!store.Exists) { ready = true; return; }
         welcome = new Panel { Dock = DockStyle.Fill }; var box = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new(16) };
         box.Controls.Add(Hint("Une préparation est enregistrée sur ce poste. Reprenez vos choix et votre étape ; les contrôles nécessaires seront revérifiés."));
-        AddButton(box, "Reprendre ma préparation", () => { RestoreDraft(store.Load()); DismissWelcome(); return Task.CompletedTask; });
+        AddButton(box, "Reprendre ma préparation", async () => { RestoreDraft(store.Load()); DismissWelcome(); if (draft.Step == 0 && sourceStage == 1 && automaticConnection.Checked) await ConnectSourceStage(); });
         AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
     }
     private void DismissWelcome() { if (welcome != null) { content.Controls.Remove(welcome); welcome.Dispose(); welcome = null; } ready = true; Render(); }
-    private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
+    private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); sourceStage = 0; originsAccepted = false; loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
     private void RestoreDraft(DraftData data)
     {
+        sourceStage = 0; originsAccepted = false;
         var restored = PreparationDraft.Restore(data);
         loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
         preparedPair = null; localApproval.Checked = false; fields["baselineMode"].Text = fields["candidateMode"].Text = "forgejo";
         repositoryProof = null; fields["input"].Clear(); fields["proofMode"].Text = data.Fields.ContainsKey("proofMode") ? data.Fields["proofMode"] : data.Fields.TryGetValue("qualification", out var oldProof) && !string.IsNullOrWhiteSpace(oldProof) ? "external" : "repository"; foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
         if (data.Sources != null) { if (NeedsRepository) fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
+        if (draft.Step == 0 && data.Fields.TryGetValue("sourceStage", out var savedStage) && int.TryParse(savedStage, out var visited) && visited is > 0 and <= 2)
+        {
+            originsAccepted = true; sourceStage = NeedsRepository ? 1 : visited;
+        }
         SetRules(data.Rules); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
         baselineList.Items.Clear(); UpdateBaselineDetails();
-        UpdateNotesOrigin(); inputState.Text = HasLocalSource ? "Choix locaux ou mixtes conservés. Confirmez à nouveau la capture des sources pour poursuivre." : string.IsNullOrWhiteSpace(fields["input"].Text) ? "Ancienne préparation : référence qualifiée à importer ou justificatif conservé à vérifier." : "Référence Git Builder conservée. Actualisez les publications et revérifiez ses commits et son inventaire."; loading = false; status.Text = "Préparation reprise. Actualisez les publications et revérifiez les sources ; le candidat conservé reste figé.";
+        UpdateNotesOrigin(); inputState.Text = HasLocalSource ? "Choix conservés. Confirmez à nouveau la capture des dossiers locaux pour poursuivre." : "Choix Forgejo conservés. Après connexion, confirmez la baseline et la publication."; loading = false; status.Text = "Préparation reprise. Les sources doivent être vérifiées à nouveau avant de poursuivre.";
         sourceSummary.Text = status.Text; packageSummary.Text = data.PackageDirectory == null ? "Aucun paquet préparé." : $"Paquet conservé : {data.PackageDirectory}\r\nIl reste distinct du brouillon. Ouvrez-le explicitement pour le vérifier et accéder à ses actions."; Render();
     }
     private void Edited(int earliest)
@@ -198,7 +202,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void SaveDraft()
     {
         if (!ready || loading) return;
-        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Rules = Rules(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
+        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Fields["sourceStage"] = sourceStage.ToString(); draft.Rules = Rules(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
         catch (Exception ex) { saveStatus.Text = "Sauvegarde impossible : " + ex.Message; }
     }
     private void RuleEditorChanged(object? sender, EventArgs e) => Edited(1);
@@ -212,14 +216,22 @@ public sealed partial class PublisherForm : PublisherWindow
         settingsMenu.Enabled = !busy;
         settingsMenu.Items[0].Enabled = welcome == null;
         footer.Enabled = !busy && welcome == null;
-        for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 4 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
-        heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 5 — {StepNames[draft.Step]}";
+        var current = viewingSavedPackage ? 6 : WorkflowStep;
+        var visibleSteps = Enumerable.Range(0, 7).Where(i => i != 1 || NeedsRepository).ToArray();
+        foreach (var i in Enumerable.Range(0, 7))
+        {
+            pages[i].Visible = welcome == null && i == current;
+            crumbs[i].Visible = i != 1 || NeedsRepository;
+            crumbs[i].Enabled = !busy && welcome == null && (i == 0 || i == current || i == 1 && originsAccepted || i == 2 && originsAccepted && (!NeedsRepository || RepositoryChoicesAvailable) || i >= 3 && i - 2 <= draft.AvailableThrough);
+            crumbs[i].Text = $"{Array.IndexOf(visibleSteps, i) + 1}. {StepNames[i]}" + (i == current ? " ●" : "");
+        }
+        heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {Array.IndexOf(visibleSteps, current) + 1} sur {visibleSteps.Length} — {StepNames[current]}";
         next.Text = draft.Step switch { 0 => "Suivant", 1 => "Valider le contenu", 2 => "Valider la version et les notes", 3 => "Préparer le paquet", _ => "Paquet préparé" };
         next.Enabled = !busy && welcome == null && draft.Step < 4 && (draft.Step != 3 || draft.ReportVerified);
         next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : "Précédent";
-        previous.Enabled = !busy && welcome == null && (draft.Step > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
+        previous.Enabled = !busy && welcome == null && (WorkflowStep > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
-        RenderSourceModes(); RenderRepositoryChoices();
+        RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage();
     }
     private async Task Run(Func<Task> action)
     {
@@ -234,6 +246,7 @@ public sealed partial class PublisherForm : PublisherWindow
         switch (draft.Step)
         {
             case 0:
+                if (!await AdvanceSourceStage()) break;
                 if (!await EnsureInitialRepositoryChoices()) break;
                 await ValidateSources(); draft.Go(1); break;
             case 1:
@@ -370,11 +383,12 @@ public sealed partial class PublisherForm : PublisherWindow
         var values = new Dictionary<string, string> { ["repository"] = r.Repository, ["baseline"] = r.BaselineRef, ["candidate"] = r.CandidateRef, ["qualification"] = r.QualificationFile, ["proofMode"] = "external", ["previous"] = r.PreviousManifest ?? "", ["version"] = r.Version, ["build"] = r.Build.ToString(), ["launcher"] = r.MinLauncherBuild.ToString(), ["notesText"] = importedNotes, ["output"] = r.OutputRoot };
         try { foreach (var value in values) fields[value.Key].Text = value.Value; SetRules(importedRules); }
         finally { loading = false; }
-        Render();
+        sourceStage = 2; originsAccepted = true; Render();
     }
     internal async Task VerifyFixtureSession(string session)
     {
         if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion, mais Suivant doit permettre de se connecter.");
+        await VerifySourcePreflight();
         await VerifyInitialRepositoryChoices();
         var routes = new List<string>(); hasStoredAccess = false; verifiedConnectionTarget = null;
         await QuickConnect(() => { routes.Add("credentials"); return Task.CompletedTask; }, () => { routes.Add("refresh"); return Task.CompletedTask; });
@@ -422,7 +436,7 @@ public sealed partial class PublisherForm : PublisherWindow
         RestoreDraft(saved); if (fields["candidate"].Text != pinned || draft.ReportVerified || beta.Enabled) throw new Exception("Reprise non sûre.");
         Navigate(0); refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("refs/publisher/tags/fixture-release", pinned), new("refs/publisher/tags/baseline/fixture-original", baselineCommit)]);
         loading = true; PopulateBaselines(refreshed); releaseList.Items.Add(draft.Release!.Release); releaseList.SelectedIndex = 0; loading = false;
-        verifiedConnectionTarget = draft.Release.Connection.CredentialTarget;
+        verifiedConnectionTarget = draft.Release.Connection.CredentialTarget; sourceStage = 2; originsAccepted = true;
         await Advance(); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (draft.Step != 4 || packageDirectory == null || !beta.Enabled || !stable.Enabled) throw new Exception("État paquet invalide."); PackageVerifier.Verify(packageDirectory);
         Navigate(1); fields["notesText"].Text += "\r\nChanged draft"; Render();

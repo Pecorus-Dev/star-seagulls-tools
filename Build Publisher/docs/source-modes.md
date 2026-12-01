@@ -1,16 +1,24 @@
 # Choisir les sources et préparer un paquet
 
-## Parcours en cinq étapes
+## Parcours guidé
 
-1. **Choisir les sources** : origine indépendante de la baseline et de la version modifiée, connexion si nécessaire, qualification et capture des dossiers locaux.
-2. **Contenu du patch** : examiner et justifier chaque différence, classer les usages multijoueur/Solo, préserver les données personnelles et exclure l'administration.
-3. **Version et notes** : version du paquet, notes préremplies si la version modifiée vient de Forgejo, historique précédent et paramètres de sortie.
-4. **Vérifier et préparer** : contrôler les contenus effectifs puis créer le paquet complet nécessaire à une installation ou un saut de versions.
-5. **Publication et recette** : revue du paquet, beta explicite, recette via launcher et promotion stable soumises aux contrats et preuves nécessaires.
+1. **Origine des sources** : deux groupes de boutons visibles, Forgejo ou Dossier local, indépendants pour la baseline et la version modifiée.
+2. **Connexion** : uniquement si au moins une source utilise Forgejo. Les paramètres mémorisés sont affichés ; le bouton de connexion réutilise l'accès ou ouvre les paramètres si nécessaire. Connexion automatique lance la tentative à l'arrivée depuis l'origine, sans passer cet écran après réussite : Suivant reste explicite.
+3. **Sélection des sources** : tags de baseline, publications et notes côté Forgejo ; dossiers, qualification et capture explicite côté local. Suivant vérifie puis fige les sources.
+4. **Contenu du patch** : examiner et justifier chaque différence, classer les usages multijoueur/Solo et les exclusions.
+5. **Version et notes** : version du paquet, notes préremplies si la version vient de Forgejo, historique précédent.
+6. **Vérifier et préparer** : contrôler puis créer le paquet complet nécessaire à une installation ou un saut de versions.
+7. **Publication et recette** : revue, beta explicite, recette via launcher et promotion stable soumises aux contrats et preuves nécessaires.
+
+L'étape Connexion est masquée et ignorée en local/local ; le fil comporte alors six étapes numérotées à la suite. Les trois premiers écrans alimentent le contrôle des sources existant : une connexion réussie ne valide jamais à elle seule une baseline ou une publication.
+
+Les paramètres Forgejo et le cache Git sont verrouillés dès la sélection des sources. Le bouton **Revenir à la connexion pour modifier…** permet de les déverrouiller ; en local il renvoie au choix des origines. Ce retour invalide les sources et les calculs suivants sans supprimer les anciens paquets. Les paramètres d'affichage restent accessibles. Un retour arrière ne lance pas de connexion automatiquement : utilisez Se connecter ou Suivant après avoir revu les paramètres.
+
+Le choix Connexion automatique est mémorisé sur ce poste dans forgejo-preferences.json et accessible aussi depuis les paramètres de connexion, avant validation. Les autorisations restent exclusivement dans le Gestionnaire d'informations d'identification Windows. Une erreur ou une annulation maintient le blocage de la suite.
 
 Les deux origines sont Forgejo par défaut et partagent une seule connexion. Chaque bloc propose aussi **Dossier local**. Les quatre combinaisons sont prises en charge pour la préparation : Forgejo/Forgejo, Forgejo/local, local/Forgejo et local/local.
 
-À la première étape, **Suivant** reste accessible avant connexion : il propose les paramètres si aucun accès n'est mémorisé, vérifie l'accès et charge les listes Forgejo nécessaires. Aucun clic initial sur Actualiser n'est requis. Une fois les listes chargées, choisissez explicitement la baseline et/ou la publication, puis cliquez à nouveau sur Suivant pour vérifier et figer les sources. Annuler la connexion ou échouer au chargement conserve cette étape sans valider les sources. Le bouton Actualiser reste disponible pour un rafraîchissement volontaire ultérieur ; le parcours entièrement local ne déclenche aucune connexion.
+Le chargement initial des choix est inclus dans la connexion : aucun premier clic sur Actualiser n’est requis. Les tags et publications restent à sélectionner explicitement. Le bouton Actualiser sert aux rafraîchissements ultérieurs.
 
 Une source Forgejo requiert une liste actualisée, un tag de baseline ou une publication selon son rôle, et les véritables contenus Git/LFS. Les choix distants restent grisés tant qu'ils ne sont pas disponibles. Lorsque les deux sources sont locales, le bouton de connexion est désactivé et aucune API, commande Git ou récupération LFS n'est nécessaire pour préparer le paquet.
 
@@ -51,6 +59,6 @@ Le changement de baseline, y compris le passage d'une identité Git à une ident
 
 ## Sauvegarde et vérification
 
-Le brouillon version 3 conserve les origines, chemins et choix. À la réouverture, les confirmations et états de vérification ne sont pas réutilisés ; les sources doivent être validées à nouveau. Les anciennes préparations à quatre étapes sont migrées vers les cinq étapes, en conservant notes, classement et anciens paquets sans les déclarer automatiquement revalidés.
+Le brouillon version 3 conserve les origines, chemins et choix. À la réouverture, les confirmations et états de vérification ne sont pas réutilisés ; les sources doivent être validées à nouveau. Une préparation interrompue pendant la sélection revient à Connexion si Forgejo est nécessaire, en conservant les choix. En mode entièrement local, elle retrouve la sélection et demande une nouvelle confirmation de capture. Les anciennes préparations restent compatibles avec les contrôles du moteur, en conservant notes, classement et anciens paquets sans les déclarer automatiquement revalidés.
 
 Les fixtures couvrent les quatre combinaisons, la préparation client/Solo, l'absence de réseau en local, la capture explicite, la réutilisation des objets, les exclusions, les changements après capture, l'altération d'objets, l'annulation, les pointeurs LFS manquants, la qualification incorrecte, la protection des répertoires et le refus de publication sans contrat adopté. Les parcours Windows sont exercés aux six tailles proposées avec sauvegarde/reprise et invalidation après changement d'origine. Les fichiers de jeu des fixtures sont synthétiques et aucun jeu/serveur n'est lancé.

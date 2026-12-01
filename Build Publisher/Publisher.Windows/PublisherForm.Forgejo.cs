@@ -46,7 +46,7 @@ public sealed partial class PublisherForm
         var available = RepositoryChoicesAvailable;
         releaseList.Enabled = !busy && CandidateFromRepository && available && releaseList.Items.Count > 0;
         baselineList.Enabled = !busy && BaselineFromRepository && available && baselineList.Items.Count > 0;
-        quickConnection.Enabled = !busy && NeedsRepository;
+        quickConnection.Enabled = !busy && NeedsRepository && !ConnectionLocked;
         quickConnection.Text = !NeedsRepository ? "Connexion non requise (local)" : available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
         if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
     }
@@ -56,10 +56,12 @@ public sealed partial class PublisherForm
     private string ConnectionPath => Path.Combine(store.Directory, "forgejo-connection.json");
     private Task ConfigureForgejo()
     {
+        if (ConnectionLocked) throw new PublisherException("Revenez à l'étape Connexion pour modifier les paramètres Forgejo.");
         using var dialog = new ForgejoSettingsForm(ConnectionPath, verifiedConnectionTarget);
         dialog.ShowDialog(this);
         if (dialog.AccessUpdated || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = dialog.ConnectionVerified ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = dialog.ConnectionVerified ? "Connexion réussie. Cliquez sur Suivant pour charger les choix du dépôt." : "Accès modifié ou oublié. Cliquez sur Suivant pour vous connecter avant de poursuivre."; }
         UpdateConnectionStatus();
+        var previousLoading = loading; loading = true; automaticConnection.Checked = ForgejoPreferences.Load(PreferencesPath); loading = previousLoading;
         return Task.CompletedTask;
     }
     private void UpdateConnectionStatus()

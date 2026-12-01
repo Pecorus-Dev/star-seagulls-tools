@@ -34,6 +34,9 @@ internal sealed class ForgejoSettingsForm : PublisherWindow
         advancedLink.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible;
         tokenMode.CheckedChanged += (_, _) => { username.Enabled = password.Enabled = !tokenMode.Checked; token.Enabled = tokenMode.Checked; };
         var hint = new Label { Text = "Votre accès reste mémorisé dans Windows. Si votre compte exige la double authentification, utilisez un jeton dans les options avancées.", AutoSize = true, MaximumSize = new(750, 0), Padding = new(0, 12, 0, 12) }; Span(hint);
+        var preferencesPath = Path.Combine(Path.GetDirectoryName(settingsPath)!, "forgejo-preferences.json");
+        var automatic = new CheckBox { Text = "Connexion automatique à l'ouverture de l'étape Connexion", AutoSize = true, Checked = ForgejoPreferences.Load(preferencesPath) };
+        automatic.CheckedChanged += (_, _) => ForgejoPreferences.Save(preferencesPath, automatic.Checked); Span(automatic);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         var connect = new Button { Text = "Se connecter", AutoSize = true }; var forget = new Button { Text = "Oublier l'accès", AutoSize = true }; var close = new Button { Text = "Fermer", AutoSize = true };
         connect.Click += async (_, _) =>

@@ -5,8 +5,9 @@ public sealed partial class PublisherForm
     private Panel SourcesPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Choisissez l'origine de chaque source, puis cliquez sur Suivant. Publisher propose la connexion si nécessaire et charge les choix Forgejo. Les dossiers locaux sont figés avant les calculs."));
-        var connectionLine = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true }; connectionLine.Controls.Add(connectionStatus); connectionLine.Controls.Add(connectionSettingsLink); connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo); body.Controls.Add(connectionLine);
+        body.Controls.Add(Hint("Sélectionnez la baseline et la version modifiée à comparer."));
+        body.Controls.Add(selectionConnection);
+        returnConnection.Click += (_, _) => NavigateWorkflow(NeedsRepository ? 1 : 0); body.Controls.Add(returnConnection);
         AddSourceChoices(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
         baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
@@ -20,7 +21,7 @@ public sealed partial class PublisherForm
         var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); body.Controls.Add(actions);
         sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); body.Controls.Add(sourceSummary); return panel;
     }
-    private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Cliquez sur Suivant pour vous connecter et charger les publications et les baselines disponibles." };
+    private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Sélectionnez les sources à comparer. Suivant lance leurs vérifications." };
     private RepositoryProof? repositoryProof;
     private string? qualificationStamp;
     private TextBox InternalField(string name)
@@ -32,6 +33,7 @@ public sealed partial class PublisherForm
     private string SourceSettingsFile => Path.Combine(store.Directory, "source-settings.json");
     private Task ConfigureSourceCache()
     {
+        if (ConnectionLocked) throw new PublisherException("Revenez à la connexion avant de modifier le cache Git.");
         using var dialog = new SourceCacheForm(fields["repository"].Text);
         if (dialog.ShowDialog(this) != DialogResult.OK) return Task.CompletedTask;
         fields["repository"].Text = dialog.Repository;

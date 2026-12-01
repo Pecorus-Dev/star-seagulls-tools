@@ -2,8 +2,8 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
-    private readonly ComboBox baselineModeChoice = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360, AccessibleName = "Origine de la baseline" };
-    private readonly ComboBox candidateModeChoice = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360, AccessibleName = "Origine de la version modifiée" };
+    private readonly SourceModeSelector baselineModeChoice = new() { AccessibleName = "Origine de la baseline" };
+    private readonly SourceModeSelector candidateModeChoice = new() { AccessibleName = "Origine de la version modifiée" };
     private readonly CheckBox localApproval = new() { AutoSize = true, MaximumSize = new(1150, 0), Text = "Je confirme la capture de ces dossiers locaux prêts à être utilisés, y compris leurs modifications non committées s'il s'agit de dossiers de travail." };
     private Panel baselineRemotePanel = null!, baselineLocalPanel = null!, candidateRemotePanel = null!, candidateLocalPanel = null!;
     private PreparedSourcePair? preparedPair;
@@ -13,11 +13,15 @@ public sealed partial class PublisherForm
     private bool HasLocalSource => !BaselineFromRepository || !CandidateFromRepository;
     private sealed record PreparedSourcePair(IContentSource Baseline, IContentSource Candidate, Snapshot Original, Snapshot Modified, SteamQualification Qualification, SourceProvenance Provenance);
     private static FlowLayoutPanel Vertical() => new() { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-    private Control SourceChoice(string title, ComboBox choice, Control remote, Control local)
+    private static Control SourceGroup(string title, params Control[] children)
     {
-        var box = new GroupBox { Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new(1170, 0), Padding = new(12, 16, 12, 24) }; var body = Vertical(); box.Controls.Add(body);
-        choice.Items.AddRange(["Dépôt Forgejo", "Dossier local"]); choice.SelectedIndex = 0; body.Controls.Add(choice); body.Controls.Add(remote); body.Controls.Add(local);
-        return box;
+        var box = new GroupBox { Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new(850, 0), Padding = new(12, 16, 12, 24) };
+        var body = Vertical(); box.Controls.Add(body); body.Controls.AddRange(children); return box;
+    }
+    private void AddOriginChoices(Control parent)
+    {
+        parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineModeChoice));
+        parent.Controls.Add(SourceGroup("Version modifiée à distribuer", candidateModeChoice));
     }
     private void AddSourceChoices(Control parent)
     {
@@ -29,16 +33,17 @@ public sealed partial class PublisherForm
         baselineLocalPanel.Controls.Add(Hint("Un dossier complet et une qualification liée à ses empreintes sont requis. Exporter un inventaire ne certifie pas l'origine Steam."));
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(Hint("Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
-        parent.Controls.Add(SourceChoice("Original de référence — baseline", baselineModeChoice, baselineRemotePanel, baselineLocalPanel));
-        parent.Controls.Add(SourceChoice("Version modifiée à distribuer", candidateModeChoice, candidateRemotePanel, candidateLocalPanel));
+        parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineRemotePanel, baselineLocalPanel));
+        parent.Controls.Add(SourceGroup("Version modifiée à distribuer", candidateRemotePanel, candidateLocalPanel));
         parent.Controls.Add(localApproval);
         void Change(bool original)
         {
             if (loading) return;
             fields[original ? "baselineMode" : "candidateMode"].Text = (original ? baselineModeChoice : candidateModeChoice).SelectedIndex == 1 ? "local" : "forgejo";
+            originsAccepted = false; refreshed = null; verifiedConnectionTarget = null;
             localApproval.Checked = false; if (!original && !CandidateFromRepository) { draft.Release = null; UpdateNotesOrigin(); }
             if (HasLocalSource) { fields["input"].Clear(); }
-            inputState.Text = !NeedsRepository ? "Parcours entièrement local : aucune connexion requise. Choisissez les dossiers et confirmez leur capture." : HasLocalSource ? "Sources mixtes : seule la source Forgejo requiert une connexion ; confirmez la capture du dossier local." : "Sources Forgejo : connectez-vous pour charger les choix du dépôt.";
+            inputState.Text = HasLocalSource ? "Choisissez les sources et confirmez la capture des dossiers locaux." : "Choisissez la baseline et la publication à comparer.";
             Edited(0);
         }
         baselineModeChoice.SelectedIndexChanged += (_, _) => Change(true); candidateModeChoice.SelectedIndexChanged += (_, _) => Change(false);
@@ -51,8 +56,8 @@ public sealed partial class PublisherForm
         var previous = loading; loading = true;
         baselineModeChoice.SelectedIndex = BaselineFromRepository ? 0 : 1; candidateModeChoice.SelectedIndex = CandidateFromRepository ? 0 : 1; loading = previous;
         baselineRemotePanel.Visible = BaselineFromRepository; baselineLocalPanel.Visible = !BaselineFromRepository; candidateRemotePanel.Visible = CandidateFromRepository; candidateLocalPanel.Visible = !CandidateFromRepository; localApproval.Visible = HasLocalSource;
-        baselineModeChoice.Enabled = candidateModeChoice.Enabled = !busy && draft.Step == 0;
-        if (fields.TryGetValue("snapshotStore", out var field)) field.ReadOnly = busy || draft.Step != 0;
+        baselineModeChoice.Enabled = candidateModeChoice.Enabled = !busy && draft.Step == 0 && sourceStage == 0;
+        if (fields.TryGetValue("snapshotStore", out var field)) field.ReadOnly = busy || draft.Step != 0 || sourceStage != 2;
     }
     private async Task ExportLocalInventory()
     {
