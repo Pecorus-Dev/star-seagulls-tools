@@ -5,10 +5,10 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm : PublisherWindow
 {
-    private static readonly string[] StepNames = ["Publication et baseline", "Contenu du patch", "Vérifications", "Paquet et publication"];
+    private static readonly string[] StepNames = ["Choisir les sources", "Contenu du patch", "Version et notes", "Vérifier et préparer", "Publication et recette"];
     private readonly Dictionary<string, TextBox> fields = [];
-    private readonly Panel[] pages = new Panel[4];
-    private readonly Button[] crumbs = new Button[4];
+    private readonly Panel[] pages = new Panel[5];
+    private readonly Button[] crumbs = new Button[5];
     private readonly FlowLayoutPanel navigation = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly FlowLayoutPanel footer = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly Panel content = new() { Dock = DockStyle.Fill };
@@ -41,6 +41,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private bool ready;
     private bool busy;
     private bool viewingSavedPackage;
+    private bool packageRequiresSourceAdoption;
     private TextBox? ruleEditor;
     private Panel? welcome;
 
@@ -58,13 +59,13 @@ public sealed partial class PublisherForm : PublisherWindow
         var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
         forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
         quickConnection.Click += async (_, _) => await Run(() => QuickConnect()); settingsMenu.Items.Add(new ToolStripControlHost(quickConnection) { Margin = new(8, 0, 0, 0) });
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 5; i++)
         {
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
             button.Click += (_, _) => Navigate(step); crumbs[i] = button; navigation.Controls.Add(button);
         }
         layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(heading, 0, 2); layout.Controls.Add(content, 0, 3);
-        pages[0] = SourcesPage(); pages[1] = ContentPage(); pages[2] = ReportPage(); pages[3] = PackagePage();
+        pages[0] = SourcesPage(); pages[1] = ContentPage(); pages[2] = VersionPage(); pages[3] = ReportPage(); pages[4] = PackagePage();
         foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
         previous.Click += (_, _) => { if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); } else Navigate(Math.Max(0, draft.Step - 1)); }; next.Click += async (_, _) => await Run(Advance);
         footer.Controls.Add(previous); footer.Controls.Add(next);
@@ -116,22 +117,29 @@ public sealed partial class PublisherForm : PublisherWindow
     private Panel ContentPage()
     {
         var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
-        var table = Table(); Field(table, "version", "Version du patch", 1); Field(table, "previous", "Dernière publication (si présente)", 1, "file");
-        fields["previous"].TextChanged += (_, _) => { if (!loading && File.Exists(fields["previous"].Text)) { try { fields["build"].Text = checked(PackageVerifier.ReadManifest(fields["previous"].Text).Build + 1).ToString(); } catch (Exception ex) { status.Text = "Publication précédente à vérifier : " + ex.Message; } } };
-        var notes = Field(table, "notesText", "Notes de cette version", 1); notes.Multiline = true; notes.Height = 95; notes.ScrollBars = ScrollBars.Vertical;
-        notes.TextChanged += (_, _) => UpdateNotesOrigin();
-        var advanced = Table(); Field(advanced, "build", "Numéro de build du patch", 1); Field(advanced, "launcher", "Build minimal du launcher", 1); Field(advanced, "output", "Dossier privé des paquets", 1, "folder"); advanced.Visible = false;
-        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
-        top.Controls.Add(table); var link = new LinkLabel { Text = "Détails techniques et dossier des paquets", AutoSize = true }; link.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; top.Controls.Add(link); top.Controls.Add(advanced); body.Controls.Add(top, 0, 0);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
-        actions.Controls.Add(Hint("Classez chaque différence : multijoueur, Solo, les deux ou à préserver. Une différence « À examiner » bloque la préparation."));
-        AddButton(actions, "Importer un classement…", () => { var path = SelectFile("Classement existant"); if (path != null) SetRules(Json.Read<List<ContentRule>>(path)); Edited(1); return Task.CompletedTask; });
-        AddButton(actions, "Importer des notes…", () => { var path = SelectFile("Notes de version"); if (path != null) fields["notesText"].Text = File.ReadAllText(path); return Task.CompletedTask; }); body.Controls.Add(actions, 0, 1);
-        AddButton(actions, "Reprendre les notes Forgejo", ReuseReleaseNotes); actions.Controls.Add(notesOrigin);
+        body.Controls.Add(Hint("Examinez les différences entre les sources figées et classez chaque fichier. Une différence à examiner bloque la suite."), 0, 0);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        AddButton(actions, "Importer un classement…", () => { var path = SelectFile("Classement existant"); if (path != null) SetRules(Json.Read<List<ContentRule>>(path)); Edited(1); return Task.CompletedTask; }); body.Controls.Add(actions, 0, 1);
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45 });
         rulesGrid.Columns.Add(new DataGridViewComboBoxColumn { DataPropertyName = "Usage", HeaderText = "Usage", DataSource = new[] { new UsageChoice("review", "À examiner"), new("shared", "Client et Solo"), new("multiplayer", "Multijoueur"), new("solo", "Solo"), new("preserve", "Préserver (personnel)"), new("exclude", "Exclure") }, DisplayMember = "Label", ValueMember = "Value", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 25 });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 }); rulesGrid.DataSource = ruleRows; body.Controls.Add(rulesGrid, 0, 2); return panel;
     }
+
+    private Panel VersionPage()
+    {
+        var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
+        var table = Table(); Field(table, "version", "Version du patch", 2); Field(table, "previous", "Dernière publication (si présente)", 2, "file");
+        fields["previous"].TextChanged += (_, _) => { if (!loading && File.Exists(fields["previous"].Text)) { try { fields["build"].Text = checked(PackageVerifier.ReadManifest(fields["previous"].Text).Build + 1).ToString(); } catch (Exception ex) { status.Text = "Publication précédente à vérifier : " + ex.Message; } } };
+        var notes = Field(table, "notesText", "Notes de cette version", 2); notes.Multiline = true; notes.Height = 95; notes.ScrollBars = ScrollBars.Vertical;
+        notes.TextChanged += (_, _) => UpdateNotesOrigin();
+        var advanced = Table(); Field(advanced, "build", "Numéro de build du patch", 2); Field(advanced, "launcher", "Build minimal du launcher", 2); Field(advanced, "output", "Dossier privé des paquets", 2, "folder"); advanced.Visible = false;
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
+        top.Controls.Add(table); var link = new LinkLabel { Text = "Détails techniques et dossier des paquets", AutoSize = true }; link.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; top.Controls.Add(link); top.Controls.Add(advanced); body.Controls.Add(top, 0, 0);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        AddButton(actions, "Importer des notes…", () => { var path = SelectFile("Notes de version"); if (path != null) fields["notesText"].Text = File.ReadAllText(path); return Task.CompletedTask; });
+        AddButton(actions, "Reprendre les notes Forgejo", ReuseReleaseNotes); actions.Controls.Add(notesOrigin); body.Controls.Add(actions, 0, 1); return panel;
+    }
+
     private Panel ReportPage()
     {
         var panel = new Panel(); var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; body.RowStyles.Add(new(SizeType.AutoSize)); body.RowStyles.Add(new(SizeType.Percent, 55)); body.RowStyles.Add(new(SizeType.Percent, 45)); panel.Controls.Add(body);
@@ -151,9 +159,9 @@ public sealed partial class PublisherForm : PublisherWindow
     private void Defaults()
     {
         loading = true;
-        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["proofMode"] = "repository", ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
+        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["proofMode"] = "repository", ["baselineMode"] = "forgejo", ["candidateMode"] = "forgejo", ["baselineLocal"] = "", ["candidateLocal"] = "", ["localQualification"] = "", ["snapshotStore"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "source-snapshots"), ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
         if (File.Exists(SourceSettingsFile)) { try { values["repository"] = Json.Read<SourceCacheSettings>(SourceSettingsFile).Repository; } catch (Exception) { } }
-        foreach (var field in values) fields[field.Key].Text = field.Value; qualificationStamp = null; loading = false;
+        foreach (var field in values) fields[field.Key].Text = field.Value; qualificationStamp = null; preparedPair = null; localApproval.Checked = false; loading = false;
     }
     private void StartSession()
     {
@@ -170,17 +178,18 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         var restored = PreparationDraft.Restore(data);
         loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
+        preparedPair = null; localApproval.Checked = false; fields["baselineMode"].Text = fields["candidateMode"].Text = "forgejo";
         repositoryProof = null; fields["input"].Clear(); fields["proofMode"].Text = data.Fields.ContainsKey("proofMode") ? data.Fields["proofMode"] : data.Fields.TryGetValue("qualification", out var oldProof) && !string.IsNullOrWhiteSpace(oldProof) ? "external" : "repository"; foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
-        if (data.Sources != null) { fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
+        if (data.Sources != null) { if (NeedsRepository) fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
         SetRules(data.Rules); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
         baselineList.Items.Clear(); UpdateBaselineDetails();
-        UpdateNotesOrigin(); inputState.Text = string.IsNullOrWhiteSpace(fields["input"].Text) ? "Ancienne préparation : référence qualifiée à importer ou justificatif conservé à vérifier." : "Référence Git Builder conservée. Actualisez les publications et revérifiez ses commits et son inventaire."; loading = false; status.Text = "Préparation reprise. Actualisez les publications et revérifiez les sources ; le candidat conservé reste figé.";
+        UpdateNotesOrigin(); inputState.Text = HasLocalSource ? "Choix locaux ou mixtes conservés. Confirmez à nouveau la capture des sources pour poursuivre." : string.IsNullOrWhiteSpace(fields["input"].Text) ? "Ancienne préparation : référence qualifiée à importer ou justificatif conservé à vérifier." : "Référence Git Builder conservée. Actualisez les publications et revérifiez ses commits et son inventaire."; loading = false; status.Text = "Préparation reprise. Actualisez les publications et revérifiez les sources ; le candidat conservé reste figé.";
         sourceSummary.Text = status.Text; packageSummary.Text = data.PackageDirectory == null ? "Aucun paquet préparé." : $"Paquet conservé : {data.PackageDirectory}\r\nIl reste distinct du brouillon. Ouvrez-le explicitement pour le vérifier et accéder à ses actions."; Render();
     }
     private void Edited(int earliest)
     {
         if (loading) return;
-        if (earliest == 0) { qualificationStamp = null; repositoryProof = null; }
+        if (earliest == 0) { qualificationStamp = null; repositoryProof = null; preparedPair = null; }
         draft.Changed(earliest); analysis = null; analysisStamp = null; packageDirectory = null;
         status.Text = "Choix modifiés : les vérifications concernées sont à refaire."; summary.Text = status.Text;
         if (draft.PackageDirectory != null) packageSummary.Text = $"Ancien paquet conservé : {draft.PackageDirectory}\r\nLe brouillon courant a changé. Aucune publication de cet ancien paquet n'est sélectionnée.";
@@ -203,14 +212,14 @@ public sealed partial class PublisherForm : PublisherWindow
         settingsMenu.Enabled = !busy;
         settingsMenu.Items[0].Enabled = welcome == null;
         footer.Enabled = !busy && welcome == null;
-        for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 3 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
-        heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 4 — {StepNames[draft.Step]}";
-        next.Text = draft.Step switch { 0 => "Vérifier les sources et continuer", 1 => "Passer aux vérifications", 2 => "Préparer le paquet", _ => "Paquet préparé" };
-        next.Enabled = !busy && welcome == null && draft.Step < 3 && (draft.Step != 2 || draft.ReportVerified);
+        for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 4 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
+        heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 5 — {StepNames[draft.Step]}";
+        next.Text = draft.Step switch { 0 => "Figer et vérifier les sources", 1 => "Valider le contenu", 2 => "Valider la version et les notes", 3 => "Préparer le paquet", _ => "Paquet préparé" };
+        next.Enabled = !busy && welcome == null && draft.Step < 4 && (draft.Step != 3 || draft.ReportVerified);
         next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : "Précédent";
         previous.Enabled = !busy && welcome == null && (draft.Step > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
-        beta.Enabled = stable.Enabled = !busy && packageDirectory != null;
-        RenderRepositoryChoices();
+        beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
+        RenderSourceModes(); RenderRepositoryChoices();
     }
     private async Task Run(Func<Task> action)
     {
@@ -226,9 +235,12 @@ public sealed partial class PublisherForm : PublisherWindow
         {
             case 0: await ValidateSources(); draft.Go(1); break;
             case 1:
-                if (draft.Sources == null || draft.AvailableThrough < 1) throw new PublisherException("Revenez aux Sources pour les vérifier à nouveau.");
-                SafePaths.Version(fields["version"].Text); Request(); draft.ContentReady(); draft.Go(2); break;
-            case 2: await Prepare(); break;
+                if (draft.Sources == null || draft.AvailableThrough < 1) throw new PublisherException("Revérifiez les sources.");
+                if (Rules().Any(r => r.Usage == "review" || string.IsNullOrWhiteSpace(r.Reason))) throw new PublisherException("Classez et justifiez chaque différence avant de continuer.");
+                draft.ContentReady(); draft.Go(2); break;
+            case 2:
+                SafePaths.Version(fields["version"].Text); Request(); draft.VersionReady(); draft.Go(3); break;
+            case 3: await Prepare(); break;
         }
     }
     private async Task RefreshForgejo()
@@ -258,6 +270,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private async Task ValidateSources()
     {
+        if (HasLocalSource) { await ValidateMixedSources(); return; }
         if (refreshed == null) throw new PublisherException("Actualisez les publications Forgejo avant de continuer. Vérifiez la connexion Forgejo et l'accès Git SSH.");
         var source = new GitSource(fields["repository"].Text); var baseline = fields["baseline"].Text; var candidate = fields["candidate"].Text;
         PinnedSources pins;
@@ -312,13 +325,13 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private async Task Analyze()
     {
-        analysis = null; analysisStamp = null; draft.Changed(2);
-        if (!smokeTest) { CheckQualificationUnchanged(); await RecheckRelease(); }
-        if (draft.Sources == null || draft.AvailableThrough < 2) throw new PublisherException("Revérifiez les Sources puis la Version avant l'analyse.");
+        analysis = null; analysisStamp = null; draft.Changed(3);
+        if (HasLocalSource) await RecheckMixedSources(); else if (!smokeTest) { CheckQualificationUnchanged(); await RecheckRelease(); }
+        if (draft.Sources == null || draft.AvailableThrough < 3) throw new PublisherException("Revérifiez les Sources puis la Version avant l'analyse.");
         CheckQualificationUnchanged();
         var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
-        PublisherInputs.RequireQualification(qualification);
-        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => builder.Analyze(request)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
+        PublisherInputs.RequireQualification(qualification, !BaselineFromRepository);
+        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => preparedPair is { } pair ? builder.Analyze(request, pair.Baseline, pair.Candidate, pair.Qualification, pair.Provenance) : builder.Analyze(request)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
         summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {qualification.BuildId}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
         if (analysis.Report.Blockers.Count == 0) draft.Verified();
     }
@@ -329,8 +342,8 @@ public sealed partial class PublisherForm : PublisherWindow
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
         var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
         if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = Json.FileHash(fields["qualification"].Text), manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
-        packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
-        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis.";
+        packageRequiresSourceAdoption = package.Manifest.Sources != null; packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
+        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte : format de provenance à adopter et tester avec Launcher/Web avant publication.");
     }
     private Task ExportReport()
     {
@@ -338,7 +351,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private async Task OpenPackage()
     {
-        using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) != DialogResult.OK) return; var m = await Task.Run(() => PackageVerifier.Verify(d.SelectedPath)); packageDirectory = d.SelectedPath; viewingSavedPackage = true;
+        using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) != DialogResult.OK) return; var m = await Task.Run(() => PackageVerifier.Verify(d.SelectedPath)); packageRequiresSourceAdoption = m.Sources != null; packageDirectory = d.SelectedPath; viewingSavedPackage = true;
         packageSummary.Text = $"Paquet conservé ouvert explicitement : {m.Version} / build {m.Build}\r\n{packageDirectory}\r\nManifeste : {Json.FileHash(Path.Combine(packageDirectory, "manifest.json"))}\r\nCe paquet est indépendant du brouillon courant. Aucune publication effectuée.";
     }
     private string? SelectFile(string title) { using var d = new OpenFileDialog { Title = title, Filter = "Tous les fichiers|*.*" }; return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null; }
@@ -349,7 +362,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private void LoadRequest(BuildRequest r)
     {
-        var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile); repositoryProof = null;
+        preparedPair = null; localApproval.Checked = false; fields["baselineMode"].Text = fields["candidateMode"].Text = "forgejo"; var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile); repositoryProof = null;
         SafePaths.Unique(importedRules.Select(rule => rule.Path));
         loading = true; draft = new(); fields["input"].Clear(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Associez cette session à une publication Forgejo."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
         var values = new Dictionary<string, string> { ["repository"] = r.Repository, ["baseline"] = r.BaselineRef, ["candidate"] = r.CandidateRef, ["qualification"] = r.QualificationFile, ["proofMode"] = "external", ["previous"] = r.PreviousManifest ?? "", ["version"] = r.Version, ["build"] = r.Build.ToString(), ["launcher"] = r.MinLauncherBuild.ToString(), ["notesText"] = importedNotes, ["output"] = r.OutputRoot };
@@ -400,13 +413,13 @@ public sealed partial class PublisherForm : PublisherWindow
         if (store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason != editing.Text) throw new Exception("La cellule en cours d'édition n'est pas sauvegardée.");
         rulesGrid.EndEdit(); editable.row.Reason = originalReason;
         Navigate(0); Navigate(1); if (draft.Sources == null) throw new Exception("Consultation invalide les sources.");
-        await Advance(); Render(); await Analyze(); Render(); if (!next.Enabled || !draft.ReportVerified || reportRows.Count == 0) throw new Exception("Rapport non lié ou préparation désactivée.");
-        Navigate(0); await Advance(); await Advance(); Render(); if (!draft.ReportVerified || analysis == null) throw new Exception("Retour avec Suivant a invalidé les résultats sans modification.");
+        await Advance(); await Advance(); Render(); await Analyze(); Render(); if (!next.Enabled || !draft.ReportVerified || reportRows.Count == 0) throw new Exception("Rapport non lié ou préparation désactivée.");
+        Navigate(0); await Advance(); await Advance(); await Advance(); Render(); if (!draft.ReportVerified || analysis == null) throw new Exception("Retour avec Suivant a invalidé les résultats sans modification.");
         SaveDraft(); var saved = store.Load(); var pinned = draft.Sources.CandidateCommit;
         RestoreDraft(saved); if (fields["candidate"].Text != pinned || draft.ReportVerified || beta.Enabled) throw new Exception("Reprise non sûre.");
         Navigate(0); refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("refs/publisher/tags/fixture-release", pinned), new("refs/publisher/tags/baseline/fixture-original", baselineCommit)]);
-        await Advance(); await Advance(); await Analyze(); await Advance(); Render();
-        if (draft.Step != 3 || packageDirectory == null || !beta.Enabled || !stable.Enabled) throw new Exception("État paquet invalide."); PackageVerifier.Verify(packageDirectory);
+        await Advance(); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
+        if (draft.Step != 4 || packageDirectory == null || !beta.Enabled || !stable.Enabled) throw new Exception("État paquet invalide."); PackageVerifier.Verify(packageDirectory);
         Navigate(1); fields["notesText"].Text += "\r\nChanged draft"; Render();
         if (draft.ReportVerified || packageDirectory != null || beta.Enabled || draft.PackageDirectory == null) throw new Exception("Ancien paquet encore sélectionné après modification.");
         var retainedPackage = draft.PackageDirectory; NewDraft();
@@ -415,6 +428,8 @@ public sealed partial class PublisherForm : PublisherWindow
         if (archived.Length == 0 || !archived.Select(Json.Read<DraftData>).Any(d => d.Fields["notesText"].EndsWith("Changed draft", StringComparison.Ordinal))) throw new Exception("Le dernier brouillon n'a pas été archivé.");
         var repositoryFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-repository-session.json");
         if (File.Exists(repositoryFixture)) await VerifyRepositoryFixture(repositoryFixture);
+        var choicesFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-source-choices.json");
+        if (File.Exists(choicesFixture)) await VerifySourceChoices(choicesFixture);
     }
     private async Task VerifyRepositoryFixture(string session)
     {
@@ -428,7 +443,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (File.Exists(fields["qualification"].Text) || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("Le test du dépôt ne doit pas commencer avec un justificatif importé.");
         await Advance(); Render();
         if (repositoryProof == null || draft.Step != 1 || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("La qualification du dépôt doit suffire sans export Git Builder.");
-        await Advance(); await Analyze(); await Advance(); Render();
+        await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (packageDirectory == null || !draft.PackageMatchesDraft) throw new Exception("Le dépôt qualifié doit permettre de préparer un paquet sans import externe.");
         PackageVerifier.Verify(packageDirectory);
         using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "repository-native-package.fixture.png"));

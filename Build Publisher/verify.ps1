@@ -24,6 +24,7 @@ try {
         $publisherScaledSession.outputRoot = Join-Path $publisherScaleDirectory 'package'
         $publisherScaledSessionFile = Join-Path $publisherScaleDirectory 'ui-session.json'
         $publisherScaledSession | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $publisherScaledSessionFile -Encoding UTF8
+        Copy-Item -LiteralPath (Join-Path $publisherFixtureRoot 'ui-source-choices.json') -Destination $publisherScaleDirectory
         $publisherScaledUi = Start-Process -FilePath './Publisher.Windows/bin/Release/net8.0-windows/Publisher.Windows.exe' -ArgumentList '--smoke-test','--ui-scale',$publisherScale,'--session',('"' + $publisherScaledSessionFile + '"') -WindowStyle Hidden -PassThru -Wait
         if ($publisherScaledUi.ExitCode -ne 0) { throw "Échec du parcours graphique à $publisherScale %." }
         Write-Output "Parcours graphique validé à $publisherScale %."

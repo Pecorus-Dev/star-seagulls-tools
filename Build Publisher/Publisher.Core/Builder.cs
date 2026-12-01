@@ -3,8 +3,8 @@ namespace StarSeagulls.Publisher;
 public sealed class Builder
 {
     public const long MaxCounter = 9007199254740991;
-    public sealed record Analysis(GitSource Source, Snapshot Baseline, Snapshot Candidate, SteamQualification Qualification,
-        PatchManifest Manifest, BuildReport Report, byte[] Notes);
+    public sealed record Analysis(IContentSource Source, Snapshot Baseline, Snapshot Candidate, SteamQualification Qualification,
+        PatchManifest Manifest, BuildReport Report, byte[] Notes, IContentSource BaselineSource);
 
     public static void RequireText(params string[] values)
     {
@@ -16,11 +16,14 @@ public sealed class Builder
     }
     public Analysis Analyze(BuildRequest request, Action<string>? progress = null)
     {
+        var source = new GitSource(request.Repository);
+        return Analyze(request, source, source, Json.Read<SteamQualification>(request.QualificationFile), null, progress);
+    }
+    public Analysis Analyze(BuildRequest request, IContentSource baselineSource, IContentSource source, SteamQualification qualification, SourceProvenance? provenance, Action<string>? progress = null)
+    {
         SafePaths.Version(request.Version);
         if (request.Build < 1 || request.MinLauncherBuild < 1 || request.Build > MaxCounter || request.MinLauncherBuild > MaxCounter) throw new PublisherException("Les builds doivent être des entiers positifs exacts sur tous les clients (maximum 2^53-1).");
-        var source = new GitSource(request.Repository);
-        var baseline = source.Inspect(request.BaselineRef, progress); var candidate = source.Inspect(request.CandidateRef, progress);
-        var qualification = Json.Read<SteamQualification>(request.QualificationFile);
+        var baseline = baselineSource.Inspect(request.BaselineRef, progress); var candidate = source.Inspect(request.CandidateRef, progress);
         var rules = Json.Read<List<ContentRule>>(request.RulesFile); SafePaths.Unique(rules.Select(r => r.Path));
         foreach (var rule in rules)
         {
@@ -29,7 +32,18 @@ public sealed class Builder
         }
         var blockers = new List<string>(); var differences = new List<Difference>();
         var origin = source.Origin;
-        if (origin != "ssh://git@10.0.0.7:222/forgejo/Star-Seagulls-Game.git") blockers.Add("Le dépôt source ne correspond pas au Forgejo privé attendu.");
+        if (provenance == null && (source is not GitSource || baselineSource is not GitSource || origin != GitSource.GameOrigin || baselineSource.Origin != GitSource.GameOrigin)) blockers.Add("Le dépôt source ne correspond pas au Forgejo privé attendu.");
+        if (provenance != null)
+        {
+            void Endpoint(SourceIdentity endpoint, IContentSource content, Snapshot snapshot)
+            {
+                if (endpoint.Identity != snapshot.Commit || endpoint.InventorySha256 != snapshot.InventorySha256 ||
+                    !(endpoint.Kind == "local" && content is FrozenDirectorySource && snapshot.Commit == "local-sha256:" + snapshot.InventorySha256 || endpoint.Kind == "forgejo" && content is GitSource && content.Origin == GitSource.GameOrigin)) blockers.Add("La provenance ne correspond pas aux sources figées.");
+            }
+            Endpoint(provenance.Baseline, baselineSource, baseline); Endpoint(provenance.Candidate, source, candidate);
+            PublisherInputs.VerifyInventory(qualification, baseline, provenance.Baseline.Kind == "local");
+            if (provenance.Baseline.Kind == "forgejo" && provenance.Candidate.Kind == "forgejo") blockers.Add("Utilisez le parcours Forgejo standard pour deux sources du dépôt.");
+        }
         if (qualification.Commit != baseline.Commit || qualification.InventorySha256 != baseline.InventorySha256) blockers.Add("La qualification Steam ne correspond pas au commit et à l'inventaire exacts.");
         if (!ulong.TryParse(qualification.AppId, out var appId) || appId == 0 || !ulong.TryParse(qualification.BuildId, out var steamBuild) || steamBuild == 0 || qualification.DepotManifests.Count == 0 ||
             qualification.DepotManifests.Any(d => !ulong.TryParse(d.Key, out var depot) || depot == 0 || !ulong.TryParse(d.Value, out var depotManifest) || depotManifest == 0) ||
@@ -82,17 +96,22 @@ public sealed class Builder
         foreach (var retirement in retirements) differences.Add(new(retirement.Path, retirement.Operation, history[retirement.Path].Usage, 0, retirement.OriginalSha256,
             "Uniquement si empreinte locale connue ; sinon conflit. Original compatible depuis sauvegarde vérifiée."));
         var notes = File.ReadAllBytes(request.NotesFile);
-        var manifest = new PatchManifest("star-seagulls.publisher-draft/1", "client", request.Version, request.Build, request.MinLauncherBuild,
-            qualification, origin, candidate.Commit, previous == null ? null : Json.FileHash(request.PreviousManifest!), files,
-            history.Values.OrderBy(h => h.Path, StringComparer.Ordinal).ToList(), retirements, Json.Hash(notes));
+        var manifest = new PatchManifest(provenance == null ? "star-seagulls.publisher-draft/1" : "star-seagulls.publisher-local-draft/1", "client", request.Version, request.Build, request.MinLauncherBuild,
+            qualification, provenance == null || provenance.Baseline.Kind == "forgejo" || provenance.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "", candidate.Commit, previous == null ? null : Json.FileHash(request.PreviousManifest!), files,
+            history.Values.OrderBy(h => h.Path, StringComparer.Ordinal).ToList(), retirements, Json.Hash(notes), provenance);
         var report = new BuildReport(baseline.Commit, candidate.Commit, request.Version, files.Sum(f => f.Size), differences, blockers);
-        return new(source, baseline, candidate, qualification, manifest, report, notes);
+        return new(source, baseline, candidate, qualification, manifest, report, notes, baselineSource);
     }
     public PreparedPackage Prepare(Analysis analysis, string outputRoot)
     {
         if (analysis.Report.Blockers.Count > 0) throw new PublisherException(string.Join(Environment.NewLine, analysis.Report.Blockers));
+        if (analysis.Manifest.Sources != null)
+        {
+            // Revalidate complete frozen inputs, including unchanged files absent from the payload.
+            analysis.BaselineSource.Inspect(analysis.Baseline.Commit); analysis.Source.Inspect(analysis.Candidate.Commit);
+        }
         var output = Path.GetFullPath(outputRoot);
-        foreach (var protectedRoot in new[] { analysis.Source.Repository, @"W:\StarGameDev\ReadOnly_StarConflict", @"W:\Codex_StarSeagulls_Game_Writable", @"W:\Codex_StarSeagulls_Game_Worktrees" })
+        foreach (var protectedRoot in analysis.Source.ProtectedDirectories.Concat(analysis.BaselineSource.ProtectedDirectories).Concat(new[] { @"W:\StarGameDev\ReadOnly_StarConflict", @"W:\Codex_StarSeagulls_Game_Writable", @"W:\Codex_StarSeagulls_Game_Worktrees" }))
         {
             var relative = Path.GetRelativePath(protectedRoot, output);
             if (relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar) && !Path.IsPathRooted(relative)) throw new PublisherException("Les sorties doivent rester hors des sources et installations du jeu.");
@@ -122,9 +141,20 @@ public static class PackageVerifier
     }
     public static void Validate(PatchManifest m)
     {
-        if (m.Schema != "star-seagulls.publisher-draft/1" || m.Product != "client" || m.Build < 1 || m.MinLauncherBuild < 1 || m.Build > Builder.MaxCounter || m.MinLauncherBuild > Builder.MaxCounter) throw new PublisherException("Manifeste non pris en charge.");
+        if (m.Schema is not ("star-seagulls.publisher-draft/1" or "star-seagulls.publisher-local-draft/1") || m.Product != "client" || m.Build < 1 || m.MinLauncherBuild < 1 || m.Build > Builder.MaxCounter || m.MinLauncherBuild > Builder.MaxCounter) throw new PublisherException("Manifeste non pris en charge.");
         SafePaths.Version(m.Version); Builder.Hash(m.NotesSha256); Builder.Hash(m.Steam.InventorySha256);
-        if (m.ForgejoRepository != "ssh://git@10.0.0.7:222/forgejo/Star-Seagulls-Game.git") throw new PublisherException("Provenance Forgejo invalide.");
+        if (m.Schema == "star-seagulls.publisher-draft/1") { if (m.ForgejoRepository != GitSource.GameOrigin || m.Sources != null || !System.Text.RegularExpressions.Regex.IsMatch(m.CandidateCommit, "^[0-9a-f]{40}([0-9a-f]{24})?$") || !System.Text.RegularExpressions.Regex.IsMatch(m.Steam.Commit, "^[0-9a-f]{40}([0-9a-f]{24})?$")) throw new PublisherException("Provenance Forgejo invalide."); }
+        else
+        {
+            var sources = m.Sources ?? throw new PublisherException("Provenance locale absente.");
+            void Endpoint(SourceIdentity endpoint)
+            {
+                Builder.Hash(endpoint.InventorySha256);
+                if (!(endpoint.Kind == "local" && endpoint.Identity == "local-sha256:" + endpoint.InventorySha256 || endpoint.Kind == "forgejo" && System.Text.RegularExpressions.Regex.IsMatch(endpoint.Identity, "^[0-9a-f]{40}([0-9a-f]{24})?$"))) throw new PublisherException("Identité de source invalide.");
+            }
+            Endpoint(sources.Baseline); Endpoint(sources.Candidate);
+            if (sources.Baseline.Kind == "forgejo" && sources.Candidate.Kind == "forgejo" || sources.Baseline.Identity != m.Steam.Commit || sources.Baseline.InventorySha256 != m.Steam.InventorySha256 || sources.Candidate.Identity != m.CandidateCommit || m.ForgejoRepository != (sources.Baseline.Kind == "forgejo" || sources.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "")) throw new PublisherException("Manifeste local/mixte incohérent.");
+        }
         SafePaths.Unique(m.Files.Select(f => f.Path)); SafePaths.Unique(m.ManagedHistory.Select(f => f.Path)); SafePaths.Unique(m.Retirements.Select(f => f.Path));
         foreach (var h in m.ManagedHistory)
         {

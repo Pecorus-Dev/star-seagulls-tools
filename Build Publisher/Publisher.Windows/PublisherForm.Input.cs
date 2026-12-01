@@ -4,26 +4,21 @@ public sealed partial class PublisherForm
 {
     private Panel SourcesPage()
     {
-        var panel = new Panel { AutoScroll = true }; var body = PageLayout(); body.Dock = DockStyle.Top; body.AutoSize = true; body.AutoSizeMode = AutoSizeMode.GrowAndShrink; body.RowStyles[2] = new(SizeType.Absolute, 130); body.MinimumSize = new(850, 600); panel.Controls.Add(body);
-        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
-        top.Controls.Add(Hint("Mode dépôt Forgejo : choisissez la publication du jeu et sa baseline. Publisher recherche leur qualification dans les métadonnées du dépôt, puis prépare les fichiers du patch."));
-        var connectionLine = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true }; connectionLine.Controls.Add(connectionStatus); connectionLine.Controls.Add(connectionSettingsLink); connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo); top.Controls.Add(connectionLine);
-        top.Controls.Add(Hint("1. Publication Forgejo à préparer")); top.Controls.Add(releaseList); releasePreview.Height = 90; top.Controls.Add(releasePreview);
+        var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
+        body.Controls.Add(Hint("Choisissez indépendamment l'origine de la baseline et de la version modifiée. Les choix Forgejo partagent la même connexion ; les dossiers locaux sont figés avant les calculs."));
+        var connectionLine = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true }; connectionLine.Controls.Add(connectionStatus); connectionLine.Controls.Add(connectionSettingsLink); connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo); body.Controls.Add(connectionLine);
+        AddSourceChoices(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
-        top.Controls.Add(inputState);
-        top.Controls.Add(Hint("2. Baseline compatible de cette publication")); top.Controls.Add(baselineList); top.Controls.Add(baselineDetails); baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
-        var advanced = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false };
-        var technical = Table(); technical.Width = 1100;
-        Field(technical, "repository", "Cache Git (réglages)", 0).ReadOnly = true;
-        Field(technical, "baseline", "Commit de la baseline", 0).ReadOnly = true;
-        Field(technical, "candidate", "Commit de la publication", 0).ReadOnly = true;
-        Field(technical, "qualification", "Qualification retrouvée", 0).ReadOnly = true; fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails(); InternalField("input"); InternalField("proofMode");
-        advanced.Controls.Add(technical); AddButton(advanced, "Importer une référence externe…", ImportPublisherInput); AddButton(advanced, "Importer un justificatif Steam externe…", ImportLegacyQualification); AddButton(advanced, "Utiliser la qualification du dépôt", UseRepositoryQualification); AddButton(advanced, "Revoir un tag de publication déplacé…", ReconfirmRelease);
-        advanced.Controls.Add(Hint("La preuve est contrôlée contre l'inventaire effectif du commit original. Une ancienne préparation peut être reprise ; aucun dossier Steam local n'est requis. Configurez le cache Git dans Paramètres → Cache Git."));
-        var details = new LinkLabel { Text = "Détails et justificatifs externes (optionnel)…", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; top.Controls.Add(details); top.Controls.Add(advanced); body.Controls.Add(top, 0, 1);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true }; refreshPublications = AddButton(actions, "Actualiser les publications", RefreshForgejo);
-        AddButton(actions, "Aide pour cette étape", () => { MessageBox.Show(this, "1. Utilisez le bouton de connexion du menu principal : il ouvre les identifiants si nécessaire, sinon il se connecte et charge les choix du dépôt.\r\n2. Choisissez une publication et sa baseline.\r\n3. Vérifier et continuer recherche la qualification versionnée, vérifie les tags et les fichiers Git LFS.\r\n\r\nGit Builder est un moyen de préparer le dépôt, pas une dépendance obligatoire de Publisher. Un justificatif externe peut compléter le dépôt dans les options avancées. Cet import JSON ne constitue pas un mode local autonome et requiert toujours les contenus Git.", "Publication et baseline", MessageBoxButtons.OK, MessageBoxIcon.Information); return Task.CompletedTask; });
-        body.Controls.Add(actions, 0, 0); body.Controls.Add(sourceSummary, 0, 2); return panel;
+        baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
+        body.Controls.Add(inputState);
+        var advanced = Vertical(); advanced.Visible = false; var technical = Table(); technical.MinimumSize = new(1110, 0);
+        Field(technical, "repository", "Cache Git (réglages)", 0).ReadOnly = true; Field(technical, "baseline", "Identité de la baseline", 0).ReadOnly = true; Field(technical, "candidate", "Identité de la version", 0).ReadOnly = true;
+        Field(technical, "qualification", "Qualification retenue", 0).ReadOnly = true; fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails(); InternalField("input"); InternalField("proofMode");
+        Field(technical, "snapshotStore", "Instantanés privés hors Git", 0, "folder"); fields["snapshotStore"].TextChanged += (_, _) => { if (!loading) localApproval.Checked = false; };
+        advanced.Controls.Add(technical); AddButton(advanced, "Importer une référence externe…", ImportPublisherInput); AddButton(advanced, "Importer un justificatif Steam du dépôt…", ImportLegacyQualification); AddButton(advanced, "Utiliser la qualification du dépôt", UseRepositoryQualification); AddButton(advanced, "Revoir un tag de publication déplacé…", ReconfirmRelease);
+        var details = new LinkLabel { Text = "Détails, espace privé et justificatifs externes…", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; body.Controls.Add(details); body.Controls.Add(advanced);
+        var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); body.Controls.Add(actions);
+        sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); body.Controls.Add(sourceSummary); return panel;
     }
     private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Connectez-vous au dépôt pour charger les publications et les baselines disponibles." };
     private RepositoryProof? repositoryProof;

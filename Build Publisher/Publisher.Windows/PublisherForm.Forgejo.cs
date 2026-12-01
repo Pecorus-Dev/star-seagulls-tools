@@ -22,12 +22,12 @@ public sealed partial class PublisherForm
     private void RenderRepositoryChoices()
     {
         var available = refreshed != null && verifiedConnectionTarget != null;
-        releaseList.Enabled = !busy && available && releaseList.Items.Count > 0;
-        baselineList.Enabled = !busy && available && baselineList.Items.Count > 0 && releaseList.SelectedItem != null;
-        quickConnection.Enabled = !busy;
-        quickConnection.Text = available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
-        if (refreshPublications != null) refreshPublications.Enabled = !busy && verifiedConnectionTarget != null;
-        if (draft.Step == 0) next.Enabled &= available && releaseList.SelectedItem != null && baselineList.SelectedItem != null;
+        releaseList.Enabled = !busy && CandidateFromRepository && available && releaseList.Items.Count > 0;
+        baselineList.Enabled = !busy && BaselineFromRepository && available && baselineList.Items.Count > 0;
+        quickConnection.Enabled = !busy && NeedsRepository;
+        quickConnection.Text = !NeedsRepository ? "Connexion non requise (local)" : available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
+        if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
+        if (draft.Step == 0) next.Enabled &= (BaselineFromRepository ? available && baselineList.SelectedItem != null : Directory.Exists(fields["baselineLocal"].Text) && File.Exists(fields["localQualification"].Text)) && (CandidateFromRepository ? available && releaseList.SelectedItem != null : Directory.Exists(fields["candidateLocal"].Text)) && (!HasLocalSource || localApproval.Checked);
     }
     private readonly ComboBox releaseList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Publication Forgejo du jeu", DropDownWidth = 1000 };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
@@ -91,7 +91,7 @@ public sealed partial class PublisherForm
         if (fields["proofMode"].Text != "external") { loading = true; fields["qualification"].Clear(); loading = false; inputState.Text = "La qualification de cette baseline sera recherchée dans le dépôt lors de la vérification."; }
         UpdateNotesOrigin(); Edited(0); TrySelectInput(); SaveDraft();
     }
-    private void UpdateNotesOrigin() => notesOrigin.Text = draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :
+    private void UpdateNotesOrigin() => notesOrigin.Text = !CandidateFromRepository ? "Notes de la version locale ; aucun texte Forgejo imposé." : draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :
         "Source des notes : " + draft.Release.Release.Tag + (fields["notesText"].Text == draft.Release.Release.Notes ? " — texte Forgejo" : " — notes du paquet personnalisées/conservées");
     private async Task ReconfirmRelease()
     {

@@ -27,10 +27,11 @@ public static class PublisherInputs
         if (!input.BaselineTag.StartsWith("baseline/", StringComparison.Ordinal)) throw new PublisherException("La référence originale doit être un tag baseline/.");
         RequireQualification(input.Steam);
     }
-    public static void RequireQualification(SteamQualification qualification)
+    public static void RequireQualification(SteamQualification qualification, bool allowLocal = false)
     {
         if (qualification == null) throw new PublisherException("Qualification Steam absente.");
-        Commit(qualification.Commit); if (qualification.InventorySha256 == null) throw new PublisherException("Inventaire de qualification absent."); Builder.Hash(qualification.InventorySha256);
+        if (!(allowLocal && qualification.Commit == "local-sha256:" + qualification.InventorySha256)) Commit(qualification.Commit);
+        if (qualification.InventorySha256 == null) throw new PublisherException("Inventaire de qualification absent."); Builder.Hash(qualification.InventorySha256);
         static bool Number(string? value) => value != null && Regex.IsMatch(value, "^[1-9][0-9]*$") && ulong.TryParse(value, out _);
         if (qualification.AppId != "212070" || !Number(qualification.BuildId) || qualification.DepotManifests == null || qualification.DepotManifests.Count == 0 || qualification.DepotManifests.Any(d => !Number(d.Key) || !Number(d.Value)) || qualification.QualifiedAt == default || qualification.QualifiedAt > DateTimeOffset.UtcNow)
             throw new PublisherException("Qualification Steam incomplète : identité, dépôts ou date invalides.");
@@ -45,9 +46,9 @@ public static class PublisherInputs
         if (BaselineChoices.Verify(refreshed, Baseline(input)) != pins.BaselineCommit || refreshed.Candidates.SingleOrDefault(r => r.Reference == BaselineChoices.TagNamespace + input.ReleaseTag)?.Commit != pins.CandidateCommit)
             throw new PublisherException("Les tags Git Builder ne correspondent plus aux références annoncées par Forgejo.");
     }
-    public static void VerifyInventory(SteamQualification qualification, Snapshot baseline)
+    public static void VerifyInventory(SteamQualification qualification, Snapshot baseline, bool allowLocal = false)
     {
-        RequireQualification(qualification);
+        RequireQualification(qualification, allowLocal);
         if (qualification.Commit != baseline.Commit || qualification.InventorySha256 != baseline.InventorySha256) throw new PublisherException("La preuve Steam ne correspond pas aux contenus effectifs de cette baseline. Faites vérifier la référence dans Git Builder.");
     }
 }

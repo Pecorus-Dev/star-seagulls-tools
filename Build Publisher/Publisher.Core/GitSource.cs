@@ -6,9 +6,10 @@ using System.Text.RegularExpressions;
 namespace StarSeagulls.Publisher;
 
 // Reads committed objects only, never the active game's working files. No checkout, fetch or smudge side effects.
-public sealed partial class GitSource(string repository)
+public sealed partial class GitSource(string repository) : IContentSource
 {
     public string Repository => Path.GetFullPath(repository);
+    public IReadOnlyList<string> ProtectedDirectories => [Repository];
     public string Origin => Encoding.UTF8.GetString(Run("remote", "get-url", "origin")).Trim();
     private string? commonDirectory;
     [GeneratedRegex("^[0-9a-f]{40,64}$")] private static partial Regex ObjectPattern();

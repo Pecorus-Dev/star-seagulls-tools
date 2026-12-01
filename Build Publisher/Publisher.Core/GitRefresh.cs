@@ -65,4 +65,11 @@ public sealed partial class GitSource
         var baseline = Resolve(sources.BaselineCommit); var candidate = Resolve(sources.CandidateCommit);
         await RunAsync(ct, "-c", ExternalTools.GitSshSetting, "lfs", "fetch", "origin", baseline, candidate);
     }
+    public async Task FetchLfsCommits(IEnumerable<string> references, CancellationToken ct = default)
+    {
+        if (Origin != GameOrigin) throw new PublisherException("Le cache LFS ne correspond pas au dépôt du jeu.");
+        var commits = references.Select(Resolve).Distinct().ToArray();
+        if (commits.Length == 0) return;
+        await RunAsync(ct, new[] { "-c", ExternalTools.GitSshSetting, "lfs", "fetch", "origin" }.Concat(commits).ToArray());
+    }
 }

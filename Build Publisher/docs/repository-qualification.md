@@ -30,7 +30,7 @@ La publication et la baseline sont grisées avant chargement réussi de l'API et
 
 Les options avancées permettent d'importer un justificatif qualifié ou une référence externe compatible. Ce mode de preuve est indiqué dans le brouillon et ne doit pas être confondu avec la provenance des fichiers : ceux-ci sont toujours lus dans les commits Git sélectionnés et vérifiés. **Importer un JSON ne fournit pas un jeu ou un paquet source local complet.**
 
-Un mode local autonome serait un second parcours, avec ses propres sources, inventaires, contrôles et reçus, et des choix Forgejo désactivés. Il n'est pas implémenté par cette correction ; l'interface reste explicitement en mode dépôt Forgejo. Les imports de justificatifs sont facultatifs et n'imposent aucun outil producteur spécifique.
+La [sélection indépendante des sources](source-modes.md) ajoute maintenant le choix Dossier local pour chaque rôle, avec qualification et instantanés propres. Lorsque les deux sources sont locales, les choix Forgejo et la connexion sont désactivés. Un import JSON de justificatif ne remplace toujours pas les contenus nécessaires. Les paquets locaux/mixtes sont préparables pour revue ; leur publication exige l'adoption de leur provenance par Launcher/Web.
 
 ## Livraison et limites
 
