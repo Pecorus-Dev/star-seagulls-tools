@@ -6,6 +6,29 @@ public sealed partial class PublisherForm
     private readonly Label connectionStatus = new() { AutoSize = true, Padding = new(0, 3, 8, 3) };
     private readonly LinkLabel connectionSettingsLink = new() { Text = "Configurer…", AutoSize = true, Padding = new(0, 3, 0, 3), AccessibleName = "Ouvrir les paramètres de connexion Forgejo" };
     private string? verifiedConnectionTarget;
+    private bool hasStoredAccess;
+    private readonly Button quickConnection = new() { Text = "Se connecter à Forgejo", AutoSize = true, AccessibleName = "Connexion rapide Forgejo" };
+    private Button? refreshPublications;
+    private async Task QuickConnect(Func<Task>? configure = null, Func<Task>? refresh = null)
+    {
+        if (configure == null && refresh == null) UpdateConnectionStatus();
+        if (!hasStoredAccess)
+        {
+            await (configure ?? ConfigureForgejo)();
+            if (verifiedConnectionTarget == null) return;
+        }
+        await (refresh ?? RefreshForgejo)();
+    }
+    private void RenderRepositoryChoices()
+    {
+        var available = refreshed != null && verifiedConnectionTarget != null;
+        releaseList.Enabled = !busy && available && releaseList.Items.Count > 0;
+        baselineList.Enabled = !busy && available && baselineList.Items.Count > 0 && releaseList.SelectedItem != null;
+        quickConnection.Enabled = !busy;
+        quickConnection.Text = available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
+        if (refreshPublications != null) refreshPublications.Enabled = !busy && verifiedConnectionTarget != null;
+        if (draft.Step == 0) next.Enabled &= available && releaseList.SelectedItem != null && baselineList.SelectedItem != null;
+    }
     private readonly ComboBox releaseList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Publication Forgejo du jeu", DropDownWidth = 1000 };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
     private readonly Label notesOrigin = new() { AutoSize = true, MaximumSize = new(900, 0) };
@@ -20,17 +43,20 @@ public sealed partial class PublisherForm
     }
     private void UpdateConnectionStatus()
     {
+        hasStoredAccess = false;
         connectionStatus.Text = "Connexion à configurer"; connectionStatus.ForeColor = SystemColors.ControlText; connectionSettingsLink.Text = "Configurer…";
         try
         {
-            if (!File.Exists(ConnectionPath)) return;
+            if (!File.Exists(ConnectionPath)) { verifiedConnectionTarget = null; return; }
             var connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
-            if (WindowsCredentials.Read(connection.CredentialTarget) == null) return;
+            if (WindowsCredentials.Read(connection.CredentialTarget) == null) { verifiedConnectionTarget = null; return; }
+            hasStoredAccess = true;
+            if (verifiedConnectionTarget != connection.CredentialTarget) verifiedConnectionTarget = null;
             connectionStatus.Text = verifiedConnectionTarget == connection.CredentialTarget ? "Forgejo connecté" : "Forgejo : accès mémorisé — à vérifier";
             connectionStatus.ForeColor = verifiedConnectionTarget == connection.CredentialTarget ? Color.DarkGreen : SystemColors.ControlText;
             connectionSettingsLink.Text = "Paramètres…";
         }
-        catch { connectionStatus.Text = "Connexion à vérifier dans les paramètres"; }
+        catch { verifiedConnectionTarget = null; connectionStatus.Text = "Connexion à vérifier dans les paramètres"; }
     }
     private ForgejoClient ConnectForgejo(out ForgejoConnection connection)
     {
@@ -62,6 +88,7 @@ public sealed partial class PublisherForm
         draft.Release = new(connection, release, null, DateTimeOffset.UtcNow);
         loading = true; fields["candidate"].Clear(); if (replace) fields["notesText"].Text = release.Notes; loading = false;
         if (!string.IsNullOrWhiteSpace(fields["input"].Text)) { loading = true; fields["input"].Clear(); fields["qualification"].Clear(); loading = false; }
+        if (fields["proofMode"].Text != "external") { loading = true; fields["qualification"].Clear(); loading = false; inputState.Text = "La qualification de cette baseline sera recherchée dans le dépôt lors de la vérification."; }
         UpdateNotesOrigin(); Edited(0); TrySelectInput(); SaveDraft();
     }
     private void UpdateNotesOrigin() => notesOrigin.Text = draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :
@@ -100,6 +127,7 @@ public sealed partial class PublisherForm
             ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
             if (BaselineChoices.Verify(fresh, draft.Baseline) != pins.BaselineCommit) throw new PublisherException("La référence originale a changé. Revérifiez les sources.");
             VerifyInputBinding(fresh, pins);
+            await Task.Run(() => RecheckRepositoryQualification(source, fresh, pins));
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
         }
         catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); throw; }

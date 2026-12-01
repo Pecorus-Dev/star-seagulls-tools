@@ -57,6 +57,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var cache = new ToolStripMenuItem("Cache Git…"); cache.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cache);
         var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
         forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
+        quickConnection.Click += async (_, _) => await Run(() => QuickConnect()); settingsMenu.Items.Add(new ToolStripControlHost(quickConnection) { Margin = new(8, 0, 0, 0) });
         for (var i = 0; i < 4; i++)
         {
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
@@ -150,7 +151,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void Defaults()
     {
         loading = true;
-        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
+        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["proofMode"] = "repository", ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
         if (File.Exists(SourceSettingsFile)) { try { values["repository"] = Json.Read<SourceCacheSettings>(SourceSettingsFile).Repository; } catch (Exception) { } }
         foreach (var field in values) fields[field.Key].Text = field.Value; qualificationStamp = null; loading = false;
     }
@@ -169,7 +170,7 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         var restored = PreparationDraft.Restore(data);
         loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
-        fields["input"].Clear(); foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
+        repositoryProof = null; fields["input"].Clear(); fields["proofMode"].Text = data.Fields.ContainsKey("proofMode") ? data.Fields["proofMode"] : data.Fields.TryGetValue("qualification", out var oldProof) && !string.IsNullOrWhiteSpace(oldProof) ? "external" : "repository"; foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
         if (data.Sources != null) { fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
         SetRules(data.Rules); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
         baselineList.Items.Clear(); UpdateBaselineDetails();
@@ -179,7 +180,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void Edited(int earliest)
     {
         if (loading) return;
-        if (earliest == 0) qualificationStamp = null;
+        if (earliest == 0) { qualificationStamp = null; repositoryProof = null; }
         draft.Changed(earliest); analysis = null; analysisStamp = null; packageDirectory = null;
         status.Text = "Choix modifiés : les vérifications concernées sont à refaire."; summary.Text = status.Text;
         if (draft.PackageDirectory != null) packageSummary.Text = $"Ancien paquet conservé : {draft.PackageDirectory}\r\nLe brouillon courant a changé. Aucune publication de cet ancien paquet n'est sélectionnée.";
@@ -209,6 +210,7 @@ public sealed partial class PublisherForm : PublisherWindow
         next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : "Précédent";
         previous.Enabled = !busy && welcome == null && (draft.Step > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null;
+        RenderRepositoryChoices();
     }
     private async Task Run(Func<Task> action)
     {
@@ -276,7 +278,8 @@ public sealed partial class PublisherForm : PublisherWindow
         }
         if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); await source.FetchLfs(pins, cancellation.Token); }
         VerifyInputBinding(refreshed, pins);
-        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("Importez la référence qualifiée de cette publication depuis Git Builder.");
+        if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed);
+        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
         var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
         PublisherInputs.VerifyInventory(qualification, await Task.Run(() => source.Inspect(pins.BaselineCommit)));
         qualificationStamp = QualificationStamp();
@@ -325,7 +328,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var current = analysis ?? throw new PublisherException("Lancez les vérifications avant de préparer le paquet.");
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
         var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
-        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = Json.FileHash(fields["qualification"].Text), manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
+        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = Json.FileHash(fields["qualification"].Text), manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
         packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
         packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis.";
     }
@@ -346,16 +349,24 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private void LoadRequest(BuildRequest r)
     {
-        var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile);
+        var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile); repositoryProof = null;
         SafePaths.Unique(importedRules.Select(rule => rule.Path));
         loading = true; draft = new(); fields["input"].Clear(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Associez cette session à une publication Forgejo."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
-        var values = new Dictionary<string, string> { ["repository"] = r.Repository, ["baseline"] = r.BaselineRef, ["candidate"] = r.CandidateRef, ["qualification"] = r.QualificationFile, ["previous"] = r.PreviousManifest ?? "", ["version"] = r.Version, ["build"] = r.Build.ToString(), ["launcher"] = r.MinLauncherBuild.ToString(), ["notesText"] = importedNotes, ["output"] = r.OutputRoot };
+        var values = new Dictionary<string, string> { ["repository"] = r.Repository, ["baseline"] = r.BaselineRef, ["candidate"] = r.CandidateRef, ["qualification"] = r.QualificationFile, ["proofMode"] = "external", ["previous"] = r.PreviousManifest ?? "", ["version"] = r.Version, ["build"] = r.Build.ToString(), ["launcher"] = r.MinLauncherBuild.ToString(), ["notesText"] = importedNotes, ["output"] = r.OutputRoot };
         try { foreach (var value in values) fields[value.Key].Text = value.Value; SetRules(importedRules); }
         finally { loading = false; }
         Render();
     }
     internal async Task VerifyFixtureSession(string session)
     {
+        if (releaseList.Enabled || baselineList.Enabled || next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion.");
+        var routes = new List<string>(); hasStoredAccess = false; verifiedConnectionTarget = null;
+        await QuickConnect(() => { routes.Add("credentials"); return Task.CompletedTask; }, () => { routes.Add("refresh"); return Task.CompletedTask; });
+        if (!routes.SequenceEqual(new[] { "credentials" })) throw new Exception("La connexion sans identifiants doit ouvrir les réglages.");
+        routes.Clear(); hasStoredAccess = true;
+        await QuickConnect(() => throw new Exception("Réglages redemandés malgré accès mémorisé."), () => { routes.Add("refresh"); return Task.CompletedTask; });
+        if (!routes.SequenceEqual(new[] { "refresh" })) throw new Exception("La connexion mémorisée doit actualiser directement.");
+        hasStoredAccess = false;
         InterfaceScaleChecks.Run(this, store.Directory);
         if (baselineList.Bottom > baselineDetails.Top || releaseList.Bottom > releasePreview.Top) throw new Exception($"Sélecteurs superposés : baseline {baselineList.Bottom}/{baselineDetails.Top}, publication {releaseList.Bottom}/{releasePreview.Top}.");
         ready = true; VerifyForgejoControls(); WindowsCredentialChecks.Run(); var request = Json.Read<BuildRequest>(session); LoadRequest(request); var q = Json.Read<SteamQualification>(request.QualificationFile);
@@ -365,6 +376,11 @@ public sealed partial class PublisherForm : PublisherWindow
         loading = true; PopulateBaselines(refreshed); releaseList.Items.Add(new ForgejoRelease(100, "Publication de test", "fixture-release", "Notes synthétiques", DateTimeOffset.UtcNow, false)); loading = false; releaseList.SelectedIndex = 0;
         var inputFixture = Path.Combine(store.Directory, "source-input.fixture.json"); File.WriteAllBytes(inputFixture, Json.Bytes(new PublisherInput(PublisherInputs.Schema, GitSource.GameOrigin, "fixture-release", candidateCommit, "baseline/fixture-original", q)));
         StorePublisherInput(inputFixture);
+        verifiedConnectionTarget = draft.Release!.Connection.CredentialTarget; Render();
+        if (!releaseList.Enabled || !baselineList.Enabled || !next.Enabled) throw new Exception("Les choix chargés après connexion doivent être utilisables.");
+        var loadedReferences = refreshed; refreshed = null; Render();
+        if (releaseList.Enabled || baselineList.Enabled || next.Enabled) throw new Exception("La perte d'accès doit griser les choix sans utiliser un cache implicitement hors ligne.");
+        refreshed = loadedReferences; Render();
         if (draft.Baseline?.Commit != baselineCommit || fields.ContainsKey("steamRoot") || string.IsNullOrWhiteSpace(fields["input"].Text)) throw new Exception("La référence n'a pas sélectionné la baseline sans dossier Steam.");
         if (typeof(PublisherForm).Assembly.GetType("StarSeagulls.Publisher.Windows.SteamMaintenanceForm") != null) throw new Exception("L'ancien assistant de maintenance est encore livré.");
         var storedReference = fields["input"].Text; var referenceBytes = File.ReadAllBytes(storedReference);
@@ -397,6 +413,25 @@ public sealed partial class PublisherForm : PublisherWindow
         if (draft.Step != 0 || draft.Sources != null || packageDirectory != null || !File.Exists(Path.Combine(retainedPackage, "manifest.json"))) throw new Exception("Nouvelle préparation incorrecte.");
         var archived = Directory.GetFiles(store.Directory, "preparation.archived-*.json");
         if (archived.Length == 0 || !archived.Select(Json.Read<DraftData>).Any(d => d.Fields["notesText"].EndsWith("Changed draft", StringComparison.Ordinal))) throw new Exception("Le dernier brouillon n'a pas été archivé.");
+        var repositoryFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-repository-session.json");
+        if (File.Exists(repositoryFixture)) await VerifyRepositoryFixture(repositoryFixture);
+    }
+    private async Task VerifyRepositoryFixture(string session)
+    {
+        var request = Json.Read<BuildRequest>(session); LoadRequest(request); var source = new GitSource(request.Repository);
+        var baseline = source.Resolve(request.BaselineRef); var candidate = source.Resolve(request.CandidateRef);
+        refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("refs/publisher/tags/baseline/repository-fixture", baseline), new("refs/publisher/tags/repository-fixture", candidate)]);
+        loading = true; PopulateBaselines(refreshed); releaseList.Items.Add(new ForgejoRelease(200, "Publication du dépôt", "repository-fixture", "Fixture sans export", DateTimeOffset.UtcNow, false)); loading = false;
+        releaseList.SelectedIndex = 0; baselineList.SelectedIndex = 0; fields["candidate"].Text = candidate;
+        verifiedConnectionTarget = draft.Release!.Connection.CredentialTarget;
+        await UseRepositoryQualification(); Render();
+        if (File.Exists(fields["qualification"].Text) || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("Le test du dépôt ne doit pas commencer avec un justificatif importé.");
+        await Advance(); Render();
+        if (repositoryProof == null || draft.Step != 1 || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("La qualification du dépôt doit suffire sans export Git Builder.");
+        await Advance(); await Analyze(); await Advance(); Render();
+        if (packageDirectory == null || !draft.PackageMatchesDraft) throw new Exception("Le dépôt qualifié doit permettre de préparer un paquet sans import externe.");
+        PackageVerifier.Verify(packageDirectory);
+        using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "repository-native-package.fixture.png"));
     }
 }
 

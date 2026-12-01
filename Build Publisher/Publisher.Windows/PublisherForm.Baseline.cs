@@ -9,13 +9,14 @@ public sealed partial class PublisherForm
         if (loading || baselineList.SelectedItem is not BaselineSelection selected) return;
         if (draft.Baseline == selected) return;
         draft.Baseline = selected; loading = true; fields["baseline"].Text = selected.Commit; loading = false;
+        if (fields["proofMode"].Text != "external") { loading = true; fields["qualification"].Clear(); loading = false; }
         Edited(0); UpdateBaselineDetails(); SaveDraft();
     }
     private void UpdateBaselineDetails()
     {
         baselineDetails.Text = draft.Baseline == null ? "Choisissez un tag de l'original dans la liste ; aucune référence n'est validée par une saisie manuelle." :
             "Original : " + draft.Baseline + ".";
-        if (fields.TryGetValue("qualification", out var proof)) baselineDetails.Text += File.Exists(proof.Text) ? " Qualification importée, inventaire à contrôler." : " Référence qualifiée à importer depuis Git Builder.";
+        if (fields.TryGetValue("qualification", out var proof)) baselineDetails.Text += File.Exists(proof.Text) ? " Qualification disponible, inventaire à contrôler." : " Qualification à rechercher dans le dépôt lors de la vérification.";
     }
     private void PopulateBaselines(RefreshedSources references)
     {

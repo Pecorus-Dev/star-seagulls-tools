@@ -1,6 +1,6 @@
 # Référence qualifiée Git Builder → Publisher, version 1
 
-Contrat d'entrée privé implémenté par Publisher après la séparation approuvée le 1 décembre 2026. Son export dans Git Builder reste à réaliser par son responsable ; cette livraison ne prétend pas que Git Builder le produit déjà. Le schéma machine est [publisher-input.schema.json](publisher-input.schema.json).
+Contrat d'entrée privé facultatif, utilisable par Git Builder ou tout autre producteur compatible. Le parcours principal lit la [qualification versionnée dans le dépôt](repository-qualification.md) et n'impose aucun export externe. Son export dans Git Builder reste à réaliser par son responsable ; cette livraison ne prétend pas que Git Builder le produit déjà. Le schéma machine est [publisher-input.schema.json](publisher-input.schema.json).
 
 La référence transporte uniquement des métadonnées : origine privée attendue, tag de publication, commit candidat, tag de baseline et qualification Steam liée à son inventaire. Elle ne contient ni chemin local obligatoire, ni jeu, ni clé ou mot de passe. Les notes viennent de la publication Forgejo et restent modifiables pour le paquet. Les archives modifiées sont traitées entières en V1.
 
@@ -20,7 +20,7 @@ Une qualification ne certifie pas à elle seule la compatibilité fonctionnelle 
 ## Parcours et contrôles
 
 1. Configurer une fois le cache Git et la connexion Forgejo dans les paramètres Publisher, puis actualiser les publications.
-2. Choisir la publication et importer sa référence JSON depuis Git Builder. Publisher conserve une copie privée adressée par empreinte dans son profil local et propose automatiquement la baseline correspondante. Lors des préparations suivantes, une référence unique déjà importée pour ce tag est retrouvée automatiquement. Plusieurs références nécessitent un import explicite pour choisir celle à utiliser.
+2. Pour utiliser un justificatif externe, ouvrir les détails avancés puis importer la référence JSON. Publisher conserve une copie privée adressée par empreinte dans son profil local et propose automatiquement la baseline correspondante. Lors des préparations suivantes dans ce mode de preuve externe, une référence unique déjà importée pour ce tag est retrouvée automatiquement. Plusieurs références nécessitent un import explicite pour choisir celle à utiliser. Le bouton Utiliser la qualification du dépôt revient au parcours principal.
 3. Vérifier les sources : l'API confirme la publication et son tag ; Git confirme les commits des deux tags ; les contenus LFS sont récupérés puis l'inventaire effectif de la baseline est comparé à la qualification. Aucun original Steam local n'est requis, aucun checkout/pull des fichiers de travail n'est effectué.
 4. Les états de vérification ne sont jamais réutilisés aveuglément après réouverture. Toute modification du document importé ou de sa preuve après contrôle bloque la suite. Un tag déplacé ou supprimé, un candidat différent, une qualification incomplète ou un contenu LFS manquant/altéré bloque la préparation.
 5. Après classement du contenu, vérification puis préparation, Publisher produit le paquet complet, le manifeste et les notes. La publication beta exige les prérequis communs et l'approbation du paquet précis ; la recette puis la promotion stable réutilisent les mêmes contenus.
