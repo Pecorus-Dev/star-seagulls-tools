@@ -6,8 +6,6 @@ public sealed partial class PublisherForm
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
         body.Controls.Add(Hint("Sélectionnez la baseline et la version modifiée à comparer."));
-        body.Controls.Add(selectionConnection);
-        returnConnection.Click += (_, _) => NavigateWorkflow(NeedsRepository ? 1 : 0); body.Controls.Add(returnConnection);
         AddSourceChoices(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
         baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
@@ -17,7 +15,7 @@ public sealed partial class PublisherForm
         Field(technical, "qualification", "Qualification retenue", 0).ReadOnly = true; fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails(); InternalField("input"); InternalField("proofMode");
         Field(technical, "snapshotStore", "Instantanés privés hors Git", 0, "folder"); fields["snapshotStore"].TextChanged += (_, _) => { if (!loading) localApproval.Checked = false; };
         advanced.Controls.Add(technical); AddButton(advanced, "Importer une référence externe…", ImportPublisherInput); AddButton(advanced, "Importer un justificatif Steam du dépôt…", ImportLegacyQualification); AddButton(advanced, "Utiliser la qualification du dépôt", UseRepositoryQualification); AddButton(advanced, "Revoir un tag de publication déplacé…", ReconfirmRelease);
-        var details = new LinkLabel { Text = "Détails, espace privé et justificatifs externes…", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; body.Controls.Add(details); body.Controls.Add(advanced);
+        var details = new LinkLabel { Text = "Détails techniques et dépannage (facultatif)…", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; body.Controls.Add(details); body.Controls.Add(advanced);
         var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); body.Controls.Add(actions);
         sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); body.Controls.Add(sourceSummary); return panel;
     }

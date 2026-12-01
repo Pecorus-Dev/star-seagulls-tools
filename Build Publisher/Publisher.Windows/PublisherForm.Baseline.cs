@@ -2,7 +2,7 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
-    private readonly ComboBox baselineList = new() { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Tag de l'original Steam", DropDownWidth = 1000 };
+    private readonly SourceList baselineList = new() { AccessibleName = "Tag de l'original Steam" };
     private readonly Label baselineDetails = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Actualisez les choix pour sélectionner un tag baseline/." };
     private void SelectBaseline()
     {

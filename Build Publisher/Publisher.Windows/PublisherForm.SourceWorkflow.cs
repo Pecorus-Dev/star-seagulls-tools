@@ -8,8 +8,6 @@ public sealed partial class PublisherForm
     private bool originsAccepted;
     private readonly CheckBox automaticConnection = new() { Text = "Connexion automatique", AutoSize = true };
     private readonly Label connectionDestination = new() { AutoSize = true, MaximumSize = new(1050, 0), Padding = new(0, 12, 0, 12) };
-    private readonly Label selectionConnection = new() { AutoSize = true, MaximumSize = new(1050, 0) };
-    private readonly Button returnConnection = new() { AutoSize = true };
     private readonly ToolStripMenuItem cacheSettingsItem = new("Cache Git…");
     private bool ConnectionLocked => draft.Step > 0 || sourceStage == 2;
     private int WorkflowStep => draft.Step == 0 ? sourceStage : draft.Step + 2;
@@ -109,13 +107,20 @@ public sealed partial class PublisherForm
         }
         catch { text = "Paramètres mémorisés à vérifier avant connexion."; }
         connectionDestination.Text = text;
-        selectionConnection.Text = NeedsRepository ? "Connexion Forgejo verrouillée pour cette préparation." : "Sources locales — aucune connexion nécessaire.";
-        returnConnection.Text = NeedsRepository ? "Revenir à la connexion pour modifier…" : "Revenir au choix des origines…";
         forgejoSettingsItem.Enabled = cacheSettingsItem.Enabled = !busy && !ConnectionLocked;
         forgejoSettingsItem.ToolTipText = cacheSettingsItem.ToolTipText = ConnectionLocked ? "Revenez à l'étape Connexion pour modifier les sources." : "Configurer l'accès avant validation";
         automaticConnection.Enabled = !busy && !ConnectionLocked;
         connectionSettingsLink.Enabled = !busy && !ConnectionLocked;
     }
+}
+
+internal sealed class SourceList : ComboBox
+{
+    public SourceList() { Dock = DockStyle.Top; DropDownStyle = ComboBoxStyle.DropDownList; }
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); DropDownWidth = Math.Max(1, Width); }
+    // Reading scale and DPI can change native popup dimensions independently from layout.
+    // Align after those transformations, just before Windows displays the list.
+    protected override void OnDropDown(EventArgs e) { DropDownWidth = Math.Max(1, Width); base.OnDropDown(e); }
 }
 
 internal static class ForgejoPreferences

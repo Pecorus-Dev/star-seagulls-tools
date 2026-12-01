@@ -93,6 +93,14 @@ public sealed partial class PublisherForm
             verifiedConnectionTarget = new ForgejoConnection("https://forgejo.invalid", "fixture", "game").CredentialTarget;
             if (localBaseline && localCandidate) { refreshed = null; verifiedConnectionTarget = null; }
             localApproval.Checked = localBaseline || localCandidate; Render();
+            if (!localBaseline && !localCandidate && baselineList.Width != releaseList.Width) throw new Exception("Les deux champs de sélection doivent avoir la même largeur.");
+            if (previous.Text != (NeedsRepository ? "Précédent — Connexion" : "Précédent — Origine des sources")) throw new Exception("Le bouton Précédent doit annoncer sa destination : " + version);
+            foreach (var list in new[] { baselineList, releaseList }.Where(list => list.Enabled))
+            {
+                list.DroppedDown = true;
+                if (list.DropDownWidth != list.Width) throw new Exception("La liste ouverte doit garder la largeur du champ : " + version);
+                list.DroppedDown = false;
+            }
             if (!baselineModeChoice.Text.Contains(localBaseline ? "Dossier local" : "Dépôt Forgejo") || !candidateModeChoice.Text.Contains(localCandidate ? "Dossier local" : "Dépôt Forgejo")) throw new Exception("Les modes sélectionnés doivent être lisibles : " + version);
             if (releaseList.Enabled == localCandidate || baselineList.Enabled == localBaseline || !next.Enabled) throw new Exception("Activation incorrecte des choix indépendants : " + version);
             if (localBaseline && localCandidate && quickConnection.Enabled) throw new Exception("Un parcours entièrement local ne doit pas nécessiter de connexion.");

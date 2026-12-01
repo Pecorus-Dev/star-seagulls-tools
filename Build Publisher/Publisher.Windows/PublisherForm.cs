@@ -228,7 +228,7 @@ public sealed partial class PublisherForm : PublisherWindow
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {Array.IndexOf(visibleSteps, current) + 1} sur {visibleSteps.Length} — {StepNames[current]}";
         next.Text = draft.Step switch { 0 => "Suivant", 1 => "Valider le contenu", 2 => "Valider la version et les notes", 3 => "Préparer le paquet", _ => "Paquet préparé" };
         next.Enabled = !busy && welcome == null && draft.Step < 4 && (draft.Step != 3 || draft.ReportVerified);
-        next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : "Précédent";
+        next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : WorkflowStep == 2 ? NeedsRepository ? "Précédent — Connexion" : "Précédent — Origine des sources" : "Précédent";
         previous.Enabled = !busy && welcome == null && (WorkflowStep > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
         RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage();

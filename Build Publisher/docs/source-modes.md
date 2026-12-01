@@ -12,7 +12,7 @@
 
 L'étape Connexion est masquée et ignorée en local/local ; le fil comporte alors six étapes numérotées à la suite. Les trois premiers écrans alimentent le contrôle des sources existant : une connexion réussie ne valide jamais à elle seule une baseline ou une publication.
 
-Les paramètres Forgejo et le cache Git sont verrouillés dès la sélection des sources. Le bouton **Revenir à la connexion pour modifier…** permet de les déverrouiller ; en local il renvoie au choix des origines. Ce retour invalide les sources et les calculs suivants sans supprimer les anciens paquets. Les paramètres d'affichage restent accessibles. Un retour arrière ne lance pas de connexion automatiquement : utilisez Se connecter ou Suivant après avoir revu les paramètres.
+Les paramètres Forgejo et le cache Git sont verrouillés dès la sélection des sources. Le bouton **Précédent — Connexion** permet de les déverrouiller ; en local, **Précédent — Origine des sources** renvoie au choix des origines. Ce retour invalide les sources et les calculs suivants sans supprimer les anciens paquets. Les paramètres d'affichage restent accessibles. Un retour arrière ne lance pas de connexion automatiquement : utilisez Se connecter ou Suivant après avoir revu les paramètres.
 
 Le choix Connexion automatique est mémorisé sur ce poste dans forgejo-preferences.json et accessible aussi depuis les paramètres de connexion, avant validation. Les autorisations restent exclusivement dans le Gestionnaire d'informations d'identification Windows. Une erreur ou une annulation maintient le blocage de la suite.
 
@@ -62,3 +62,21 @@ Le changement de baseline, y compris le passage d'une identité Git à une ident
 Le brouillon version 3 conserve les origines, chemins et choix. À la réouverture, les confirmations et états de vérification ne sont pas réutilisés ; les sources doivent être validées à nouveau. Une préparation interrompue pendant la sélection revient à Connexion si Forgejo est nécessaire, en conservant les choix. En mode entièrement local, elle retrouve la sélection et demande une nouvelle confirmation de capture. Les anciennes préparations restent compatibles avec les contrôles du moteur, en conservant notes, classement et anciens paquets sans les déclarer automatiquement revalidés.
 
 Les fixtures couvrent les quatre combinaisons, la préparation client/Solo, l'absence de réseau en local, la capture explicite, la réutilisation des objets, les exclusions, les changements après capture, l'altération d'objets, l'annulation, les pointeurs LFS manquants, la qualification incorrecte, la protection des répertoires et le refus de publication sans contrat adopté. Les parcours Windows sont exercés aux six tailles proposées avec sauvegarde/reprise et invalidation après changement d'origine. Les fichiers de jeu des fixtures sont synthétiques et aucun jeu/serveur n'est lancé.
+
+
+## Détails techniques et dépannage (facultatif)
+
+Ce volet reste fermé par défaut. Dans le parcours Forgejo normal, aucun de ces champs n'est à remplir : Publisher retrouve les commits et recherche la qualification dans le dépôt.
+
+| Élément | Utilité |
+| --- | --- |
+| Cache Git | Copie locale utilisée pour lire les commits et les contenus Git LFS. Ce dossier n'est pas le paquet distribué. |
+| Identités baseline/version | Commits exacts servant à tracer et figer les deux sources ; champs en lecture seule. |
+| Qualification retenue | Justificatif reliant l'original Steam à son inventaire. Son chemin est renseigné lorsque le contrôle la retrouve. |
+| Instantanés privés | Stockage des captures immuables des dossiers locaux, hors Git ; utile aux sources locales/mixtes. |
+| Importer une référence externe | Charger un justificatif d'entrée préparé séparément, optionnel. |
+| Importer un justificatif Steam | Fournir exceptionnellement la preuve contrôlée d'une baseline Git quand elle n'est pas versionnée. |
+| Utiliser la qualification du dépôt | Revenir à la recherche automatique après avoir choisi un justificatif externe. |
+| Revoir un tag déplacé | Réexaminer explicitement une publication dont le tag a changé ; aucune acceptation silencieuse du nouveau commit. |
+
+Un champ vide avant vérification ne signifie pas qu'il faut le saisir manuellement. Si une preuve obligatoire manque, le contrôle bloque la suite et l'indique.

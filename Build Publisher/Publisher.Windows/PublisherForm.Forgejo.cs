@@ -50,7 +50,7 @@ public sealed partial class PublisherForm
         quickConnection.Text = !NeedsRepository ? "Connexion non requise (local)" : available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
         if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
     }
-    private readonly ComboBox releaseList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Publication Forgejo du jeu", DropDownWidth = 1000 };
+    private readonly SourceList releaseList = new() { AccessibleName = "Publication Forgejo du jeu" };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
     private readonly Label notesOrigin = new() { AutoSize = true, MaximumSize = new(900, 0) };
     private string ConnectionPath => Path.Combine(store.Directory, "forgejo-connection.json");

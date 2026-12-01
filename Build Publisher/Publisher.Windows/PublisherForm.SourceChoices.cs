@@ -15,13 +15,14 @@ public sealed partial class PublisherForm
     private static FlowLayoutPanel Vertical() => new() { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private static Control SourceGroup(string title, params Control[] children)
     {
-        var box = new GroupBox { Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new(850, 0), Padding = new(12, 16, 12, 24) };
+        var box = new GroupBox { Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new(1170, 0), Padding = new(12, 16, 12, 24) };
         var body = Vertical(); box.Controls.Add(body); body.Controls.AddRange(children); return box;
     }
     private void AddOriginChoices(Control parent)
     {
-        parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineModeChoice));
-        parent.Controls.Add(SourceGroup("Version modifiée à distribuer", candidateModeChoice));
+        var original = SourceGroup("Original de référence — baseline", baselineModeChoice); original.MinimumSize = new(850, 0);
+        var modified = SourceGroup("Version modifiée à distribuer", candidateModeChoice); modified.MinimumSize = new(850, 0);
+        parent.Controls.Add(original); parent.Controls.Add(modified);
     }
     private void AddSourceChoices(Control parent)
     {
