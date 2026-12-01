@@ -15,7 +15,7 @@ public sealed partial class PublisherForm
     {
         baselineDetails.Text = draft.Baseline == null ? "Choisissez un tag de l'original dans la liste ; aucune référence n'est validée par une saisie manuelle." :
             "Original : " + draft.Baseline + ".";
-        if (fields.TryGetValue("qualification", out var proof)) baselineDetails.Text += File.Exists(proof.Text) ? " Preuve Steam chargée, à vérifier." : " Preuve Steam à charger ci-dessous.";
+        if (fields.TryGetValue("qualification", out var proof)) baselineDetails.Text += File.Exists(proof.Text) ? " Qualification importée, inventaire à contrôler." : " Référence qualifiée à importer depuis Git Builder.";
     }
     private void PopulateBaselines(RefreshedSources references)
     {

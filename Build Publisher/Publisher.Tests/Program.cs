@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using StarSeagulls.Publisher;
 
-if (SteamCmdChecks.IsChild(args)) { await SteamCmdChecks.Child(args); return; }
 
 // No game data, no network, no NuGet test dependency. Every fixture has its own private directory and Git repository.
 var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine(Environment.CurrentDirectory, ".publisher", "tests-" + Guid.NewGuid().ToString("N")));
@@ -31,7 +30,7 @@ Write("data/a.pak", "original-a"); Write("data/b.pak", "original-b"); Write("clo
 var baseline = Commit("synthetic original");
 var source = new GitSource(repo); var inventory = source.Inspect(baseline);
 // The numbers below are fixture identifiers only; no file is ever sent to the real Web server.
-var q = new SteamQualification(baseline, inventory.InventorySha256, "999999", "999999", new() { ["999999"] = "999999" }, "Synthetic isolated test evidence", "automated-fixture", DateTimeOffset.UtcNow.AddMinutes(-1));
+var q = new SteamQualification(baseline, inventory.InventorySha256, "212070", "999999", new() { ["999999"] = "999999" }, "Synthetic isolated test evidence", "automated-fixture", DateTimeOffset.UtcNow.AddMinutes(-1));
 var qualification = Save("qualification.json", q);
 var rules = Save("rules.json", new List<ContentRule> {
     new("data/a.pak", "shared", "synthetic client archive"), new("data/b.pak", "multiplayer", "synthetic client archive"),
@@ -153,6 +152,5 @@ Save("ui-session.json", Request(v1, "ui-fixture", 1) with { OutputRoot = Path.Co
 checks += await GuidedWorkflowChecks.Run(root, repo, baseline, v1);
 checks += ExternalToolChecks.Run(root, repo, v1);
 checks += await ForgejoChecks.Run(root, repo, baseline, v1);
-checks += await SteamMaintenanceChecks.Run(root);
-checks += await SteamCmdChecks.Run(root);
+checks += PublisherInputChecks.Run(root, repo, baseline, v1, q);
 Console.WriteLine($"\n{checks} checks passed. Private fixtures: {root}");

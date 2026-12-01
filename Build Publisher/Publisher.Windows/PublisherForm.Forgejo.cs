@@ -61,7 +61,8 @@ public sealed partial class PublisherForm
         }
         draft.Release = new(connection, release, null, DateTimeOffset.UtcNow);
         loading = true; fields["candidate"].Clear(); if (replace) fields["notesText"].Text = release.Notes; loading = false;
-        UpdateNotesOrigin(); Edited(0); SaveDraft();
+        if (!string.IsNullOrWhiteSpace(fields["input"].Text)) { loading = true; fields["input"].Clear(); fields["qualification"].Clear(); loading = false; }
+        UpdateNotesOrigin(); Edited(0); TrySelectInput(); SaveDraft();
     }
     private void UpdateNotesOrigin() => notesOrigin.Text = draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :
         "Source des notes : " + draft.Release.Release.Tag + (fields["notesText"].Text == draft.Release.Release.Notes ? " — texte Forgejo" : " — notes du paquet personnalisées/conservées");
@@ -98,6 +99,7 @@ public sealed partial class PublisherForm
             var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token);
             ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
             if (BaselineChoices.Verify(fresh, draft.Baseline) != pins.BaselineCommit) throw new PublisherException("La référence originale a changé. Revérifiez les sources.");
+            VerifyInputBinding(fresh, pins);
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
         }
         catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); throw; }

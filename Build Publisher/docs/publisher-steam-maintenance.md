@@ -1,3 +1,7 @@
+# Archive — parcours Steam avant séparation
+
+Ce guide décrit le Publisher conservé au tag publisher/pre-split-2026-12-01. Ce parcours n’est plus accessible dans le Publisher courant : ses sources se trouvent dans [legacy-git-builder](../legacy-git-builder/README.md) pour reprise future par Git Builder. Le parcours actuel est décrit dans le [contrat d’entrée](publisher-input-contract.md).
+
 # Assistant de mise à jour de la base Steam
 
 Accessible depuis **Préparation → Mettre à jour la base Steam…** dans l'application Windows Publisher. Cette fonction maintient les originaux privés et prépare leur adaptation au jeu modifié ; la préparation/publication du patch joueur reste un parcours distinct.
