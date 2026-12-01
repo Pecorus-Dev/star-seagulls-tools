@@ -3,7 +3,7 @@ using System.Text;
 
 namespace StarSeagulls.Publisher.Windows;
 
-public sealed partial class PublisherForm : Form
+public sealed partial class PublisherForm : PublisherWindow
 {
     private static readonly string[] StepNames = ["Sources", "Version et contenu", "Vérifications", "Paquet prêt"];
     private readonly Dictionary<string, TextBox> fields = [];
@@ -55,6 +55,7 @@ public sealed partial class PublisherForm : Form
         foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
         var parameters = new ToolStripMenuItem("⚙ &Paramètres ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5), ToolTipText = "Ouvrir les réglages de l'application" }; var connections = new ToolStripMenuItem("&Connexions");
         connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); settingsMenu.Items.Add(parameters);
+        var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
         forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
         for (var i = 0; i < 4; i++)
         {
@@ -408,6 +409,8 @@ public sealed partial class PublisherForm : Form
     }
     internal async Task VerifyFixtureSession(string session)
     {
+        InterfaceScaleChecks.Run(this, store.Directory);
+        if (baselineList.Bottom > baselineDetails.Top || releaseList.Bottom > releasePreview.Top) throw new Exception($"Sélecteurs superposés : baseline {baselineList.Bottom}/{baselineDetails.Top}, publication {releaseList.Bottom}/{releasePreview.Top}.");
         ready = true; VerifyForgejoControls(); WindowsCredentialChecks.Run(); using (var assistant = new SteamMaintenanceForm("synthetic-fixture", Path.Combine(store.Directory, "steam-operations"), store.Directory)) { assistant.Show(this); assistant.VerifyLayout(store.Directory); assistant.Close(); } var request = Json.Read<BuildRequest>(session); LoadRequest(request); var q = Json.Read<SteamQualification>(request.QualificationFile);
         // In-memory source receipts only in this smoke test. Fetch and Steam parsing have separate isolated tests.
         refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("fixture", new GitSource(request.Repository).Resolve(request.CandidateRef))]); steam = new(q.AppId, q.BuildId, q.DepotManifests, new('a', 64));

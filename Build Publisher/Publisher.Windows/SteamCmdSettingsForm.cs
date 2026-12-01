@@ -1,6 +1,6 @@
 namespace StarSeagulls.Publisher.Windows;
 
-internal sealed class SteamCmdSettingsForm : Form
+internal sealed class SteamCmdSettingsForm : PublisherWindow
 {
     private readonly TextBox executable = new() { Dock = DockStyle.Fill };
     private readonly TextBox downloads = new() { Dock = DockStyle.Fill };

@@ -1,6 +1,6 @@
 namespace StarSeagulls.Publisher.Windows;
 
-internal sealed class ForgejoSettingsForm : Form
+internal sealed class ForgejoSettingsForm : PublisherWindow
 {
     private readonly TextBox address = new() { Dock = DockStyle.Fill, PlaceholderText = "Adresse du serveur ou du dépôt Forgejo" };
     private readonly TextBox username = new() { Dock = DockStyle.Fill, PlaceholderText = "Votre identifiant Forgejo" };

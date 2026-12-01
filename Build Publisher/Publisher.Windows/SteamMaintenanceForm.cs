@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace StarSeagulls.Publisher.Windows;
 
-internal sealed partial class SteamMaintenanceForm : Form
+internal sealed partial class SteamMaintenanceForm : PublisherWindow
 {
     private readonly SteamMaintenance service = new();
     private readonly TextBox repository = new() { Dock = DockStyle.Fill };

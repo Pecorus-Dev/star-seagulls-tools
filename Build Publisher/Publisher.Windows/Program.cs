@@ -14,6 +14,9 @@ internal static class Program
         var sessionIndex = Array.IndexOf(args, "--session");
         var smokeStore = isSmoke && sessionIndex >= 0 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[sessionIndex + 1]))!, "ui-state") : null;
         var dataIndex = Array.IndexOf(args, "--data-directory");
+        var profile = smokeStore ?? (dataIndex >= 0 ? args[dataIndex + 1] : isSmoke ? Path.Combine(Path.GetTempPath(), "PublisherUiSmoke-" + Guid.NewGuid().ToString("N")) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation"));
+        var scaleIndex = Array.IndexOf(args, "--ui-scale");
+        InterfaceScale.Configure(profile, isSmoke && scaleIndex >= 0 ? int.Parse(args[scaleIndex + 1]) : null);
         PublisherForm form;
         try { form = new PublisherForm(isSmoke, smokeStore ?? (dataIndex >= 0 ? args[dataIndex + 1] : null)); }
         catch (IOException) { MessageBox.Show("Le dossier de préparation est indisponible ou déjà utilisé par une autre instance de Publisher.", "Publisher", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
