@@ -214,7 +214,7 @@ public sealed partial class PublisherForm : PublisherWindow
         footer.Enabled = !busy && welcome == null;
         for (var i = 0; i < pages.Length; i++) { pages[i].Visible = welcome == null && i == (viewingSavedPackage ? 4 : draft.Step); crumbs[i].Enabled = !busy && welcome == null && (i <= draft.AvailableThrough || i == draft.Step); crumbs[i].Text = $"{i + 1}. {StepNames[i]}" + (i == draft.Step && !viewingSavedPackage ? " ●" : i < draft.AvailableThrough ? " ✓" : ""); }
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {draft.Step + 1} sur 5 — {StepNames[draft.Step]}";
-        next.Text = draft.Step switch { 0 => "Figer et vérifier les sources", 1 => "Valider le contenu", 2 => "Valider la version et les notes", 3 => "Préparer le paquet", _ => "Paquet préparé" };
+        next.Text = draft.Step switch { 0 => "Suivant", 1 => "Valider le contenu", 2 => "Valider la version et les notes", 3 => "Préparer le paquet", _ => "Paquet préparé" };
         next.Enabled = !busy && welcome == null && draft.Step < 4 && (draft.Step != 3 || draft.ReportVerified);
         next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : "Précédent";
         previous.Enabled = !busy && welcome == null && (draft.Step > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
@@ -233,7 +233,9 @@ public sealed partial class PublisherForm : PublisherWindow
         rulesGrid.EndEdit();
         switch (draft.Step)
         {
-            case 0: await ValidateSources(); draft.Go(1); break;
+            case 0:
+                if (!await EnsureInitialRepositoryChoices()) break;
+                await ValidateSources(); draft.Go(1); break;
             case 1:
                 if (draft.Sources == null || draft.AvailableThrough < 1) throw new PublisherException("Revérifiez les sources.");
                 if (Rules().Any(r => r.Usage == "review" || string.IsNullOrWhiteSpace(r.Reason))) throw new PublisherException("Classez et justifiez chaque différence avant de continuer.");
@@ -372,7 +374,8 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     internal async Task VerifyFixtureSession(string session)
     {
-        if (releaseList.Enabled || baselineList.Enabled || next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion.");
+        if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion, mais Suivant doit permettre de se connecter.");
+        await VerifyInitialRepositoryChoices();
         var routes = new List<string>(); hasStoredAccess = false; verifiedConnectionTarget = null;
         await QuickConnect(() => { routes.Add("credentials"); return Task.CompletedTask; }, () => { routes.Add("refresh"); return Task.CompletedTask; });
         if (!routes.SequenceEqual(new[] { "credentials" })) throw new Exception("La connexion sans identifiants doit ouvrir les réglages.");
@@ -392,7 +395,7 @@ public sealed partial class PublisherForm : PublisherWindow
         verifiedConnectionTarget = draft.Release!.Connection.CredentialTarget; Render();
         if (!releaseList.Enabled || !baselineList.Enabled || !next.Enabled) throw new Exception("Les choix chargés après connexion doivent être utilisables.");
         var loadedReferences = refreshed; refreshed = null; Render();
-        if (releaseList.Enabled || baselineList.Enabled || next.Enabled) throw new Exception("La perte d'accès doit griser les choix sans utiliser un cache implicitement hors ligne.");
+        if (releaseList.Enabled || baselineList.Enabled || !next.Enabled) throw new Exception("La perte d'accès doit griser les choix et laisser Suivant disponible pour se reconnecter.");
         refreshed = loadedReferences; Render();
         if (draft.Baseline?.Commit != baselineCommit || fields.ContainsKey("steamRoot") || string.IsNullOrWhiteSpace(fields["input"].Text)) throw new Exception("La référence n'a pas sélectionné la baseline sans dossier Steam.");
         if (typeof(PublisherForm).Assembly.GetType("StarSeagulls.Publisher.Windows.SteamMaintenanceForm") != null) throw new Exception("L'ancien assistant de maintenance est encore livré.");
@@ -418,6 +421,8 @@ public sealed partial class PublisherForm : PublisherWindow
         SaveDraft(); var saved = store.Load(); var pinned = draft.Sources.CandidateCommit;
         RestoreDraft(saved); if (fields["candidate"].Text != pinned || draft.ReportVerified || beta.Enabled) throw new Exception("Reprise non sûre.");
         Navigate(0); refreshed = new(request.Repository, DateTimeOffset.UtcNow, [new("refs/publisher/tags/fixture-release", pinned), new("refs/publisher/tags/baseline/fixture-original", baselineCommit)]);
+        loading = true; PopulateBaselines(refreshed); releaseList.Items.Add(draft.Release!.Release); releaseList.SelectedIndex = 0; loading = false;
+        verifiedConnectionTarget = draft.Release.Connection.CredentialTarget;
         await Advance(); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (draft.Step != 4 || packageDirectory == null || !beta.Enabled || !stable.Enabled) throw new Exception("État paquet invalide."); PackageVerifier.Verify(packageDirectory);
         Navigate(1); fields["notesText"].Text += "\r\nChanged draft"; Render();

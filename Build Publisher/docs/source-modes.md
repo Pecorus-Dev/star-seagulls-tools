@@ -10,6 +10,8 @@
 
 Les deux origines sont Forgejo par défaut et partagent une seule connexion. Chaque bloc propose aussi **Dossier local**. Les quatre combinaisons sont prises en charge pour la préparation : Forgejo/Forgejo, Forgejo/local, local/Forgejo et local/local.
 
+À la première étape, **Suivant** reste accessible avant connexion : il propose les paramètres si aucun accès n'est mémorisé, vérifie l'accès et charge les listes Forgejo nécessaires. Aucun clic initial sur Actualiser n'est requis. Une fois les listes chargées, choisissez explicitement la baseline et/ou la publication, puis cliquez à nouveau sur Suivant pour vérifier et figer les sources. Annuler la connexion ou échouer au chargement conserve cette étape sans valider les sources. Le bouton Actualiser reste disponible pour un rafraîchissement volontaire ultérieur ; le parcours entièrement local ne déclenche aucune connexion.
+
 Une source Forgejo requiert une liste actualisée, un tag de baseline ou une publication selon son rôle, et les véritables contenus Git/LFS. Les choix distants restent grisés tant qu'ils ne sont pas disponibles. Lorsque les deux sources sont locales, le bouton de connexion est désactivé et aucune API, commande Git ou récupération LFS n'est nécessaire pour préparer le paquet.
 
 ## Dossiers locaux et instantanés

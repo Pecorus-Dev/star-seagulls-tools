@@ -2,6 +2,38 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
+    private async Task VerifyInitialRepositoryChoices()
+    {
+        var calls = 0;
+        // Cancelled connection stays on Sources, with no validation or automatic choice.
+        if (await EnsureInitialRepositoryChoices(() => { calls++; return Task.CompletedTask; }) || calls != 1 || draft.Step != 0 || draft.Sources != null)
+            throw new Exception("Annuler la connexion doit conserver l'étape Sources.");
+        // An unavailable server must not permit progress. A later click can retry.
+        try
+        {
+            await EnsureInitialRepositoryChoices(() => throw new PublisherException("fixture indisponible"));
+            throw new Exception("Une actualisation échouée ne doit pas être ignorée.");
+        }
+        catch (PublisherException ex) when (ex.Message == "fixture indisponible") { }
+        if (RepositoryChoicesAvailable || draft.Step != 0) throw new Exception("Une erreur ne doit pas valider les sources.");
+        if (await EnsureInitialRepositoryChoices(() =>
+        {
+            calls++;
+            refreshed = new("fixture", DateTimeOffset.UtcNow, []);
+            verifiedConnectionTarget = "fixture";
+            return Task.CompletedTask;
+        }) || calls != 2 || !RepositoryChoicesAvailable || draft.Sources != null)
+            throw new Exception("Le premier chargement doit attendre la sélection explicite.");
+        // Loaded lists are not fetched again just because no selection has been made yet.
+        if (await EnsureInitialRepositoryChoices(() => throw new Exception("Actualisation initiale répétée.")))
+            throw new Exception("Les listes vides ne doivent pas permettre de continuer.");
+        refreshed = null; verifiedConnectionTarget = null;
+        baselineModeChoice.SelectedIndex = candidateModeChoice.SelectedIndex = 1;
+        if (!await EnsureInitialRepositoryChoices(() => throw new Exception("Connexion demandée en local.")))
+            throw new Exception("Le parcours local doit rester indépendant de Forgejo.");
+        baselineModeChoice.SelectedIndex = candidateModeChoice.SelectedIndex = 0;
+        Render();
+    }
     private sealed record SourceChoiceFixture(string Repository, string BaselineCommit, string CandidateCommit, string OriginalDirectory, string ModifiedDirectory, string LocalQualification, string RepositoryQualification, string RulesFile, string NotesFile, string SnapshotStore);
     private async Task VerifySourceChoices(string file)
     {

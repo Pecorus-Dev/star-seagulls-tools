@@ -9,6 +9,28 @@ public sealed partial class PublisherForm
     private bool hasStoredAccess;
     private readonly Button quickConnection = new() { Text = "Se connecter à Forgejo", AutoSize = true, AccessibleName = "Connexion rapide Forgejo" };
     private Button? refreshPublications;
+    private bool RepositoryChoicesAvailable => refreshed != null && verifiedConnectionTarget != null;
+    private async Task<bool> EnsureInitialRepositoryChoices(Func<Task>? connect = null)
+    {
+        if (!NeedsRepository) return true;
+        if (!RepositoryChoicesAvailable)
+        {
+            await (connect ?? (() => QuickConnect()))();
+            if (!RepositoryChoicesAvailable)
+            {
+                status.Text = "Bloqué : connexion non validée. Vos choix sont conservés ; cliquez sur Suivant pour réessayer.";
+                return false;
+            }
+        }
+        if ((BaselineFromRepository && baselineList.SelectedItem == null) || (CandidateFromRepository && releaseList.SelectedItem == null))
+        {
+            sourceSummary.Text = "Choix Forgejo chargés. Sélectionnez " +
+                (BaselineFromRepository && CandidateFromRepository ? "la baseline et la publication" : BaselineFromRepository ? "la baseline" : "la publication") +
+                ", puis cliquez sur Suivant. Aucun choix n'est fait automatiquement.";
+            return false;
+        }
+        return true;
+    }
     private async Task QuickConnect(Func<Task>? configure = null, Func<Task>? refresh = null)
     {
         if (configure == null && refresh == null) UpdateConnectionStatus();
@@ -21,13 +43,12 @@ public sealed partial class PublisherForm
     }
     private void RenderRepositoryChoices()
     {
-        var available = refreshed != null && verifiedConnectionTarget != null;
+        var available = RepositoryChoicesAvailable;
         releaseList.Enabled = !busy && CandidateFromRepository && available && releaseList.Items.Count > 0;
         baselineList.Enabled = !busy && BaselineFromRepository && available && baselineList.Items.Count > 0;
         quickConnection.Enabled = !busy && NeedsRepository;
         quickConnection.Text = !NeedsRepository ? "Connexion non requise (local)" : available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
         if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
-        if (draft.Step == 0) next.Enabled &= (BaselineFromRepository ? available && baselineList.SelectedItem != null : Directory.Exists(fields["baselineLocal"].Text) && File.Exists(fields["localQualification"].Text)) && (CandidateFromRepository ? available && releaseList.SelectedItem != null : Directory.Exists(fields["candidateLocal"].Text)) && (!HasLocalSource || localApproval.Checked);
     }
     private readonly ComboBox releaseList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Publication Forgejo du jeu", DropDownWidth = 1000 };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
@@ -37,7 +58,7 @@ public sealed partial class PublisherForm
     {
         using var dialog = new ForgejoSettingsForm(ConnectionPath, verifiedConnectionTarget);
         dialog.ShowDialog(this);
-        if (dialog.AccessUpdated || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = dialog.ConnectionVerified ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = dialog.ConnectionVerified ? "Connexion réussie. Actualisez les choix pour continuer." : "Accès modifié ou oublié. Vérifiez la connexion avant de poursuivre."; }
+        if (dialog.AccessUpdated || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = dialog.ConnectionVerified ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = dialog.ConnectionVerified ? "Connexion réussie. Cliquez sur Suivant pour charger les choix du dépôt." : "Accès modifié ou oublié. Cliquez sur Suivant pour vous connecter avant de poursuivre."; }
         UpdateConnectionStatus();
         return Task.CompletedTask;
     }

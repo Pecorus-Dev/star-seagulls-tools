@@ -5,7 +5,7 @@ public sealed partial class PublisherForm
     private Panel SourcesPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Choisissez indépendamment l'origine de la baseline et de la version modifiée. Les choix Forgejo partagent la même connexion ; les dossiers locaux sont figés avant les calculs."));
+        body.Controls.Add(Hint("Choisissez l'origine de chaque source, puis cliquez sur Suivant. Publisher propose la connexion si nécessaire et charge les choix Forgejo. Les dossiers locaux sont figés avant les calculs."));
         var connectionLine = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true }; connectionLine.Controls.Add(connectionStatus); connectionLine.Controls.Add(connectionSettingsLink); connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo); body.Controls.Add(connectionLine);
         AddSourceChoices(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
@@ -20,7 +20,7 @@ public sealed partial class PublisherForm
         var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); body.Controls.Add(actions);
         sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); body.Controls.Add(sourceSummary); return panel;
     }
-    private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Connectez-vous au dépôt pour charger les publications et les baselines disponibles." };
+    private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Cliquez sur Suivant pour vous connecter et charger les publications et les baselines disponibles." };
     private RepositoryProof? repositoryProof;
     private string? qualificationStamp;
     private TextBox InternalField(string name)
