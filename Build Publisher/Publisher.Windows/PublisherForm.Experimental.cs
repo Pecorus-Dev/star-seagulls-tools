@@ -10,6 +10,19 @@ public sealed partial class PublisherForm
     private string ExperimentKey() => Json.Hash(Json.Bytes(new { repository = fields["repository"].Text, baselineMode = BaselineFromRepository, candidateMode = CandidateFromRepository, baseline = draft.Baseline, release = draft.Release?.Release.Fingerprint, connection = draft.Release?.Connection }));
     private bool ExperimentActive => ExperimentSelected && !HasLocalSource && experimentApprovalKey == ExperimentKey();
     private const string ExperimentReason = "Référence Steam non vérifiée. Essai privé explicitement choisi ; aucune publication autorisée.";
+    private void RequireExperimentConsent()
+    {
+        if (ExperimentSelected && !ExperimentActive) throw new PublisherException("Confirmez l'essai privé pour ces sources avant de lancer les vérifications.");
+    }
+    private async Task ValidateDistributionPrerequisites(GitSource source, PinnedSources pins)
+    {
+        RequireExperimentConsent();
+        if (ExperimentSelected) return;
+        Activity("Vérification des prérequis de préparation…");
+        if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed!);
+        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("Qualification Steam absente. Activez explicitement l'essai privé pour tester ces sources, ou fournissez leur qualification avant de poursuivre. Aucun contenu LFS n'a été récupéré.");
+        PublisherInputs.RequireQualification(Json.Read<SteamQualification>(fields["qualification"].Text));
+    }
     private void AddExperimentalChoice(Control parent)
     {
         InternalField("experimentMode");
@@ -38,6 +51,10 @@ public sealed partial class PublisherForm
     {
         LoadRequest(original with { Version = "ui-private-experiment", QualificationFile = Path.Combine(store.Directory, "absent-proof.json") });
         var source = new GitSource(original.Repository); var baseline = source.Resolve(original.BaselineRef); var candidate = source.Resolve(original.CandidateRef);
+        try { await ValidateDistributionPrerequisites(source, new(original.Repository, baseline, candidate, DateTimeOffset.UtcNow)); throw new Exception("Une qualification absente doit bloquer avant LFS."); } catch (PublisherException ex) when (ex.Message.Contains("Aucun contenu LFS")) { }
+        fields["experimentMode"].Text = "private";
+        try { await ValidateSources(); throw new Exception("Consentement absent accepté."); } catch (PublisherException ex) when (ex.Message.Contains("avant de lancer")) { }
+        fields["experimentMode"].Clear();
         var references = new RefreshedSources(original.Repository, DateTimeOffset.UtcNow, [new("refs/publisher/tags/baseline/private-fixture", baseline), new("refs/publisher/tags/private-fixture", candidate)]);
         var release = new ForgejoRelease(400, "Essai privé de fixture", "private-fixture", "Notes synthétiques privées", DateTimeOffset.UtcNow, false);
         void Select()

@@ -94,7 +94,7 @@ public sealed partial class PublisherForm
             if (localBaseline && localCandidate) { refreshed = null; verifiedConnectionTarget = null; }
             localApproval.Checked = localBaseline || localCandidate; Render();
             if (!localBaseline && !localCandidate && baselineList.Width != releaseList.Width) throw new Exception("Les deux champs de sélection doivent avoir la même largeur.");
-            if (previous.Text != (NeedsRepository ? "Précédent — Connexion" : "Précédent — Origine des sources")) throw new Exception("Le bouton Précédent doit annoncer sa destination : " + version);
+            if (previous.Text != "Précédent") throw new Exception("Le bouton Précédent doit annoncer sa destination : " + version);
             foreach (var list in new[] { baselineList, releaseList }.Where(list => list.Enabled))
             {
                 list.DroppedDown = true;

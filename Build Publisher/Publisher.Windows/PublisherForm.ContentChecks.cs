@@ -41,6 +41,10 @@ public sealed partial class PublisherForm
         Check(!string.IsNullOrWhiteSpace(decisionFilter.Text), "Les filtres doivent montrer leur choix courant.");
         Check(ruleGridError == null, "Erreur d'affichage du tableau : " + ruleGridError);
         using (var picture = new Bitmap(Width, Height)) { DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "content-checkboxes.png")); }
+        SetRules(Enumerable.Range(0, 200).Select(i => new ContentRule($"data/row{i:000}.lua", "review", "", hash, other, true)).ToList());
+        rulesGrid.CurrentCell = rulesGrid.Rows[85].Cells[0]; rulesGrid.FirstDisplayedScrollingRowIndex = 80;
+        SetVisibleChecked(true); if (rulesGrid.FirstDisplayedScrollingRowIndex != 80) throw new Exception("Tout cocher a déplacé le tableau.");
+        SetVisibleChecked(false); if (rulesGrid.FirstDisplayedScrollingRowIndex != 80) throw new Exception("Tout décocher a déplacé le tableau.");
         SetRules(saved); ApplyDecision(ruleRows, "shared"); RefreshRuleFilter();
     }
     private async Task VerifyLegacyContentRecovery(BuildRequest request)

@@ -111,20 +111,20 @@ public sealed partial class PublisherForm
         }
         FrozenDirectorySource.PrivateStore(root, BaselineFromRepository ? "" : originalDirectory, CandidateFromRepository ? "" : candidateDirectory, NeedsRepository ? fields["repository"].Text : "");
         var remote = await CheckSelectedRepositorySources();
+        SteamQualification qualification;
+        if (!BaselineFromRepository) qualification = localProof!;
+        else
+        {
+            if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(remote.Source!, new(remote.Source!.Repository, remote.Baseline!, remote.Baseline!, remote.References!.At), remote.References!);
+            if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La baseline Forgejo doit disposer d'une qualification dans le dépôt ou d'un justificatif externe.");
+            qualification = Json.Read<SteamQualification>(fields["qualification"].Text); PublisherInputs.RequireQualification(qualification);
+        }
         if (!smokeTest && remote.Source != null) await Task.Run(() => remote.Source.FetchLfsCommits(new[] { remote.Baseline, remote.Candidate }.Where(s => s != null).Select(s => s!), cancellation.Token));
         var progress = new ActivityProgress(Activity); Activity("Capture des sources locales…");
         IContentSource originalSource = BaselineFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(originalDirectory, root, true, progress, cancellation.Token));
         IContentSource candidateSource = CandidateFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(candidateDirectory, root, true, progress, cancellation.Token));
         var baselineId = remote.Baseline ?? ((FrozenDirectorySource)originalSource).Identity; var candidateId = remote.Candidate ?? ((FrozenDirectorySource)candidateSource).Identity;
         var original = await InspectWithActivity(originalSource, baselineId, "Baseline"); var modified = await InspectWithActivity(candidateSource, candidateId, "Version modifiée");
-        SteamQualification qualification;
-        if (!BaselineFromRepository) qualification = localProof!;
-        else
-        {
-            if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(remote.Source!, new(remote.Source!.Repository, baselineId, baselineId, remote.References!.At), remote.References!);
-            if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La baseline Forgejo doit disposer d'une qualification dans le dépôt ou d'un justificatif externe.");
-            qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
-        }
         PublisherInputs.VerifyInventory(qualification, original, !BaselineFromRepository);
         var provenance = new SourceProvenance(new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256), new(CandidateFromRepository ? "forgejo" : "local", modified.Commit, modified.InventorySha256));
         var previous = loading; loading = true;

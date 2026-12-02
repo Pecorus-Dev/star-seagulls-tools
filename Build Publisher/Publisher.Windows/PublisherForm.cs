@@ -64,18 +64,18 @@ public sealed partial class PublisherForm : PublisherWindow
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
             button.Click += (_, _) => NavigateWorkflow(step); crumbs[i] = button; navigation.Controls.Add(button);
         }
-        layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(heading, 0, 2); layout.Controls.Add(content, 0, 3);
+        layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(heading, 0, 2); layout.Controls.Add(WorkArea(), 0, 3);
         pages[0] = OriginsPage(); pages[1] = ConnectionPage(); pages[2] = SourcesPage(); pages[3] = ContentPage(); pages[4] = VersionPage(); pages[5] = ReportPage(); pages[6] = PackagePage();
         foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
         previous.Click += (_, _) => PreviousWorkflow(); next.Click += async (_, _) => await Run(Advance);
-        footer.Controls.Add(previous); footer.Controls.Add(next);
+        footer.FlowDirection = FlowDirection.RightToLeft; footer.WrapContents = false; footer.Controls.Add(next); footer.Controls.Add(previous);
         var preparationMenu = new ToolStripMenuItem("&Préparation ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5) };
         void PreparationAction(string text, Func<Task> action) { var item = new ToolStripMenuItem(text); item.Click += async (_, _) => await Run(action); preparationMenu.DropDownItems.Add(item); }
         PreparationAction("Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? Le brouillon précédent sera archivé et les paquets conservés.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
         PreparationAction("Importer une préparation enregistrée…", ImportSession);
         PreparationAction("Consulter un paquet déjà créé…", OpenPackage); settingsMenu.Items.Insert(0, preparationMenu);
         layout.RowStyles.Add(new(SizeType.AutoSize));
-        layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); layout.Controls.Add(ActivityPanel(), 0, 7); Controls.Add(layout);
+        layout.Controls.Add(status, 0, 4); layout.Controls.Add(saveStatus, 0, 5); layout.Controls.Add(ActivityPanel(), 0, 6); layout.Controls.Add(footer, 0, 7); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
         ruleRows.ListChanged += (_, e) => { if (e.PropertyDescriptor?.Name == nameof(RuleRow.Checked)) UpdateDecisionCount(); else Edited(1); };
         rulesGrid.EditingControlShowing += (_, e) =>
@@ -134,7 +134,7 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         var panel = new Panel(); var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; body.RowStyles.Add(new(SizeType.AutoSize)); body.RowStyles.Add(new(SizeType.Percent, 55)); body.RowStyles.Add(new(SizeType.Percent, 45)); panel.Controls.Add(body);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        AddButton(actions, "Vérifier le contenu", Analyze); AddButton(actions, "Exporter le rapport…", ExportReport); body.Controls.Add(actions, 0, 0);
+        AddButton(actions, "Vérifier le contenu", Analyze); AddButton(actions, "Exporter le rapport…", ExportReport); prepareAction.Click += async (_, _) => await Run(Prepare); actions.Controls.Add(prepareAction); body.Controls.Add(actions, 0, 0);
         body.Controls.Add(new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, DataSource = reportRows, AutoGenerateColumns = true, AllowUserToAddRows = false, RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells, AccessibleName = "Rapport du patch complet" }, 0, 1);
         body.Controls.Add(summary, 0, 2); return panel;
     }
@@ -221,22 +221,24 @@ public sealed partial class PublisherForm : PublisherWindow
             crumbs[i].Text = $"{Array.IndexOf(visibleSteps, i) + 1}. {StepNames[i]}" + (i == current ? " ●" : "");
         }
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {Array.IndexOf(visibleSteps, current) + 1} sur {visibleSteps.Length} — {StepNames[current]}";
-        next.Text = draft.Step switch { 0 => "Suivant", 1 => "Valider le contenu", 2 => "Valider la version et les notes", 3 => "Préparer le paquet", _ => "Paquet préparé" };
-        next.Enabled = !busy && welcome == null && draft.Step < 4 && (draft.Step != 3 || draft.ReportVerified);
-        next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : WorkflowStep == 2 ? NeedsRepository ? "Précédent — Connexion" : "Précédent — Origine des sources" : "Précédent";
+        next.Text = "Suivant";
+        next.Enabled = !busy && welcome == null && draft.Step < 3;
+        next.Visible = true; previous.Text = "Précédent";
         previous.Enabled = !busy && welcome == null && (WorkflowStep > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
         RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage(); RenderExperiment();
+        prepareAction.Enabled = !busy && draft.Step == 3 && draft.ReportVerified;
         UpdateDecisionCount();
     }
     private async Task Run(Func<Task> action)
     {
         if (busy) return; busy = true; content.Enabled = false; UseWaitCursor = true; Render(); status.Text = "Opération en cours…";
+        Volatile.Write(ref measuredPercent, -1);
         operationWatch.Restart(); operationProgress.Style = ProgressBarStyle.Marquee; activityTimer.Start(); Activity("Opération en cours…");
         await Task.Yield();
         try { await action(); if (status.Text == "Opération en cours…") status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
         catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; if (!smokeTest) MessageBox.Show(this, ex.Message, "Publisher — étape à compléter", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { activityTimer.Stop(); operationWatch.Stop(); operationProgress.Style = ProgressBarStyle.Continuous; Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : $"Opération terminée ({operationWatch.Elapsed:mm\\:ss})."); busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
+        finally { activityTimer.Stop(); operationWatch.Stop(); operationProgress.Style = ProgressBarStyle.Continuous; Volatile.Write(ref measuredPercent, -1); FlushActivity(); Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : "Opération terminée."); busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
     }
     private async Task Advance()
     {
@@ -283,6 +285,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private async Task ValidateSources()
     {
+        RequireExperimentConsent();
         if (HasLocalSource) { await ValidateMixedSources(); return; }
         if (refreshed == null) throw new PublisherException("Actualisez les publications Forgejo avant de continuer. Vérifiez la connexion Forgejo et l'accès Git SSH.");
         var source = new GitSource(fields["repository"].Text); var baseline = fields["baseline"].Text; var candidate = fields["candidate"].Text;
@@ -302,6 +305,7 @@ public sealed partial class PublisherForm : PublisherWindow
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
             draft.Release = selection with { Commit = pins.CandidateCommit };
         }
+        await ValidateDistributionPrerequisites(source, pins);
         if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); Activity("Récupération des contenus LFS…"); await Task.Run(() => source.FetchLfs(pins, cancellation.Token)); }
         VerifyInputBinding(refreshed, pins);
         Snapshot baselineSnapshot;
@@ -313,7 +317,6 @@ public sealed partial class PublisherForm : PublisherWindow
         }
         else
         {
-            if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed);
             if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
             var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
             baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline");
@@ -450,7 +453,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason != editing.Text) throw new Exception("La cellule en cours d'édition n'est pas sauvegardée.");
         rulesGrid.EndEdit(); editable.row.Reason = originalReason;
         Navigate(0); Navigate(1); if (draft.Sources == null) throw new Exception("Consultation invalide les sources.");
-        await Advance(); await Advance(); Render(); await Analyze(); Render(); if (!next.Enabled || !draft.ReportVerified || reportRows.Count == 0) throw new Exception("Rapport non lié ou préparation désactivée.");
+        await Advance(); await Advance(); Render(); await Analyze(); Render(); if (!prepareAction.Enabled || !draft.ReportVerified || reportRows.Count == 0) throw new Exception("Rapport non lié ou préparation désactivée.");
         Navigate(0); await Advance(); await Advance(); await Advance(); Render(); if (!draft.ReportVerified || analysis == null) throw new Exception("Retour avec Suivant a invalidé les résultats sans modification.");
         SaveDraft(); var saved = store.Load(); var pinned = draft.Sources.CandidateCommit;
         RestoreDraft(saved); if (fields["candidate"].Text != pinned || draft.ReportVerified || beta.Enabled) throw new Exception("Reprise non sûre.");

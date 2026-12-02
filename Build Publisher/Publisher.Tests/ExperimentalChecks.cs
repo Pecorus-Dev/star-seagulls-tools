@@ -13,6 +13,10 @@ internal static class ExperimentalChecks
         Reject(() => builder.Analyze(request), "qualified route still requires real Steam proof");
         Reject(() => builder.AnalyzeExperimental(request, ""), "private experiment requires explicit reason");
         var analysis = builder.AnalyzeExperimental(request, "Synthetic private experiment consent");
+        var measured = new List<(int Done, int Total)>();
+        new GitSource(request.Repository).InspectMeasured(request.BaselineRef, null, (done, total) => measured.Add((done, total)));
+        Check(measured[0].Done == 0 && measured[^1].Done == measured[^1].Total && measured[^1].Total == analysis.Baseline.Files.Count, "file progress measures verified files from zero to exact total");
+        Check(measured.Select(m => m.Done).SequenceEqual(Enumerable.Range(0, measured.Count)), "measured file progress advances only after each completed file");
         Check(analysis.Report.Blockers.Count == 0 && analysis.Manifest.Steam == null && analysis.Manifest.Experiment?.Status == "unverified", "experiment uses truthful absence of Steam proof");
         Check(analysis.Manifest.Files.Count == 3 && analysis.Manifest.Files.Any(f => f.Usage == "solo") && analysis.Manifest.Files.All(f => SafePaths.Excluded(f.Path) == null), "experiment retains complete client/Solo selection and exclusions");
         var package = builder.Prepare(analysis, request.OutputRoot);

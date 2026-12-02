@@ -113,9 +113,17 @@ public sealed partial class PublisherForm
     private void SetVisibleChecked(bool value)
     {
         if (!ContentSourcesReady) return;
+        var top = rulesGrid.FirstDisplayedScrollingRowIndex; var horizontal = rulesGrid.HorizontalScrollingOffset;
+        var currentRow = rulesGrid.CurrentCell?.RowIndex ?? -1; var currentColumn = rulesGrid.CurrentCell?.ColumnIndex ?? -1;
         ruleRows.RaiseListChangedEvents = visibleRules.RaiseListChangedEvents = false;
         try { foreach (var row in visibleRules.Where(r => r.CanCheck)) row.Checked = value; }
-        finally { ruleRows.RaiseListChangedEvents = visibleRules.RaiseListChangedEvents = true; visibleRules.ResetBindings(); UpdateDecisionCount(); }
+        finally
+        {
+            ruleRows.RaiseListChangedEvents = visibleRules.RaiseListChangedEvents = true; visibleRules.ResetBindings();
+            if (currentRow >= 0 && currentRow < rulesGrid.Rows.Count) rulesGrid.CurrentCell = rulesGrid.Rows[currentRow].Cells[currentColumn];
+            if (top >= 0 && top < rulesGrid.Rows.Count) rulesGrid.FirstDisplayedScrollingRowIndex = top;
+            rulesGrid.HorizontalScrollingOffset = horizontal; UpdateDecisionCount();
+        }
     }
     private Task DecideSelection(string usage)
     {

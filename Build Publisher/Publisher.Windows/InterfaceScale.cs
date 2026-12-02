@@ -37,6 +37,7 @@ public class PublisherWindow : Form
     private readonly List<Font> scaledFonts = [];
     internal Panel? ReadingViewport { get; private set; }
     protected PublisherWindow() { AutoScaleMode = AutoScaleMode.Dpi; }
+    protected virtual Panel? FixedContentViewport => null;
     protected override void OnLoad(EventArgs e)
     {
         if (InterfaceScale.CurrentPercent != 100) ApplyReadingScale(InterfaceScale.CurrentPercent / 100f);
@@ -69,6 +70,13 @@ public class PublisherWindow : Form
         var working = Screen.FromControl(this).WorkingArea;
         MinimumSize = new(Math.Min(MinimumSize.Width, working.Width), Math.Min(MinimumSize.Height, working.Height));
         Size = new(Math.Min(Width, working.Width), Math.Min(Height, working.Height));
+        if (FixedContentViewport is { } fixedContent)
+        {
+            // Keep navigation and operation controls outside the scrolling work area.
+            ReadingViewport = fixedContent;
+            foreach (var control in controls.AsEnumerable().Reverse()) control.PerformLayout();
+            ResumeLayout(true); return;
+        }
         // Keep the readable layout available even on a smaller monitor; scrolling is preferable to clipped actions.
         var surface = new Panel { Location = Point.Empty, Size = ClientSize, MinimumSize = desiredMinimum };
         var children = Controls.Cast<Control>().ToArray(); Controls.Clear();

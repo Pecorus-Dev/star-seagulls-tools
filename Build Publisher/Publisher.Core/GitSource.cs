@@ -57,10 +57,13 @@ public sealed partial class GitSource(string repository) : IContentSource
         return Path.GetFullPath(Path.Combine(repository, common, "lfs", "objects", oid[..2], oid.Substring(2, 2), oid));
     }
     public Snapshot Inspect(string reference, Action<string>? progress = null)
+        => InspectMeasured(reference, progress, null);
+    public Snapshot InspectMeasured(string reference, Action<string>? progress, Action<int, int>? completed)
     {
         var commit = Resolve(reference);
         var records = new UTF8Encoding(false, true).GetString(Run("ls-tree", "-r", "-z", "--full-tree", commit)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var files = new List<SourceFile>();
+        completed?.Invoke(0, records.Length);
         using var batch = Start("cat-file", "--batch");
         var batchError = batch.StandardError.ReadToEndAsync();
         foreach (var record in records)
@@ -100,6 +103,7 @@ public sealed partial class GitSource(string repository) : IContentSource
             }
             if (input.ReadByte() != '\n') throw new PublisherException("Objet Git batch tronqué.");
             files.Add(new(path, size, hash, header[2], lfs));
+            completed?.Invoke(files.Count, records.Length);
         }
         batch.StandardInput.Close(); batch.WaitForExit();
         if (batch.ExitCode != 0) throw new PublisherException(batchError.GetAwaiter().GetResult());
