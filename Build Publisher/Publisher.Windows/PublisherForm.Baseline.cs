@@ -17,13 +17,7 @@ public sealed partial class PublisherForm
         baselineDetails.ForeColor = SystemColors.ControlText;
         if (draft.Baseline == null) { baselineDetails.Text = "Choisissez la baseline à utiliser."; return; }
         if (ExperimentSelected) { baselineDetails.Text = "Essai privé — approbation Steam non utilisée."; baselineDetails.ForeColor = Color.DarkOrange; return; }
-        if (repositoryProof is { } receipt && receipt.Qualification.Commit == draft.Baseline.Commit)
-        {
-            baselineDetails.Text = $"Baseline approuvée — Steam {receipt.Qualification.BuildId} — {receipt.Qualification.QualifiedBy}.";
-            baselineDetails.ForeColor = Color.DarkGreen; return;
-        }
-        if (baselineApprovalMissing) { baselineDetails.Text = "Approbation absente : faites approuver cette baseline en amont, ou préparez un essai privé."; baselineDetails.ForeColor = Color.DarkOrange; return; }
-        baselineDetails.Text = qualificationStamp != null ? "Référence approuvée importée — intégrité des sources contrôlée." : "L'approbation enregistrée sera lue automatiquement avec Suivant.";
+        baselineDetails.Text = "Référence originale choisie en amont — intégrité des contenus Git/LFS contrôlée par Publisher.";
     }
     private void PopulateBaselines(RefreshedSources references)
     {

@@ -28,13 +28,13 @@ public static class PackagePlanning
     }
     public static bool Compatible(PatchManifest manifest, string baseline, string inventory, string mode)
     {
-        var identity = manifest.Steam?.Commit ?? manifest.Experiment?.Baseline.Identity;
-        var digest = manifest.Steam?.InventorySha256 ?? manifest.Experiment?.Baseline.InventorySha256;
+        var identity = PackageVerifier.BaselineIdentity(manifest);
+        var digest = PackageVerifier.BaselineInventory(manifest);
         return identity == baseline && digest == inventory && (mode switch
         {
             "experiment" => manifest.Experiment != null,
             "local" => manifest.Sources != null && manifest.Experiment == null,
-            "publication" => manifest.Schema == "star-seagulls.publisher-draft/1" && manifest.Experiment == null,
+            "publication" => PackageVerifier.PublicationFormat(manifest) && manifest.Experiment == null,
             _ => false
         });
     }
@@ -88,7 +88,7 @@ public static class BetaHistory
         var signed = JsonSerializer.Deserialize<SignedEnvelope>(signature, Json.Options) ?? throw new PublisherException("Signature bêta vide.");
         if (!Signing.Verify(signed, adoption.KeyId, key).SequenceEqual(manifestBytes)) throw new PublisherException("La signature bêta ne vise pas le manifeste reçu.");
         var manifest = JsonSerializer.Deserialize<PatchManifest>(manifestBytes, Json.Options) ?? throw new PublisherException("Manifeste bêta vide."); PackageVerifier.Validate(manifest);
-        if (manifest.Schema != "star-seagulls.publisher-draft/1" || manifest.Version != index.Version || manifest.Build != index.Build) throw new PublisherException("Historique bêta incohérent.");
+        if (!PackageVerifier.PublicationFormat(manifest) || manifest.Version != index.Version || manifest.Build != index.Build) throw new PublisherException("Historique bêta incohérent.");
         return new(index, manifestBytes, Json.Hash(bytes));
     }
 }

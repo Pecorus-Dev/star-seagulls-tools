@@ -14,14 +14,10 @@ public sealed partial class PublisherForm
     {
         if (ExperimentSelected && !ExperimentActive) throw new PublisherException("Confirmez l'essai privé pour ces sources avant de lancer les vérifications.");
     }
-    private async Task ValidateDistributionPrerequisites(GitSource source, PinnedSources pins)
+    private Task ValidateDistributionPrerequisites(GitSource source, PinnedSources pins)
     {
         RequireExperimentConsent();
-        if (ExperimentSelected) return;
-        Activity("Lecture de l'approbation de la baseline…");
-        if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed!);
-        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("Approbation de la baseline absente. Faites approuver la référence en amont, ou choisissez un essai privé dans Préparation → Sources avancées. Aucun contenu LFS n'a été récupéré.");
-        PublisherInputs.RequireQualification(Json.Read<SteamQualification>(fields["qualification"].Text));
+        return Task.CompletedTask; // Baseline selected upstream; no Steam attestation is required here.
     }
     private void AddExperimentalChoice(Control parent)
     {
@@ -47,7 +43,7 @@ public sealed partial class PublisherForm
         privateTrialItem.Enabled = experimentAction.Enabled;
         sourceAdvancedMenu.Enabled = !busy && draft.Step == 0 && sourceStage == 2;
         privateTrialItem.Text = ExperimentActive ? "Désactiver l'essai privé" : "Préparer un essai privé…";
-        experimentAction.Visible = baselineApprovalMissing || ExperimentSelected;
+        experimentAction.Visible = ExperimentSelected;
         experimentState.Visible = ExperimentSelected;
         experimentAction.Text = ExperimentActive ? "Désactiver l'essai privé" : "Préparer un essai privé…";
         experimentState.Text = ExperimentActive ? ExperimentReason : ExperimentSelected ? "Choix d'essai conservé : confirmez-le à nouveau pour ces sources." : "Si la référence Steam n'est pas encore vérifiée, un essai privé reste possible pour deux sources Forgejo.";
@@ -57,7 +53,7 @@ public sealed partial class PublisherForm
     {
         LoadRequest(original with { Version = "ui-private-experiment", QualificationFile = Path.Combine(store.Directory, "absent-proof.json") });
         var source = new GitSource(original.Repository); var baseline = source.Resolve(original.BaselineRef); var candidate = source.Resolve(original.CandidateRef);
-        try { await ValidateDistributionPrerequisites(source, new(original.Repository, baseline, candidate, DateTimeOffset.UtcNow)); throw new Exception("Une qualification absente doit bloquer avant LFS."); } catch (PublisherException ex) when (ex.Message.Contains("Aucun contenu LFS")) { }
+        await ValidateDistributionPrerequisites(source, new(original.Repository, baseline, candidate, DateTimeOffset.UtcNow));
         fields["experimentMode"].Text = "private";
         try { await ValidateSources(); throw new Exception("Consentement absent accepté."); } catch (PublisherException ex) when (ex.Message.Contains("avant de lancer")) { }
         fields["experimentMode"].Clear();

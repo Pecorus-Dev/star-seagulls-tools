@@ -22,17 +22,27 @@ public sealed class Builder
     public Analysis Analyze(BuildRequest request, IContentSource baselineSource, IContentSource source, SteamQualification qualification, SourceProvenance? provenance, Action<string>? progress = null)
         => AnalyzeCore(request, baselineSource, source, qualification, provenance, null, progress);
 
+    // The operator selects the upstream original. Steam qualification belongs to the upstream tool.
+    public Analysis AnalyzeReference(BuildRequest request, Action<string>? progress = null)
+    {
+        var source = new GitSource(request.Repository);
+        return AnalyzeCore(request, source, source, null, null, null, progress, true);
+    }
+    public Analysis AnalyzeReference(BuildRequest request, IContentSource baseline, IContentSource candidate, Action<string>? progress = null)
+        => AnalyzeCore(request, baseline, candidate, null, null, null, progress, true);
+
     public Analysis AnalyzeExperimental(BuildRequest request, string reason, Action<string>? progress = null)
     {
         RequireText(reason);
         var source = new GitSource(request.Repository);
         return AnalyzeCore(request, source, source, null, null, reason, progress);
     }
-    private Analysis AnalyzeCore(BuildRequest request, IContentSource baselineSource, IContentSource source, SteamQualification? qualification, SourceProvenance? provenance, string? experimentalReason, Action<string>? progress)
+    private Analysis AnalyzeCore(BuildRequest request, IContentSource baselineSource, IContentSource source, SteamQualification? qualification, SourceProvenance? provenance, string? experimentalReason, Action<string>? progress, bool reference = false)
     {
         SafePaths.Version(request.Version);
         if (request.Build < 1 || request.MinLauncherBuild < 1 || request.Build > MaxCounter || request.MinLauncherBuild > MaxCounter) throw new PublisherException("Les builds doivent être des entiers positifs exacts sur tous les clients (maximum 2^53-1).");
         var baseline = baselineSource.Inspect(request.BaselineRef, progress); var candidate = source.Inspect(request.CandidateRef, progress);
+        if (reference) provenance = new(new(baselineSource is GitSource ? "forgejo" : "local", baseline.Commit, baseline.InventorySha256), new(source is GitSource ? "forgejo" : "local", candidate.Commit, candidate.InventorySha256));
         var rules = Json.Read<List<ContentRule>>(request.RulesFile); SafePaths.Unique(rules.Select(r => r.Path));
         foreach (var rule in rules)
         {
@@ -50,10 +60,11 @@ public sealed class Builder
                     !(endpoint.Kind == "local" && content is FrozenDirectorySource && snapshot.Commit == "local-sha256:" + snapshot.InventorySha256 || endpoint.Kind == "forgejo" && content is GitSource && content.Origin == GitSource.GameOrigin)) blockers.Add("La provenance ne correspond pas aux sources figées.");
             }
             Endpoint(provenance.Baseline, baselineSource, baseline); Endpoint(provenance.Candidate, source, candidate);
-            PublisherInputs.VerifyInventory(qualification ?? throw new PublisherException("Qualification absente."), baseline, provenance.Baseline.Kind == "local");
-            if (provenance.Baseline.Kind == "forgejo" && provenance.Candidate.Kind == "forgejo") blockers.Add("Utilisez le parcours Forgejo standard pour deux sources du dépôt.");
+            if (!reference) PublisherInputs.VerifyInventory(qualification ?? throw new PublisherException("Qualification absente."), baseline, provenance.Baseline.Kind == "local");
+            if (!reference && provenance.Baseline.Kind == "forgejo" && provenance.Candidate.Kind == "forgejo") blockers.Add("Utilisez le parcours Forgejo standard pour deux sources du dépôt.");
         }
-        if (experimentalReason == null)
+        if (reference) { if (qualification != null || experimentalReason != null) throw new PublisherException("Une référence sélectionnée ne fabrique pas une qualification Steam."); }
+        else if (experimentalReason == null)
         {
             if (qualification == null) throw new PublisherException("Qualification Steam absente.");
             if (qualification.Commit != baseline.Commit || qualification.InventorySha256 != baseline.InventorySha256) blockers.Add("La qualification Steam ne correspond pas au commit et à l'inventaire exacts.");
@@ -71,7 +82,7 @@ public sealed class Builder
         if (!string.IsNullOrWhiteSpace(request.PreviousManifest))
         {
             previous = PackageVerifier.ReadManifest(request.PreviousManifest);
-            if (experimentalReason == null && previous.Experiment != null || (previous.Steam?.Commit ?? previous.Experiment?.Baseline.Identity) != baseline.Commit || (previous.Steam?.InventorySha256 ?? previous.Experiment?.Baseline.InventorySha256) != baseline.InventorySha256) blockers.Add("Changement de base Steam : migration/restauration à qualifier séparément.");
+            if (experimentalReason == null && previous.Experiment != null || PackageVerifier.BaselineIdentity(previous) != baseline.Commit || PackageVerifier.BaselineInventory(previous) != baseline.InventorySha256) blockers.Add("Changement de base Steam : migration/restauration à qualifier séparément.");
             if (request.Build <= previous.Build || request.Version == previous.Version) blockers.Add("Version immuable et build strictement croissant requis.");
         }
         var history = previous?.ManagedHistory.ToDictionary(h => h.Path, h => h with { KnownPatchHashes = [.. h.KnownPatchHashes] }, StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
@@ -113,7 +124,7 @@ public sealed class Builder
         foreach (var retirement in retirements) differences.Add(new(retirement.Path, retirement.Operation, history[retirement.Path].Usage, 0, retirement.OriginalSha256,
             "Uniquement si empreinte locale connue ; sinon conflit. Original compatible depuis sauvegarde vérifiée."));
         var notes = File.ReadAllBytes(request.NotesFile);
-        var manifest = new PatchManifest(experimentalReason != null ? "star-seagulls.publisher-experiment/1" : provenance == null ? "star-seagulls.publisher-draft/1" : "star-seagulls.publisher-local-draft/1", "client", request.Version, request.Build, request.MinLauncherBuild,
+        var manifest = new PatchManifest(reference ? PackageVerifier.ReferenceSchema : experimentalReason != null ? "star-seagulls.publisher-experiment/1" : provenance == null ? "star-seagulls.publisher-draft/1" : "star-seagulls.publisher-local-draft/1", "client", request.Version, request.Build, request.MinLauncherBuild,
             qualification, provenance == null || provenance.Baseline.Kind == "forgejo" || provenance.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "", candidate.Commit, previous == null ? null : Json.FileHash(request.PreviousManifest!), files,
             history.Values.OrderBy(h => h.Path, StringComparer.Ordinal).ToList(), retirements, Json.Hash(notes), provenance, experimentalReason == null ? null : new ExperimentalReference("unverified", new("forgejo", baseline.Commit, baseline.InventorySha256), new("forgejo", candidate.Commit, candidate.InventorySha256), experimentalReason));
         var report = new BuildReport(baseline.Commit, candidate.Commit, request.Version, files.Sum(f => f.Size), differences, blockers);
@@ -152,15 +163,29 @@ public sealed class Builder
 
 public static class PackageVerifier
 {
+    public const string ReferenceSchema = "star-seagulls.publisher-reference/1";
+    public static string? BaselineIdentity(PatchManifest m) => m.Steam?.Commit ?? m.Sources?.Baseline.Identity ?? m.Experiment?.Baseline.Identity;
+    public static string? BaselineInventory(PatchManifest m) => m.Steam?.InventorySha256 ?? m.Sources?.Baseline.InventorySha256 ?? m.Experiment?.Baseline.InventorySha256;
+    public static bool PublicationFormat(PatchManifest m) => m.Schema == "star-seagulls.publisher-draft/1" || m.Schema == ReferenceSchema && m.Sources?.Baseline.Kind == "forgejo" && m.Sources.Candidate.Kind == "forgejo";
     public static PatchManifest ReadManifest(string path)
     {
         var m = Json.Read<PatchManifest>(path); Validate(m); return m;
     }
     public static void Validate(PatchManifest m)
     {
-        if (m.Schema is not ("star-seagulls.publisher-draft/1" or "star-seagulls.publisher-local-draft/1" or "star-seagulls.publisher-experiment/1") || m.Product != "client" || m.Build < 1 || m.MinLauncherBuild < 1 || m.Build > Builder.MaxCounter || m.MinLauncherBuild > Builder.MaxCounter) throw new PublisherException("Manifeste non pris en charge.");
+        if (m.Schema is not (ReferenceSchema or "star-seagulls.publisher-draft/1" or "star-seagulls.publisher-local-draft/1" or "star-seagulls.publisher-experiment/1") || m.Product != "client" || m.Build < 1 || m.MinLauncherBuild < 1 || m.Build > Builder.MaxCounter || m.MinLauncherBuild > Builder.MaxCounter) throw new PublisherException("Manifeste non pris en charge.");
         SafePaths.Version(m.Version); Builder.Hash(m.NotesSha256);
-        if (m.Schema == "star-seagulls.publisher-experiment/1")
+        if (m.Schema == ReferenceSchema)
+        {
+            if (m.Steam != null || m.Experiment != null || m.Sources == null) throw new PublisherException("Provenance de référence absente ou qualification fabriquée.");
+            foreach (var endpoint in new[] { m.Sources.Baseline, m.Sources.Candidate })
+            {
+                Builder.Hash(endpoint.InventorySha256);
+                if (!(endpoint.Kind == "local" && endpoint.Identity == "local-sha256:" + endpoint.InventorySha256 || endpoint.Kind == "forgejo" && System.Text.RegularExpressions.Regex.IsMatch(endpoint.Identity, "^[0-9a-f]{40}([0-9a-f]{24})?$"))) throw new PublisherException("Identité de référence invalide.");
+            }
+            if (m.Sources.Candidate.Identity != m.CandidateCommit || m.ForgejoRepository != (m.Sources.Baseline.Kind == "forgejo" || m.Sources.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "")) throw new PublisherException("Références incompatibles avec le manifeste.");
+        }
+        else if (m.Schema == "star-seagulls.publisher-experiment/1")
         {
             var experiment = m.Experiment ?? throw new PublisherException("Provenance expérimentale absente.");
             if (m.Steam != null || m.Sources != null || experiment.Status != "unverified" || m.ForgejoRepository != GitSource.GameOrigin || experiment.Candidate.Identity != m.CandidateCommit)

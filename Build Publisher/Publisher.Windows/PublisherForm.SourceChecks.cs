@@ -110,7 +110,7 @@ public sealed partial class PublisherForm
             ApplyDecision(ruleRows, "shared"); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
             if (draft.Step != 4 || packageDirectory == null) throw new Exception("Le parcours à cinq étapes doit préparer le paquet : " + version);
             var manifest = PackageVerifier.Verify(packageDirectory);
-            if ((manifest.Sources != null) != (localBaseline || localCandidate) || (localBaseline || localCandidate) && (beta.Enabled || stable.Enabled)) throw new Exception("Le paquet doit conserver sa provenance et son verrou de publication : " + version);
+            if (manifest.Sources == null || (localBaseline || localCandidate) && (beta.Enabled || stable.Enabled)) throw new Exception("Le paquet doit conserver sa provenance et son verrou de publication : " + version);
             SaveDraft(); var saved = store.Load(); var retained = packageDirectory;
             NavigateWorkflow(0);
             if (draft.Sources != null || draft.ReportVerified || packageDirectory != null || ConnectionLocked || !File.Exists(Path.Combine(retained, "manifest.json"))) throw new Exception("Le retour aux origines doit invalider les contrôles sans supprimer le paquet : " + version);

@@ -11,7 +11,7 @@ public sealed partial class PublisherForm
     private bool CandidateFromRepository => !fields.TryGetValue("candidateMode", out var mode) || mode.Text != "local";
     private bool NeedsRepository => BaselineFromRepository || CandidateFromRepository;
     private bool HasLocalSource => !BaselineFromRepository || !CandidateFromRepository;
-    private sealed record PreparedSourcePair(IContentSource Baseline, IContentSource Candidate, Snapshot Original, Snapshot Modified, SteamQualification Qualification, SourceProvenance Provenance);
+    private sealed record PreparedSourcePair(IContentSource Baseline, IContentSource Candidate, Snapshot Original, Snapshot Modified, SteamQualification? Qualification, SourceProvenance Provenance);
     private static FlowLayoutPanel Vertical() => new() { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private static Control SourceGroup(string title, params Control[] children)
     {
@@ -29,8 +29,8 @@ public sealed partial class PublisherForm
         InternalField("baselineMode"); InternalField("candidateMode");
         baselineRemotePanel = Vertical(); baselineRemotePanel.Controls.Add(baselineList); baselineList.MinimumSize = new(1110, 0); baselineRemotePanel.Controls.Add(baselineDetails);
         candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); releaseList.MinimumSize = new(1110, 0); releasePreview.Width = 1110; releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
-        baselineLocalPanel = Vertical(); var originalTable = Table(); originalTable.MinimumSize = new(1110, 0); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); Field(originalTable, "localQualification", "Approbation de la baseline", 0, "file"); baselineLocalPanel.Controls.Add(originalTable);
-        baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Utilisez une référence déjà approuvée en amont. Publisher vérifie la correspondance des contenus avec cette approbation, sans refaire sa qualification Steam."));
+        baselineLocalPanel = Vertical(); var originalTable = Table(); originalTable.MinimumSize = new(1110, 0); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); InternalField("localQualification"); baselineLocalPanel.Controls.Add(originalTable);
+        baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Choisissez votre référence originale. Sa validation relève de votre gestion des baselines ; Publisher fige les contenus sans demander une attestation Steam."));
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineRemotePanel, baselineLocalPanel));
@@ -94,30 +94,9 @@ public sealed partial class PublisherForm
     {
         preparedPair = null; qualificationStamp = null; repositoryProof = null; analysis = null; analysisStamp = null; packageDirectory = null; draft.Changed(0);
         if (!localApproval.Checked) throw new PublisherException("Confirmez explicitement la capture des dossiers locaux prêts à être utilisés.");
-        if (!BaselineFromRepository && !File.Exists(fields["localQualification"].Text)) throw new PublisherException("Choisissez la qualification de la baseline locale ; un inventaire seul ne suffit pas.");
         var root = fields["snapshotStore"].Text; var originalDirectory = fields["baselineLocal"].Text; var candidateDirectory = fields["candidateLocal"].Text;
-        SteamQualification? localProof = null;
-        if (!BaselineFromRepository)
-        {
-            var proofFile = fields["localQualification"].Text;
-            if (new FileInfo(proofFile).Length > 1024 * 1024) throw new PublisherException("Qualification locale trop volumineuse.");
-            var relative = Path.GetRelativePath(Path.GetFullPath(originalDirectory), Path.GetFullPath(proofFile));
-            if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar) && SafePaths.Excluded(relative.Replace('\\','/')) == null) throw new PublisherException("Placez la qualification hors du dossier original ou sous .publisher : elle ne doit pas faire partie de l'inventaire qu'elle qualifie.");
-            try { localProof = Json.Read<SteamQualification>(proofFile); }
-            catch (System.Text.Json.JsonException) { throw new PublisherException("Ce fichier n'est pas une qualification locale valide. L'inventaire exporté est un rapport technique ; il ne remplace pas une preuve d'acquisition Steam qualifiée."); }
-            PublisherInputs.RequireQualification(localProof, true);
-            if (localProof.Commit != "local-sha256:" + localProof.InventorySha256) throw new PublisherException("La qualification locale doit identifier les empreintes locales (local-sha256). Exportez l'inventaire pour établir cette référence.");
-        }
         FrozenDirectorySource.PrivateStore(root, BaselineFromRepository ? "" : originalDirectory, CandidateFromRepository ? "" : candidateDirectory, NeedsRepository ? fields["repository"].Text : "");
         var remote = await CheckSelectedRepositorySources();
-        SteamQualification qualification;
-        if (!BaselineFromRepository) qualification = localProof!;
-        else
-        {
-            if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(remote.Source!, new(remote.Source!.Repository, remote.Baseline!, remote.Baseline!, remote.References!.At), remote.References!);
-            if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La baseline Forgejo doit disposer d'une qualification dans le dépôt ou d'un justificatif externe.");
-            qualification = Json.Read<SteamQualification>(fields["qualification"].Text); PublisherInputs.RequireQualification(qualification);
-        }
         if (!smokeTest && remote.Source != null) await Task.Run(() => remote.Source.FetchLfsCommits(new[] { remote.Baseline, remote.Candidate }.Where(s => s != null).Select(s => s!), cancellation.Token));
         var progress = new ActivityProgress(Activity); Activity("Capture des sources locales…");
         IContentSource originalSource = BaselineFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(originalDirectory, root, true, progress, cancellation.Token));
@@ -126,12 +105,12 @@ public sealed partial class PublisherForm
         var counts = await Task.Run(() => (Baseline: SourceFileCount(originalSource, baselineId), Candidate: SourceFileCount(candidateSource, candidateId)));
         var totalFiles = counts.Baseline + counts.Candidate;
         var original = await InspectWithActivity(originalSource, baselineId, "Baseline", 0, totalFiles); var modified = await InspectWithActivity(candidateSource, candidateId, "Version modifiée", counts.Baseline, totalFiles);
-        PublisherInputs.VerifyInventory(qualification, original, !BaselineFromRepository);
+
         var provenance = new SourceProvenance(new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256), new(CandidateFromRepository ? "forgejo" : "local", modified.Commit, modified.InventorySha256));
         var previous = loading; loading = true;
-        fields["baseline"].Text = baselineId; fields["candidate"].Text = candidateId; fields["qualification"].Text = store.Materialize("source-qualification-" + Json.Hash(Json.Bytes(qualification)) + ".json", Json.Bytes(qualification)); loading = previous;
+        fields["baseline"].Text = baselineId; fields["candidate"].Text = candidateId; fields["qualification"].Clear(); loading = previous;
         ReconcileRules(original, modified); Volatile.Write(ref measuredPercent, 100);
-        preparedPair = new(originalSource, candidateSource, original, modified, qualification, provenance); qualificationStamp = QualificationStamp();
+        preparedPair = new(originalSource, candidateSource, original, modified, null, provenance); qualificationStamp = null;
         draft.Pin(new(NeedsRepository ? remote.Source!.Repository : root, baselineId, candidateId, DateTimeOffset.UtcNow));
         sourceSummary.Text = $"Sources figées :\r\nBaseline {provenance.Baseline.Kind} : {baselineId}\r\nVersion modifiée {provenance.Candidate.Kind} : {candidateId}\r\nInstantanés privés : {root}\r\nLes changements ultérieurs des dossiers de travail ne modifient pas ces instantanés. Revenir aux sources pour les capturer à nouveau.";
     }

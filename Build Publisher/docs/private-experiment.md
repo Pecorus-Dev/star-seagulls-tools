@@ -1,5 +1,7 @@
 # Préparer un essai privé
 
+**Décision en vigueur, 3 décembre 2026 :** Publisher considère la baseline sélectionnée valide en amont. Le document SteamQualification reste utilisable par les anciens outils, mais son absence ne bloque plus une nouvelle préparation et ne force pas un essai privé. Le [contrat des références sélectionnées](publisher-reference-contract.md) remplace ici les anciennes mentions de qualification obligatoire. Les essais privés existants ne sont pas convertis ; préparer un nouveau paquet normal.
+
 Le mode expérimental permet d'examiner un vrai paquet quand la référence Steam n'est pas encore vérifiée. Le premier parcours concerne deux sources Forgejo : une baseline et une publication figées. Il ne nécessite ni acquisition complète du jeu ni application Git Builder.
 
 ## Parcours

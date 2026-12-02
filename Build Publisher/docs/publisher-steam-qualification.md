@@ -1,5 +1,7 @@
 # Qualification explicite de la référence Steam
 
+**Décision en vigueur, 3 décembre 2026 :** Publisher considère la baseline sélectionnée valide en amont. Le document SteamQualification reste utilisable par les anciens outils, mais son absence ne bloque plus une nouvelle préparation et ne force pas un essai privé. Le [contrat des références sélectionnées](publisher-reference-contract.md) remplace ici les anciennes mentions de qualification obligatoire. Les essais privés existants ne sont pas convertis ; préparer un nouveau paquet normal.
+
 **Périmètre depuis le 3 décembre 2026 :** la procédure de qualification ci-dessous relève de l'outil de gestion des baselines en amont. Build Publisher consomme l'approbation enregistrée et vérifie l'intégrité des sources utilisées ; il ne demande pas à l'opérateur de refaire cette procédure pour chaque paquet. Voir la [répartition des responsabilités](baseline-responsibilities.md).
 
 La référence privée `baseline/original-2026-11-24` et `.publisher/original-inventory.json` ne prouvent pas le build Steam exact. L'appmanifest conservé dans ReadOnly déclare AppID `212070`, build `26399053`, dépôts `212071` (manifeste `4671880549512631840`) et `212072` (manifeste `2395171073235023620`). Publisher détecte désormais ces champs. Cette identité déclarée reste à qualifier en la reliant aux contenus ; l'appmanifest du client de test actif, qui peut avoir évolué, ne suffit pas non plus.

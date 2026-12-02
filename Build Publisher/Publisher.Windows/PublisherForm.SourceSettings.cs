@@ -21,8 +21,8 @@ public sealed partial class PublisherForm
         {
             var item = new ToolStripMenuItem(title); item.Click += async (_, _) => await Run(action); advanced.DropDownItems.Add(item);
         }
-        Action("Importer une référence déjà approuvée…", ImportPublisherInput);
-        Action("Reprendre l'approbation de Forgejo", UseRepositoryQualification);
+        Action("Importer une référence enregistrée…", ImportPublisherInput);
+        Action("Préparation normale (sans attestation Steam)", UseRepositoryQualification);
         Action("Revoir un tag déplacé…", ReconfirmRelease);
         advanced.DropDownItems.Add(new ToolStripSeparator());
         privateTrialItem.Click += async (_, _) => await Run(ChooseExperiment); advanced.DropDownItems.Add(privateTrialItem);

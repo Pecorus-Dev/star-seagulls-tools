@@ -5,7 +5,7 @@ public sealed partial class PublisherForm
     private Panel SourcesPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        SetStepHelp(2, "Choisissez une baseline approuvée et une publication. Publisher lit leur approbation existante ; il ne qualifie pas les originaux Steam.");
+        SetStepHelp(2, "Choisissez votre référence originale et la publication modifiée. La baseline est considérée valide en amont ; aucune attestation Steam ne sera demandée ici.");
         AddSourceChoices(body);
         AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
@@ -63,7 +63,7 @@ public sealed partial class PublisherForm
     private void TrySelectInput()
     {
         if (draft.Release == null) return;
-        if (fields["proofMode"].Text != "external") { inputState.Text = "L'approbation de cette baseline sera lue automatiquement dans Forgejo."; return; }
+        if (fields["proofMode"].Text != "external") { inputState.Text = "La baseline sélectionnée sera utilisée comme référence originale."; return; }
         var directory = Path.Combine(store.Directory, "inputs");
         if (!Directory.Exists(directory)) return;
         SafePaths.RejectLinks(directory);
@@ -115,7 +115,7 @@ public sealed partial class PublisherForm
     {
         fields["experimentMode"].Clear(); experimentApprovalKey = null;
         repositoryProof = null; fields["proofMode"].Text = "repository"; fields["input"].Clear(); fields["qualification"].Clear();
-        inputState.Text = "Qualification du dépôt sélectionnée. Vérifiez la publication et la baseline pour continuer."; UpdateBaselineDetails(); return Task.CompletedTask;
+        inputState.Text = "Utilisez la baseline et la publication sélectionnées comme sources."; UpdateBaselineDetails(); return Task.CompletedTask;
     }
     private async Task LoadRepositoryQualification(GitSource source, PinnedSources pins, RefreshedSources references)
     {
@@ -146,7 +146,8 @@ public sealed partial class PublisherForm
             if (!ExperimentActive) throw new PublisherException("Confirmez à nouveau l'essai privé pour ces sources, à l'étape Sélection des sources.");
             return;
         }
-        if (qualificationStamp == null || !File.Exists(fields["qualification"].Text) || QualificationStamp() != qualificationStamp) throw new PublisherException("La référence qualifiée a changé ou n'a pas été vérifiée. Revenez à l'étape Publication et baseline.");
+        if (qualificationStamp == null) return;
+        if (!File.Exists(fields["qualification"].Text) || QualificationStamp() != qualificationStamp) throw new PublisherException("La référence qualifiée a changé ou n'a pas été vérifiée. Revenez à l'étape Publication et baseline.");
     }
 }
 

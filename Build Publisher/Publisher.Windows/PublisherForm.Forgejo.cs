@@ -111,7 +111,7 @@ public sealed partial class PublisherForm
         draft.Release = new(connection, release, null, DateTimeOffset.UtcNow);
         loading = true; fields["candidate"].Clear(); if (replace) fields["notesText"].Text = release.Notes; loading = false;
         if (!string.IsNullOrWhiteSpace(fields["input"].Text)) { loading = true; fields["input"].Clear(); fields["qualification"].Clear(); loading = false; }
-        if (fields["proofMode"].Text != "external") { loading = true; fields["qualification"].Clear(); loading = false; inputState.Text = "La qualification de cette baseline sera recherchée dans le dépôt lors de la vérification."; }
+        if (fields["proofMode"].Text != "external") { loading = true; fields["qualification"].Clear(); loading = false; inputState.Text = "La baseline sélectionnée sera utilisée comme référence originale."; }
         UpdateNotesOrigin(); Edited(0); TrySelectInput(); SaveDraft();
     }
     private void UpdateNotesOrigin() => notesOrigin.Text = !CandidateFromRepository ? "Notes de la version locale ; aucun texte Forgejo imposé." : draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :

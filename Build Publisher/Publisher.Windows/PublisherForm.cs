@@ -336,11 +336,8 @@ public sealed partial class PublisherForm : PublisherWindow
         }
         else
         {
-            if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
-            var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
             baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline", 0, totalFiles);
-            PublisherInputs.VerifyInventory(qualification, baselineSnapshot);
-            qualificationStamp = QualificationStamp();
+            qualificationStamp = File.Exists(fields["qualification"].Text) ? QualificationStamp() : null;
         }
         if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1 && ruleRows.All(r => r.Bound)) { Volatile.Write(ref measuredPercent, 100); return; }
         var candidateSnapshot = await InspectWithActivity(source, pins.CandidateCommit, "Version modifiée", counts.Baseline, totalFiles);
@@ -380,10 +377,8 @@ public sealed partial class PublisherForm : PublisherWindow
         if (HasLocalSource) await RecheckMixedSources(); else if (!smokeTest) { CheckQualificationUnchanged(); await RecheckRelease(); }
         if (draft.Sources == null || draft.AvailableThrough < 3) throw new PublisherException("Revérifiez les Sources puis la Version avant l'analyse.");
         CheckQualificationUnchanged();
-        SteamQualification? qualification = ExperimentActive ? null : Json.Read<SteamQualification>(fields["qualification"].Text);
-        if (qualification != null) PublisherInputs.RequireQualification(qualification, !BaselineFromRepository);
-        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => ExperimentActive ? builder.AnalyzeExperimental(request, ExperimentReason, Activity) : preparedPair is { } pair ? builder.Analyze(request, pair.Baseline, pair.Candidate, pair.Qualification, pair.Provenance, Activity) : builder.Analyze(request, Activity)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
-        summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {qualification?.BuildId ?? "NON VÉRIFIÉE — ESSAI PRIVÉ NON PUBLIABLE"}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
+        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => ExperimentActive ? builder.AnalyzeExperimental(request, ExperimentReason, Activity) : preparedPair is { } pair ? builder.AnalyzeReference(request, pair.Baseline, pair.Candidate, Activity) : builder.AnalyzeReference(request, Activity)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
+        summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {(ExperimentActive ? "ESSAI PRIVÉ NON PUBLIABLE" : "Référence choisie en amont — aucune qualification Steam demandée")}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
         if (analysis.Report.Blockers.Count == 0) draft.Verified();
     }
     private async Task Prepare()
@@ -393,8 +388,8 @@ public sealed partial class PublisherForm : PublisherWindow
         var current = analysis ?? throw new PublisherException("Lancez les vérifications avant de préparer le paquet.");
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
         Activity("Préparation et vérification du paquet…"); var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
-        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = ExperimentActive ? null : Json.FileHash(fields["qualification"].Text), experiment = package.Manifest.Experiment, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
-        packageIsExperiment = package.Manifest.Experiment != null; packageRequiresSourceAdoption = package.Manifest.Schema != "star-seagulls.publisher-draft/1"; packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
+        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = File.Exists(fields["qualification"].Text) ? Json.FileHash(fields["qualification"].Text) : null, experiment = package.Manifest.Experiment, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
+        packageIsExperiment = package.Manifest.Experiment != null; packageRequiresSourceAdoption = !PackageVerifier.PublicationFormat(package.Manifest); packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
         packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason); else if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte : format de provenance à adopter et tester avec Launcher/Web avant publication.");
     }
     private Task ExportReport()
@@ -408,7 +403,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private void ShowSavedPackage(PatchManifest m, string directory)
     {
-        packageIsExperiment = m.Experiment != null; packageRequiresSourceAdoption = m.Schema != "star-seagulls.publisher-draft/1"; packageDirectory = directory; viewingSavedPackage = true;
+        packageIsExperiment = m.Experiment != null; packageRequiresSourceAdoption = !PackageVerifier.PublicationFormat(m); packageDirectory = directory; viewingSavedPackage = true;
         packageSummary.Text = $"Paquet conservé ouvert explicitement : {m.Version} / build {m.Build}\r\n{packageDirectory}\r\nManifeste : {Json.FileHash(Path.Combine(packageDirectory, "manifest.json"))}\r\nCe paquet est indépendant du brouillon courant. Aucune publication effectuée.";
         if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason);
     }
@@ -495,6 +490,8 @@ public sealed partial class PublisherForm : PublisherWindow
         if (archived.Length == 0 || !archived.Select(Json.Read<DraftData>).Any(d => d.Fields["notesText"].EndsWith("Changed draft", StringComparison.Ordinal))) throw new Exception("Le dernier brouillon n'a pas été archivé.");
         var repositoryFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-repository-session.json");
         if (File.Exists(repositoryFixture)) await VerifyRepositoryFixture(repositoryFixture);
+        var referenceFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-reference-session.json");
+        if (File.Exists(referenceFixture)) await VerifyRepositoryFixture(referenceFixture);
         var choicesFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-source-choices.json");
         if (File.Exists(choicesFixture)) await VerifySourceChoices(choicesFixture);
         await VerifyExperimentalFixture(request);
@@ -511,14 +508,15 @@ public sealed partial class PublisherForm : PublisherWindow
         await UseRepositoryQualification(); Render();
         if (File.Exists(fields["qualification"].Text) || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("Le test du dépôt ne doit pas commencer avec un justificatif importé.");
         await Advance(); Render();
-        if (repositoryProof == null || draft.Step != 1 || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("La qualification du dépôt doit suffire sans export Git Builder.");
-        if (!baselineDetails.Text.StartsWith("Baseline approuvée", StringComparison.Ordinal) || baselineApprovalMissing) throw new Exception("L'approbation en amont doit être affichée sans demander une qualification Steam.");
+        if (repositoryProof != null || draft.Step != 1 || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("La sélection doit suffire sans lire une qualification du dépôt.");
+        if (baselineDetails.Text.Contains("approbation", StringComparison.OrdinalIgnoreCase) || baselineApprovalMissing) throw new Exception("Aucune approbation ne doit être demandée à la sélection.");
         foreach (var name in new[] { "repository", "baseline", "candidate", "qualification", "snapshotStore" })
             if (fields[name].Parent != null || !fields[name].ReadOnly) throw new Exception("Les métadonnées de qualification ne doivent plus être des champs à remplir dans le parcours courant.");
         ApplyDecision(ruleRows, "shared");
         await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (packageDirectory == null || !draft.PackageMatchesDraft) throw new Exception("Le dépôt qualifié doit permettre de préparer un paquet sans import externe.");
-        PackageVerifier.Verify(packageDirectory);
+        var preparedReference = PackageVerifier.Verify(packageDirectory);
+        if (preparedReference.Schema != PackageVerifier.ReferenceSchema || preparedReference.Steam != null || preparedReference.Experiment != null) throw new Exception("La baseline choisie ne doit exiger aucune attestation ni devenir expérimentale.");
         using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "repository-native-package.fixture.png"));
     }
 }

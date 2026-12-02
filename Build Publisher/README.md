@@ -1,6 +1,6 @@
 # Build Publisher — Windows local
 
-Le [parcours des baselines approuvées](docs/baseline-responsibilities.md) sépare désormais la qualification Steam en amont et la préparation du patch : l'approbation Forgejo est réutilisée automatiquement, sans champs techniques à remplir dans le parcours courant. Les journaux redimensionnables s'affichent sous les commandes d'activité, au-dessus de Précédent / Suivant.
+La [baseline sélectionnée est considérée valide en amont](docs/publisher-reference-contract.md) : aucune attestation Steam ne sera obligatoire et son absence ne force plus un essai privé. Publisher conserve les contrôles Git/LFS et les empreintes de provenance. Les journaux restent redimensionnables entre les commandes et la navigation.
 
 La [version et le paquet précédent](docs/package-planning.md) sont désormais proposés automatiquement : nom du tag Forgejo, itération `-test.x` en essai privé et historique compatible, avec choix explicite si plusieurs chaînes existent.
 
