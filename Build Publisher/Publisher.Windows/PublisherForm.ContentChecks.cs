@@ -43,4 +43,36 @@ public sealed partial class PublisherForm
         using (var picture = new Bitmap(Width, Height)) { DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "content-checkboxes.png")); }
         SetRules(saved); ApplyDecision(ruleRows, "shared"); RefreshRuleFilter();
     }
+    private void VerifyLegacyContentRecovery(BuildRequest request)
+    {
+        void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
+        LoadRequest(request); var source = new GitSource(request.Repository);
+        var pins = new PinnedSources(request.Repository, source.Resolve(request.BaselineRef), source.Resolve(request.CandidateRef), DateTimeOffset.UtcNow);
+        draft.Pin(pins); draft.Go(1); SaveDraft();
+        var legacy = draft.Capture() with { Rules = Rules().Select(r => r with { Bound = false, BaselineSha256 = null, CandidateSha256 = null }).ToList() };
+        RestoreDraft(legacy); Render();
+        Check(draft.Step == 0 && sourceStage == 1 && originsAccepted && draft.Sources == null, "Une ancienne préparation Contenu doit reprendre à la connexion, sans écran bloqué.");
+        Check(ruleRows.All(r => !r.Bound) && fields["notesText"].Text == legacy.Fields["notesText"], "La migration doit conserver notes et choix sans fabriquer d'empreintes.");
+        // Also recover an already-open legacy screen without restarting the application.
+        draft.Pin(pins); draft.Go(1); Render();
+        Check(recoverContentSources is { Visible: true, Enabled: true }, "Une action de récupération doit accompagner le blocage.");
+        recoverContentSources!.PerformClick();
+        Check(draft.Step == 0 && sourceStage == 1 && draft.Sources == null && !busy, "Le bouton de récupération doit être réellement opérationnel.");
+        ReconcileRules(source.Inspect(pins.BaselineCommit), source.Inspect(pins.CandidateCommit)); draft.Pin(pins); draft.Go(1); Render(); PerformLayout();
+        Check(checkAllContent.Enabled && checkDisplayedContent is { Enabled: true } && ruleRows.Where(r => !r.Protected).All(r => r.Bound), "La vérification effective doit rétablir les cases et la sélection.");
+        checkDisplayedContent!.PerformClick();
+        Check(ruleRows.Count(r => r.Checked) > 0 && decisionActions[0].Enabled && !busy, "Le bouton Cocher les résultats doit fonctionner via son événement réel.");
+        decisionActions[0].PerformClick();
+        Check(ruleRows.Where(r => !r.Protected).All(r => r.Usage == "shared") && !ruleRows.Any(r => r.Checked) && !busy, "Le bouton Inclure doit fonctionner via son événement réel.");
+        checkAllContent.AccessibilityObject.DoDefaultAction();
+        Check(ruleRows.Count(r => r.Checked) > 0, "La case d'en-tête doit fonctionner via son action accessible.");
+        decisionActions[1].PerformClick();
+        Check(ruleRows.Where(r => !r.Protected).All(r => r.Usage == "exclude"), "Le bouton Exclure doit fonctionner via son événement réel.");
+        checkDisplayedContent.PerformClick(); decisionActions[2].PerformClick();
+        Check(ruleRows.Where(r => !r.Protected).All(r => r.Usage == "review") && ruleRows.Where(r => r.Protected).All(r => !r.Checked && r.Usage == "exclude"), "Le bouton Remettre à examiner doit préserver les exclusions protégées.");
+        var bar = contentActionBar!; var tableLocation = rulesGrid.PointToScreen(Point.Empty); var actionsLocation = bar.PointToScreen(Point.Empty);
+        Check(actionsLocation.Y + bar.Height <= tableLocation.Y && decisionActions[0].Left < decisionActions[1].Left && decisionActions[1].Left < decisionActions[2].Left, "Les actions doivent être ordonnées et placées directement au-dessus du tableau.");
+        Check(ruleGridError == null, "Erreur de tableau pendant la récupération : " + ruleGridError);
+        using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "content-legacy-recovered.png"));
+    }
 }

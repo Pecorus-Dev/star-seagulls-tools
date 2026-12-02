@@ -178,6 +178,8 @@ public sealed partial class PublisherForm : PublisherWindow
             originsAccepted = true; sourceStage = NeedsRepository ? 1 : visited;
         }
         SetRules(data.Rules); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
+        // A saved content screen must not become a dead end with disabled controls.
+        if (draft.Step is >= 1 and <= 3) ReturnToSourceValidation();
         baselineList.Items.Clear(); UpdateBaselineDetails();
         UpdateNotesOrigin(); inputState.Text = HasLocalSource ? "Choix conservés. Confirmez à nouveau la capture des dossiers locaux pour poursuivre." : "Choix Forgejo conservés. Après connexion, confirmez la baseline et la publication."; loading = false; status.Text = "Préparation reprise. Les sources doivent être vérifiées à nouveau avant de poursuivre.";
         sourceSummary.Text = status.Text; packageSummary.Text = data.PackageDirectory == null ? "Aucun paquet préparé." : $"Paquet conservé : {data.PackageDirectory}\r\nIl reste distinct du brouillon. Ouvrez-le explicitement pour le vérifier et accéder à ses actions."; Render();
@@ -313,7 +315,7 @@ public sealed partial class PublisherForm : PublisherWindow
             PublisherInputs.VerifyInventory(qualification, await Task.Run(() => source.Inspect(pins.BaselineCommit)));
             qualificationStamp = QualificationStamp();
         }
-        if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1) return;
+        if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1 && ruleRows.All(r => r.Bound)) return;
         var baselineSnapshot = await Task.Run(() => source.Inspect(pins.BaselineCommit));
         var candidateSnapshot = await Task.Run(() => source.Inspect(pins.CandidateCommit));
         ReconcileRules(baselineSnapshot, candidateSnapshot);
@@ -463,6 +465,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var choicesFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-source-choices.json");
         if (File.Exists(choicesFixture)) await VerifySourceChoices(choicesFixture);
         await VerifyExperimentalFixture(request);
+        VerifyLegacyContentRecovery(request);
     }
     private async Task VerifyRepositoryFixture(string session)
     {

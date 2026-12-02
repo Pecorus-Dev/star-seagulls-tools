@@ -11,6 +11,9 @@ public sealed partial class PublisherForm
     private readonly Label contentSourceWarning = new() { AutoSize = true, ForeColor = Color.DarkOrange, MaximumSize = new(1150, 0), Visible = false };
     private readonly CheckBox checkAllContent = new() { ThreeState = true, AutoCheck = false, CheckAlign = ContentAlignment.MiddleCenter, AccessibleName = "Cocher ou décocher tous les fichiers modifiables affichés", TabStop = true, BackColor = SystemColors.Control };
     private readonly List<Button> decisionActions = [];
+    private FlowLayoutPanel? contentActionBar;
+    private Button? checkDisplayedContent;
+    private Button? recoverContentSources;
     private DataGridViewColumn? changeColumn;
     private bool filteringRules;
     private bool ContentSourcesReady => draft.Sources != null && draft.AvailableThrough >= 1;
@@ -28,18 +31,23 @@ public sealed partial class PublisherForm
         filters.Controls.AddRange([pathFilter, decisionFilter]);
         AddButton(filters, "Effacer les filtres", () => { pathFilter.Clear(); decisionFilter.SelectedIndex = changeFilter.SelectedIndex = 0; return Task.CompletedTask; }); tools.Controls.Add(filters);
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
-        actions.Controls.Add(decisionCount);
+        contentActionBar = actions;
+        checkDisplayedContent = AddButton(actions, "Cocher les résultats", () => { SetVisibleChecked(true); return Task.CompletedTask; });
         decisionActions.Add(AddButton(actions, "Inclure", () => DecideSelection("shared")));
         decisionActions.Add(AddButton(actions, "Exclure", () => DecideSelection("exclude")));
         decisionActions.Add(AddButton(actions, "Remettre à examiner", () => DecideSelection("review")));
         decisionActions.Add(AddButton(actions, "Tout décocher", () => { SetVisibleChecked(false); return Task.CompletedTask; }));
-        tools.Controls.Add(actions); tools.Controls.Add(contentSourceWarning);
+        var recovery = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        recovery.Controls.Add(contentSourceWarning);
+        recoverContentSources = AddButton(recovery, "Revérifier les sources…", () => { ReturnToSourceValidation(); SaveDraft(); Render(); return Task.CompletedTask; }); recoverContentSources.Visible = false;
         var advanced = new FlowLayoutPanel { AutoSize = true, Visible = false };
         advanced.Controls.Add(new Label { Text = "Type de changement :", AutoSize = true, Padding = new(0, 6, 0, 0) }); advanced.Controls.Add(changeFilter);
         AddButton(advanced, "Importer des décisions…", ImportDecisions);
         AddButton(advanced, "Exporter les décisions…", ExportDecisions);
         var link = new LinkLabel { Text = "Détails avancés : changements et import/export…", AutoSize = true };
         link.LinkClicked += (_, _) => { advanced.Visible = !advanced.Visible; changeColumn!.Visible = advanced.Visible; if (!advanced.Visible) changeFilter.SelectedIndex = 0; }; tools.Controls.Add(link); tools.Controls.Add(advanced); body.Controls.Add(tools, 0, 1);
+        // Secondary settings precede the summary; file actions stay immediately above their table.
+        tools.Controls.Add(recovery); tools.Controls.Add(decisionCount); tools.Controls.Add(actions);
         rulesGrid.MultiSelect = false; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; rulesGrid.EditMode = DataGridViewEditMode.EditOnEnter;
         rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", HeaderText = "", Width = 48, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45 });
@@ -61,7 +69,7 @@ public sealed partial class PublisherForm
         };
         rulesGrid.CellPainting += (_, e) =>
         {
-            if (e.RowIndex >= 0 && e.ColumnIndex == 0 && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && !row.CanCheck)
+            if (e.RowIndex >= 0 && e.ColumnIndex == 0 && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && row.Protected)
             { e.Paint(e.ClipBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border); e.Handled = true; }
         };
         return panel;
@@ -93,12 +101,20 @@ public sealed partial class PublisherForm
         var candidates = visibleRules.Where(r => r.CanCheck && ContentSourcesReady).ToList(); var count = candidates.Count(r => r.Checked);
         decisionCount.Text = $"{count} fichiers cochés · {visibleRules.Count}/{ruleRows.Count} affichés · {ruleRows.Count(r => r.Usage == "review")} à examiner au total";
         checkAllContent.Enabled = candidates.Count > 0;
+        if (checkDisplayedContent != null) checkDisplayedContent.Enabled = candidates.Count > 0;
         checkAllContent.CheckState = count == 0 ? CheckState.Unchecked : count == candidates.Count ? CheckState.Checked : CheckState.Indeterminate;
         foreach (var button in decisionActions) button.Enabled = count > 0;
         contentSourceWarning.Visible = ruleRows.Count > 0 && (!ContentSourcesReady || ruleRows.Any(r => !r.Bound));
+        if (recoverContentSources != null) recoverContentSources.Visible = contentSourceWarning.Visible;
         contentSourceWarning.Text = "Ces contenus n'ont pas encore été vérifiés. Revenez à la sélection des sources et cliquez sur Suivant pour établir leurs empreintes avant de décider.";
         foreach (DataGridViewRow gridRow in rulesGrid.Rows)
             if (gridRow.DataBoundItem is RuleRow row) gridRow.ReadOnly = !row.CanCheck || !ContentSourcesReady;
+    }
+    private void ReturnToSourceValidation()
+    {
+        draft.Go(0); sourceStage = NeedsRepository && !RepositoryChoicesAvailable ? 1 : 2;
+        originsAccepted = true; viewingSavedPackage = false; localApproval.Checked = false;
+        draft.Changed(0); preparedPair = null; qualificationStamp = null;
     }
     private void PositionContentHeader()
     {
