@@ -50,7 +50,7 @@ public sealed partial class PublisherForm
         if (!ExperimentActive || File.Exists(fields["qualification"].Text)) throw new Exception("L'essai doit être explicite sans fabriquer de preuve.");
         SaveDraft(); RestoreDraft(store.Load());
         if (ExperimentActive || !ExperimentSelected) throw new Exception("La reprise doit conserver le choix sans réutiliser son approbation.");
-        Select(); await ChooseExperiment(); await Advance(); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
+        Select(); await ChooseExperiment(); await Advance(); ApplyDecision(ruleRows, "shared"); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (draft.Step != 4 || packageDirectory == null || beta.Enabled || stable.Enabled || !packageIsExperiment || !packageSummary.Text.Contains("non vérifiée")) throw new Exception("Le paquet expérimental doit rester privé après préparation.");
         if (PackageVerifier.Verify(packageDirectory).Steam != null) throw new Exception("L'essai privé ne doit pas inventer d'identité Steam.");
         var savedPackage = packageDirectory; SaveDraft(); RestoreDraft(store.Load());

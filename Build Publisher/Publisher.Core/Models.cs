@@ -18,7 +18,7 @@ public sealed record Snapshot(string Commit, string InventorySha256, List<Source
 public sealed record SteamQualification(string Commit, string InventorySha256, string AppId, string BuildId,
     Dictionary<string, string> DepotManifests, string Evidence, string QualifiedBy, DateTimeOffset QualifiedAt);
 // Exact paths only. No broad directory allowlist can silently admit a new file.
-public sealed record ContentRule(string Path, string Usage, string Reason);
+public sealed record ContentRule(string Path, string Usage, string Reason, string? BaselineSha256 = null, string? CandidateSha256 = null, bool Bound = false);
 public sealed record BuildRequest(string Repository, string BaselineRef, string CandidateRef, string QualificationFile,
     string RulesFile, string? PreviousManifest, string Version, long Build, long MinLauncherBuild, string NotesFile, string OutputRoot);
 public sealed record PatchFile(string Path, string Usage, string Operation, long Size, string Sha256, string? OriginalSha256, string Download);

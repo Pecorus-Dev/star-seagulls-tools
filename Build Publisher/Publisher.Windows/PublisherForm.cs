@@ -113,17 +113,6 @@ public sealed partial class PublisherForm : PublisherWindow
         }
         return box;
     }
-    private Panel ContentPage()
-    {
-        var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Examinez les différences entre les sources figées et classez chaque fichier. Une différence à examiner bloque la suite."), 0, 0);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        AddButton(actions, "Importer un classement…", () => { var path = SelectFile("Classement existant"); if (path != null) SetRules(Json.Read<List<ContentRule>>(path)); Edited(1); return Task.CompletedTask; }); body.Controls.Add(actions, 0, 1);
-        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45 });
-        rulesGrid.Columns.Add(new DataGridViewComboBoxColumn { DataPropertyName = "Usage", HeaderText = "Usage", DataSource = new[] { new UsageChoice("review", "À examiner"), new("shared", "Client et Solo"), new("multiplayer", "Multijoueur"), new("solo", "Solo"), new("preserve", "Préserver (personnel)"), new("exclude", "Exclure") }, DisplayMember = "Label", ValueMember = "Value", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 25 });
-        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 }); rulesGrid.DataSource = ruleRows; body.Controls.Add(rulesGrid, 0, 2); return panel;
-    }
-
     private Panel VersionPage()
     {
         var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
@@ -204,7 +193,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void SaveDraft()
     {
         if (!ready || loading) return;
-        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Fields["sourceStage"] = sourceStage.ToString(); draft.Rules = Rules(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
+        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Fields["sourceStage"] = sourceStage.ToString(); draft.Rules = Rules(); SaveDecisionMemory(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
         catch (Exception ex) { saveStatus.Text = "Sauvegarde impossible : " + ex.Message; }
     }
     private void RuleEditorChanged(object? sender, EventArgs e) => Edited(1);
@@ -238,7 +227,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private async Task Run(Func<Task> action)
     {
         if (busy) return; busy = true; content.Enabled = false; UseWaitCursor = true; Render(); status.Text = "Opération en cours…";
-        try { await action(); if (!status.Text.StartsWith("Bloqué :", StringComparison.Ordinal)) status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
+        try { await action(); if (status.Text == "Opération en cours…") status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
         catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; if (!smokeTest) MessageBox.Show(this, ex.Message, "Publisher — étape à compléter", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         finally { busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
     }
@@ -253,7 +242,7 @@ public sealed partial class PublisherForm : PublisherWindow
                 await ValidateSources(); draft.Go(1); break;
             case 1:
                 if (draft.Sources == null || draft.AvailableThrough < 1) throw new PublisherException("Revérifiez les sources.");
-                if (Rules().Any(r => r.Usage == "review" || string.IsNullOrWhiteSpace(r.Reason))) throw new PublisherException("Classez et justifiez chaque différence avant de continuer.");
+                if (Rules().Any(r => r.Usage == "review")) throw new PublisherException("Décidez des fichiers encore à examiner avant de continuer.");
                 draft.ContentReady(); draft.Go(2); break;
             case 2:
                 SafePaths.Version(fields["version"].Text); Request(); draft.VersionReady(); draft.Go(3); break;
@@ -323,19 +312,22 @@ public sealed partial class PublisherForm : PublisherWindow
             qualificationStamp = QualificationStamp();
         }
         if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1) return;
-        var paths = await Task.Run(() => source.ChangedPaths(pins.BaselineCommit, pins.CandidateCommit)); var existing = Rules().ToDictionary(r => r.Path, StringComparer.Ordinal);
-        var rules = paths.Union(existing.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(path => SafePaths.Excluded(path) is string reason ? new ContentRule(path, "exclude", reason) : existing.TryGetValue(path, out var rule) ? rule : new ContentRule(path, "review", "")).ToList();
-        loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; SetRules(rules); loading = false;
+        var baselineSnapshot = await Task.Run(() => source.Inspect(pins.BaselineCommit));
+        var candidateSnapshot = await Task.Run(() => source.Inspect(pins.CandidateCommit));
+        ReconcileRules(baselineSnapshot, candidateSnapshot);
+        var paths = Rules();
+        loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; loading = false;
         draft.Pin(pins); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
     }
-    private List<ContentRule> Rules() => ruleRows.Select(r => new ContentRule(r.Path, r.Usage, r.Reason)).ToList();
+    private List<ContentRule> Rules() => ruleRows.Select(r => new ContentRule(r.Path, r.Usage, string.IsNullOrWhiteSpace(r.Reason) ? (r.Usage == "shared" ? "Inclus dans le patch complet" : r.Usage == "exclude" ? "Exclusion choisie" : "") : r.Reason, r.BaselineSha256, r.CandidateSha256, r.Bound)).ToList();
     private void SetRules(List<ContentRule> rules)
     {
         SafePaths.Unique(rules.Select(r => r.Path));
         if (rules.Any(r => r.Usage is not ("review" or "shared" or "multiplayer" or "solo" or "preserve" or "exclude"))) throw new PublisherException("Classement incompatible : usage inconnu.");
         var before = loading; loading = true;
-        try { ruleRows.Clear(); foreach (var rule in rules) ruleRows.Add(new(rule.Path, rule.Usage, rule.Reason)); }
+        try { ruleRows.Clear(); foreach (var rule in rules) ruleRows.Add(new(rule)); }
         finally { loading = before; }
+        RefreshRuleFilter();
     }
     private BuildRequest Request()
     {
@@ -441,6 +433,7 @@ public sealed partial class PublisherForm : PublisherWindow
         await Advance(); Render(); if (draft.Step != 1 || draft.Sources == null) throw new Exception("Sources non figées.");
         var qualificationBytes = File.ReadAllBytes(fields["qualification"].Text); File.AppendAllText(fields["qualification"].Text, " ");
         try { CheckQualificationUnchanged(); throw new Exception("Preuve altérée non détectée."); } catch (PublisherException) { } finally { File.WriteAllBytes(fields["qualification"].Text, qualificationBytes); }
+        VerifyContentControls();
         var editable = ruleRows.Select((row, index) => new { row, index }).First(r => r.row.Usage != "exclude");
         var originalReason = editable.row.Reason; rulesGrid.CurrentCell = rulesGrid.Rows[editable.index].Cells[2]; rulesGrid.BeginEdit(false);
         if (rulesGrid.EditingControl is not TextBox editing) throw new Exception("Éditeur de motif indisponible.");
@@ -481,6 +474,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (File.Exists(fields["qualification"].Text) || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("Le test du dépôt ne doit pas commencer avec un justificatif importé.");
         await Advance(); Render();
         if (repositoryProof == null || draft.Step != 1 || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("La qualification du dépôt doit suffire sans export Git Builder.");
+        ApplyDecision(ruleRows, "shared");
         await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (packageDirectory == null || !draft.PackageMatchesDraft) throw new Exception("Le dépôt qualifié doit permettre de préparer un paquet sans import externe.");
         PackageVerifier.Verify(packageDirectory);
@@ -489,11 +483,3 @@ public sealed partial class PublisherForm : PublisherWindow
 }
 
 public sealed record UsageChoice(string Value, string Label);
-public sealed class RuleRow(string path, string usage, string reason) : INotifyPropertyChanged
-{
-    public string Path { get; } = path;
-    private string usageValue = usage; private string reasonValue = reason;
-    public string Usage { get => usageValue; set { if (usageValue != value) { usageValue = value; PropertyChanged?.Invoke(this, new(nameof(Usage))); } } }
-    public string Reason { get => reasonValue; set { if (reasonValue != value) { reasonValue = value; PropertyChanged?.Invoke(this, new(nameof(Reason))); } } }
-    public event PropertyChangedEventHandler? PropertyChanged;
-}

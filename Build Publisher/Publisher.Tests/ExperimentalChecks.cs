@@ -16,6 +16,14 @@ internal static class ExperimentalChecks
         Check(analysis.Report.Blockers.Count == 0 && analysis.Manifest.Steam == null && analysis.Manifest.Experiment?.Status == "unverified", "experiment uses truthful absence of Steam proof");
         Check(analysis.Manifest.Files.Count == 3 && analysis.Manifest.Files.Any(f => f.Usage == "solo") && analysis.Manifest.Files.All(f => SafePaths.Excluded(f.Path) == null), "experiment retains complete client/Solo selection and exclusions");
         var package = builder.Prepare(analysis, request.OutputRoot);
+        var boundRules = ContentDecisions.Reconcile(analysis.Baseline, analysis.Candidate, []).Select(r => r with { Usage = r.Usage == "review" ? "shared" : r.Usage, Reason = "Fixture approval" }).ToList();
+        var boundRuleFile = Path.Combine(request.OutputRoot, "bound-rules.json"); File.WriteAllBytes(boundRuleFile, Json.Bytes(boundRules));
+        Check(builder.AnalyzeExperimental(request with { RulesFile = boundRuleFile }, "fixture").Report.Blockers.Count == 0, "exact content-bound decisions accepted by builder");
+        var index = boundRules.FindIndex(r => r.Usage == "shared"); boundRules[index] = boundRules[index] with { CandidateSha256 = new string('0', 64) };
+        File.WriteAllBytes(boundRuleFile, Json.Bytes(boundRules));
+        var stale = builder.AnalyzeExperimental(request with { RulesFile = boundRuleFile }, "fixture");
+        Check(stale.Report.Blockers.Any(b => b.Contains("Décision liée")), "builder detects stale decision independently of UI");
+        Reject(() => builder.Prepare(stale, request.OutputRoot), "stale content decision prevents package preparation");
         var manifest = PackageVerifier.Verify(package.Directory);
         Check(manifest.Experiment?.Baseline.Identity == request.BaselineRef && manifest.CandidateCommit == request.CandidateRef, "reopened experiment retains pinned provenance");
         Reject(() => PackageVerifier.PublicFiles(manifest), "experiment has no public upload file set");

@@ -81,6 +81,16 @@ Le manifeste représente le **patch complet par rapport à Steam**, et non le de
 
 Le rapport et les sessions peuvent contenir des chemins privés : conserver ces fichiers hors des espaces publics. L'export de rapport est explicite. Le paquet public utilise une liste fermée ; rapports, sessions, sauvegardes automatiques, approbations, attestations d'adoption, recettes et journaux ne sont jamais transférés. Les métadonnées `steamapps` sont désormais exclues automatiquement du patch.
 
+## Sélection du contenu et décisions groupées
+
+Le patch est unique : il contient les modifications du client et de son serveur local. Le tableau propose **Inclure**, **Exclure**, **À examiner**, sans édition Solo/Multijoueur à composer. Les anciens usages inclus deviennent `shared` dans les nouvelles préparations graphiques ; les anciens paquets restent lisibles. Un éventuel export serveur seul reste une évolution distincte, non réalisée ici.
+
+Filtrez par fragment de chemin (par exemple `cloud/` ou `.pak`), décision ou ajout/modification/retrait. Les filtres se combinent. Sélectionnez les lignes avec Ctrl/Maj ou « Sélectionner les résultats », puis appliquez une décision à la sélection affichée. Le compteur montre les résultats, la sélection modifiable et les fichiers restant à examiner dans **tout** le tableau. Les exclusions automatiques de secrets, comptes, sauvegardes et administration sont protégées, y compris face aux actions groupées et aux imports. Un retrait d'original reste bloqué par le moteur en V1. Le motif est facultatif ; une justification standard est conservée si rien n'est saisi.
+
+Les décisions sont sauvegardées avec les empreintes **baseline et candidat**, y compris l'absence de fichier pour un ajout/retrait, dans le profil privé `content-decisions.json`. Elles sont réutilisées lors d'une nouvelle préparation pour des contenus identiques. Toute modification d'un côté, tout nouveau fichier et tout ancien classement sans empreintes imposent une nouvelle décision. Le moteur vérifie aussi les empreintes des règles liées avant préparation. Les sessions/règles techniques historiques restent compatibles ; leurs règles sans empreintes ne sont jamais approuvées automatiquement par ce tableau.
+
+L'import/export est facultatif, sous **Options avancées** : transfert de décisions entre postes ou collègues, sauvegarde distincte du profil. L'export est un JSON de chemins, motifs et empreintes, sans contenu du jeu ni secret de connexion ; il peut révéler des chemins privés et doit rester dans un emplacement approprié. L'import ne remplace que les décisions dont les deux empreintes concordent ; les fichiers masqués par les filtres peuvent aussi être concernés par cet import explicite. Ces décisions ne constituent pas une approbation de publication : les contrôles du paquet, la qualification Steam et l'accord sur le paquet précis restent requis.
+
 ## Publication et promotion
 
 Voir [le contrat proposé](docs/publisher-contract-draft.md) et [la passation](docs/publisher-handoff.md). Les boutons deviennent disponibles après préparation/ouverture d'un paquet Forgejo vérifié, mais aucun transfert ne commence sans documents de prérequis et confirmation du paquet précis. **Aucun document d'adoption ou d'approbation de production n'est fourni avec ce dépôt.** Les justificatifs de fixtures ne sont pas des autorisations réelles.

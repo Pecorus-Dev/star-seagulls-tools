@@ -107,7 +107,7 @@ public sealed partial class PublisherForm
             PerformLayout(); using (var picture = new Bitmap(Width, Height)) { DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, version + ".sources.png")); }
             await Advance(); Render();
             if (draft.Step != 1 || (preparedPair != null) != (localBaseline || localCandidate)) throw new Exception("Les sources sélectionnées ne sont pas figées correctement : " + version);
-            await Advance(); await Advance(); await Analyze(); await Advance(); Render();
+            ApplyDecision(ruleRows, "shared"); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
             if (draft.Step != 4 || packageDirectory == null) throw new Exception("Le parcours à cinq étapes doit préparer le paquet : " + version);
             var manifest = PackageVerifier.Verify(packageDirectory);
             if ((manifest.Sources != null) != (localBaseline || localCandidate) || (localBaseline || localCandidate) && (beta.Enabled || stable.Enabled)) throw new Exception("Le paquet doit conserver sa provenance et son verrou de publication : " + version);

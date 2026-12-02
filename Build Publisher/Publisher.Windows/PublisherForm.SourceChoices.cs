@@ -129,9 +129,7 @@ public sealed partial class PublisherForm
         var provenance = new SourceProvenance(new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256), new(CandidateFromRepository ? "forgejo" : "local", modified.Commit, modified.InventorySha256));
         var previous = loading; loading = true;
         fields["baseline"].Text = baselineId; fields["candidate"].Text = candidateId; fields["qualification"].Text = store.Materialize("source-qualification-" + Json.Hash(Json.Bytes(qualification)) + ".json", Json.Bytes(qualification)); loading = previous;
-        var existing = Rules().ToDictionary(r => r.Path, StringComparer.Ordinal); var originalFiles = original.Files.ToDictionary(f => f.Path, StringComparer.Ordinal); var candidateFiles = modified.Files.ToDictionary(f => f.Path, StringComparer.Ordinal);
-        var differences = originalFiles.Keys.Union(candidateFiles.Keys).Where(p => !originalFiles.TryGetValue(p, out var a) || !candidateFiles.TryGetValue(p, out var b) || a.Sha256 != b.Sha256).Order(StringComparer.Ordinal);
-        SetRules(differences.Union(existing.Keys).Select(p => SafePaths.Excluded(p) is string reason ? new ContentRule(p, "exclude", reason) : existing.TryGetValue(p, out var rule) ? rule : new ContentRule(p, "review", "")).ToList());
+        ReconcileRules(original, modified);
         preparedPair = new(originalSource, candidateSource, original, modified, qualification, provenance); qualificationStamp = QualificationStamp();
         draft.Pin(new(NeedsRepository ? remote.Source!.Repository : root, baselineId, candidateId, DateTimeOffset.UtcNow));
         sourceSummary.Text = $"Sources figées :\r\nBaseline {provenance.Baseline.Kind} : {baselineId}\r\nVersion modifiée {provenance.Candidate.Kind} : {candidateId}\r\nInstantanés privés : {root}\r\nLes changements ultérieurs des dossiers de travail ne modifient pas ces instantanés. Revenir aux sources pour les capturer à nouveau.";

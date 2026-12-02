@@ -87,6 +87,8 @@ public sealed class Builder
             baseMap.TryGetValue(path, out var original); candidateMap.TryGetValue(path, out var changed);
             if (original?.Sha256 == changed?.Sha256) continue;
             var rule = rules.SingleOrDefault(r => r.Path == path); var excluded = SafePaths.Excluded(path);
+            if (rule?.Bound == true && !ContentDecisions.Matches(rule, original?.Sha256, changed?.Sha256))
+                blockers.Add($"Décision liée à un contenu différent : {path}");
             if (excluded != null || rule?.Usage is "exclude" or "preserve")
             {
                 differences.Add(new(path, "excluded", rule?.Usage ?? "exclude", changed?.Size ?? 0, changed?.Sha256, excluded ?? rule!.Reason)); continue;
