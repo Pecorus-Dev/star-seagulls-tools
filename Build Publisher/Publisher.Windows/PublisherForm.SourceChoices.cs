@@ -29,9 +29,8 @@ public sealed partial class PublisherForm
         InternalField("baselineMode"); InternalField("candidateMode");
         baselineRemotePanel = Vertical(); baselineRemotePanel.Controls.Add(baselineList); baselineList.MinimumSize = new(1110, 0); baselineRemotePanel.Controls.Add(baselineDetails);
         candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); releaseList.MinimumSize = new(1110, 0); releasePreview.Width = 1110; releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
-        baselineLocalPanel = Vertical(); var originalTable = Table(); originalTable.MinimumSize = new(1110, 0); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); Field(originalTable, "localQualification", "Qualification locale", 0, "file"); baselineLocalPanel.Controls.Add(originalTable);
-        AddButton(baselineLocalPanel, "Exporter l'inventaire pour qualification…", ExportLocalInventory);
-        baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Un dossier complet et une qualification liée à ses empreintes sont requis. Exporter un inventaire ne certifie pas l'origine Steam."));
+        baselineLocalPanel = Vertical(); var originalTable = Table(); originalTable.MinimumSize = new(1110, 0); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); Field(originalTable, "localQualification", "Approbation de la baseline", 0, "file"); baselineLocalPanel.Controls.Add(originalTable);
+        baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Utilisez une référence déjà approuvée en amont. Publisher vérifie la correspondance des contenus avec cette approbation, sans refaire sa qualification Steam."));
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineRemotePanel, baselineLocalPanel));

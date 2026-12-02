@@ -52,8 +52,8 @@ public sealed partial class PublisherForm : PublisherWindow
         store = new(draftDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation"));
         if (!smokeTest) profileLease = store.AcquireOwner();
         Text = "Star Seagulls — Build Publisher"; Width = 1400; Height = 980; MinimumSize = new(1050, 760); AutoScaleMode = AutoScaleMode.Dpi;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new(16) };
-        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new(16) };
+        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
         var parameters = new ToolStripMenuItem("⚙ &Paramètres ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5), ToolTipText = "Ouvrir les réglages de l'application" }; var connections = new ToolStripMenuItem("&Connexions");
         connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); settingsMenu.Items.Add(parameters);
         cacheSettingsItem.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cacheSettingsItem);
@@ -74,8 +74,8 @@ public sealed partial class PublisherForm : PublisherWindow
         PreparationAction("Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? Le brouillon précédent sera archivé et les paquets conservés.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
         PreparationAction("Importer une préparation enregistrée…", ImportSession);
         PreparationAction("Consulter un paquet déjà créé…", OpenPackage); settingsMenu.Items.Insert(0, preparationMenu);
-        layout.RowStyles.Add(new(SizeType.AutoSize));
-        layout.Controls.Add(status, 0, 4); layout.Controls.Add(saveStatus, 0, 5); layout.Controls.Add(ActivityPanel(), 0, 6); layout.Controls.Add(footer, 0, 7); Controls.Add(layout);
+        AddSourceSettings(parameters, preparationMenu);
+        layout.Controls.Add(footer, 0, 4); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
         ruleRows.ListChanged += (_, e) => { if (e.PropertyDescriptor?.Name == nameof(RuleRow.Checked)) UpdateDecisionCount(); else Edited(1); };
         rulesGrid.EditingControlShowing += (_, e) =>
@@ -192,7 +192,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void Edited(int earliest)
     {
         if (loading) return;
-        if (earliest == 0) { baselineForPlanning = null; planningReady = false; qualificationStamp = null; repositoryProof = null; preparedPair = null; }
+        if (earliest == 0) { baselineApprovalMissing = false; baselineForPlanning = null; planningReady = false; qualificationStamp = null; repositoryProof = null; preparedPair = null; }
         draft.Changed(earliest); analysis = null; analysisStamp = null; packageDirectory = null;
         status.Text = "Choix modifiés : les vérifications concernées sont à refaire."; summary.Text = status.Text;
         if (draft.PackageDirectory != null) packageSummary.Text = $"Ancien paquet conservé : {draft.PackageDirectory}\r\nLe brouillon courant a changé. Aucune publication de cet ancien paquet n'est sélectionnée.";
@@ -347,7 +347,7 @@ public sealed partial class PublisherForm : PublisherWindow
         Activity("Comparaison des empreintes et reprise des décisions…"); ReconcileRules(baselineSnapshot, candidateSnapshot); Volatile.Write(ref measuredPercent, 100);
         var paths = Rules();
         loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; loading = false;
-        draft.Pin(pins); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
+        draft.Pin(pins); UpdateBaselineDetails(); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
     }
     private List<ContentRule> Rules() => ruleRows.Select(r => new ContentRule(r.Path, r.Usage, string.IsNullOrWhiteSpace(r.Reason) ? (r.Usage == "shared" ? "Inclus dans le patch complet" : r.Usage == "exclude" ? "Exclusion choisie" : "") : r.Reason, r.BaselineSha256, r.CandidateSha256, r.Bound)).ToList();
     private void SetRules(List<ContentRule> rules)
@@ -512,6 +512,9 @@ public sealed partial class PublisherForm : PublisherWindow
         if (File.Exists(fields["qualification"].Text) || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("Le test du dépôt ne doit pas commencer avec un justificatif importé.");
         await Advance(); Render();
         if (repositoryProof == null || draft.Step != 1 || !string.IsNullOrEmpty(fields["input"].Text)) throw new Exception("La qualification du dépôt doit suffire sans export Git Builder.");
+        if (!baselineDetails.Text.StartsWith("Baseline approuvée", StringComparison.Ordinal) || baselineApprovalMissing) throw new Exception("L'approbation en amont doit être affichée sans demander une qualification Steam.");
+        foreach (var name in new[] { "repository", "baseline", "candidate", "qualification", "snapshotStore" })
+            if (fields[name].Parent != null || !fields[name].ReadOnly) throw new Exception("Les métadonnées de qualification ne doivent plus être des champs à remplir dans le parcours courant.");
         ApplyDecision(ruleRows, "shared");
         await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (packageDirectory == null || !draft.PackageMatchesDraft) throw new Exception("Le dépôt qualifié doit permettre de préparer un paquet sans import externe.");

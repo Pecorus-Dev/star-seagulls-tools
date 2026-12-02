@@ -5,20 +5,21 @@ public sealed partial class PublisherForm
     private Panel SourcesPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        SetStepHelp(2, "Sélectionnez la baseline et la version modifiée à comparer.");
+        SetStepHelp(2, "Choisissez une baseline approuvée et une publication. Publisher lit leur approbation existante ; il ne qualifie pas les originaux Steam.");
         AddSourceChoices(body);
         AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
         baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
         body.Controls.Add(inputState);
-        var advanced = Vertical(); advanced.Visible = false; var technical = Table(); technical.MinimumSize = new(1110, 0);
-        Field(technical, "repository", "Cache Git (réglages)", 0).ReadOnly = true; Field(technical, "baseline", "Identité de la baseline", 0).ReadOnly = true; Field(technical, "candidate", "Identité de la version", 0).ReadOnly = true;
-        Field(technical, "qualification", "Qualification retenue", 0).ReadOnly = true; fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails(); InternalField("input"); InternalField("proofMode");
-        Field(technical, "snapshotStore", "Instantanés privés hors Git", 0, "folder"); fields["snapshotStore"].TextChanged += (_, _) => { if (!loading) localApproval.Checked = false; };
-        advanced.Controls.Add(technical); AddButton(advanced, "Importer une référence externe…", ImportPublisherInput); AddButton(advanced, "Importer un justificatif Steam du dépôt…", ImportLegacyQualification); AddButton(advanced, "Utiliser la qualification du dépôt", UseRepositoryQualification); AddButton(advanced, "Revoir un tag de publication déplacé…", ReconfirmRelease);
-        var details = new LinkLabel { Text = "Détails techniques et dépannage (facultatif)…", AutoSize = true }; details.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; body.Controls.Add(details); body.Controls.Add(advanced);
+        // Persist source identities and legacy receipts without exposing qualification work as form fields.
+        foreach (var name in new[] { "repository", "baseline", "candidate", "qualification", "input", "proofMode", "snapshotStore" }) InternalField(name);
+        fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails();
+        fields["snapshotStore"].TextChanged += (_, _) => { if (!loading) localApproval.Checked = false; };
         var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); body.Controls.Add(actions);
-        sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); body.Controls.Add(sourceSummary); return panel;
+        var details = new LinkLabel { Text = "Détails des références…", AutoSize = true };
+        sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); sourceSummary.Visible = false;
+        details.LinkClicked += (_, _) => sourceSummary.Visible = !sourceSummary.Visible;
+        body.Controls.Add(details); body.Controls.Add(sourceSummary); return panel;
     }
     private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Sélectionnez les sources à comparer. Suivant lance leurs vérifications." };
     private RepositoryProof? repositoryProof;
@@ -62,7 +63,7 @@ public sealed partial class PublisherForm
     private void TrySelectInput()
     {
         if (draft.Release == null) return;
-        if (fields["proofMode"].Text != "external") { inputState.Text = "La qualification sera recherchée directement dans le dépôt. Aucun import externe n'est requis."; return; }
+        if (fields["proofMode"].Text != "external") { inputState.Text = "L'approbation de cette baseline sera lue automatiquement dans Forgejo."; return; }
         var directory = Path.Combine(store.Directory, "inputs");
         if (!Directory.Exists(directory)) return;
         SafePaths.RejectLinks(directory);
@@ -93,7 +94,7 @@ public sealed partial class PublisherForm
             fields["qualification"].Text = store.Materialize("input-qualification-" + Json.Hash(Json.Bytes(input.Steam)) + ".json", Json.Bytes(input.Steam));
         }
         finally { loading = before; }
-        Edited(0); UpdateBaselineDetails(); inputState.Text = $"Référence Git Builder : {input.ReleaseTag} → {input.BaselineTag}, Steam {input.Steam.BuildId}. Contrôles à effectuer.";
+        Edited(0); UpdateBaselineDetails(); inputState.Text = $"Référence approuvée importée : {input.ReleaseTag} → {input.BaselineTag}, Steam {input.Steam.BuildId}. Contrôles à effectuer.";
     }
     private Task ImportLegacyQualification()
     {
@@ -118,13 +119,17 @@ public sealed partial class PublisherForm
     }
     private async Task LoadRepositoryQualification(GitSource source, PinnedSources pins, RefreshedSources references)
     {
-        repositoryProof = null;
+        repositoryProof = null; baselineApprovalMissing = false;
         var found = await Task.Run(() => RepositoryQualifications.Find(source, pins.BaselineCommit, pins.CandidateCommit, references));
-        if (found == null) throw new PublisherException("Cette baseline est identifiée, mais sa référence Steam n'est pas encore vérifiée. Pour examiner un paquet local, choisissez « Préparer un essai privé… » à cette étape. La publication restera bloquée. Un justificatif contrôlé peut aussi être retrouvé dans le dépôt ou importé dans les détails techniques.");
+        if (found == null)
+        {
+            baselineApprovalMissing = true; inputState.Text = "Cette baseline n'a pas d'approbation enregistrée."; UpdateBaselineDetails();
+            throw new PublisherException("Approbation de la baseline absente dans Forgejo. Faites enregistrer sa validation avec l'outil de gestion des baselines ; Publisher la réutilisera automatiquement. Pour tester maintenant, choisissez Préparation → Sources avancées → Préparer un essai privé.");
+        }
         var before = loading; loading = true;
         try { fields["qualification"].Text = store.Materialize("repository-qualification-" + Json.Hash(Json.Bytes(found.Qualification)) + ".json", Json.Bytes(found.Qualification)); }
         finally { loading = before; }
-        repositoryProof = found; inputState.Text = "Qualification retrouvée dans le dépôt : Steam " + found.Qualification.BuildId + ". Inventaire à contrôler.";
+        repositoryProof = found; inputState.Text = "Approbation retrouvée dans Forgejo : Steam " + found.Qualification.BuildId + ". Contrôle des contenus Git/LFS uniquement.";
         sourceSummary.AppendText($"\r\nQualification versionnée : {found.MetadataCommit}\r\n{found.Path}"); UpdateBaselineDetails();
     }
     private void RecheckRepositoryQualification(GitSource source, RefreshedSources references, PinnedSources pins)
@@ -154,7 +159,7 @@ internal sealed class SourceCacheForm : PublisherWindow
     {
         Text = "Cache Git de Publisher"; Width = 980; Height = 350; MinimumSize = new(850, 330); StartPosition = FormStartPosition.CenterParent; repository.Text = current;
         var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoScroll = true, WrapContents = false, Padding = new(18) };
-        body.Controls.Add(new Label { AutoSize = true, MaximumSize = new(850, 0), Text = "Dépôt local utilisé pour récupérer et lire les commits Forgejo et les contenus Git LFS. Publisher ne publie jamais les modifications non committées de ce dossier. Le jeu Steam original se gère dans Git Builder." }); body.Controls.Add(repository);
+        body.Controls.Add(new Label { AutoSize = true, MaximumSize = new(850, 0), Text = "Dépôt local utilisé pour récupérer et lire les commits Forgejo et les contenus Git LFS. Publisher ne publie jamais les modifications non committées de ce dossier. La gestion des originaux Steam se fait en amont." }); body.Controls.Add(repository);
         var browse = new Button { Text = "Choisir le dépôt/cache Git…", AutoSize = true }; browse.Click += (_, _) => { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) repository.Text = d.SelectedPath; }; body.Controls.Add(browse);
         var status = new Label { AutoSize = true, MaximumSize = new(850, 0) }; var save = new Button { Text = "Enregistrer", AutoSize = true };
         save.Click += (_, _) => { try { if (new GitSource(Repository).Origin != GitSource.GameOrigin) throw new PublisherException("Ce dépôt ne correspond pas au Forgejo privé du jeu."); DialogResult = DialogResult.OK; } catch (Exception ex) { status.Text = ex.Message; } }; body.Controls.Add(save); body.Controls.Add(status); Controls.Add(body);

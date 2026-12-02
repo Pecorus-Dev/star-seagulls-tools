@@ -1,5 +1,7 @@
 # Build Publisher — Windows local
 
+Le [parcours des baselines approuvées](docs/baseline-responsibilities.md) sépare désormais la qualification Steam en amont et la préparation du patch : l'approbation Forgejo est réutilisée automatiquement, sans champs techniques à remplir dans le parcours courant. Les journaux redimensionnables s'affichent sous les commandes d'activité, au-dessus de Précédent / Suivant.
+
 La [version et le paquet précédent](docs/package-planning.md) sont désormais proposés automatiquement : nom du tag Forgejo, itération `-test.x` en essai privé et historique compatible, avec choix explicite si plusieurs chaînes existent.
 
 Un [essai privé expérimental](docs/private-experiment.md) permet désormais de préparer un paquet à partir de deux références Forgejo lorsque l'identité Steam de la baseline reste non vérifiée. Les commits et contenus effectifs sont contrôlés, aucun justificatif n'est fabriqué et la publication reste bloquée.

@@ -51,7 +51,7 @@ public sealed partial class PublisherForm
     }
     private void ResetPlanningChoice()
     {
-        baselineForPlanning = null; planningReady = false; betaIndexHash = localHistoryStamp = null;
+        baselineApprovalMissing = false; baselineForPlanning = null; planningReady = false; betaIndexHash = localHistoryStamp = null;
         foreach (var name in new[] { "autoVersion", "autoVersionContext", "historyContext", "historyHash", "historyOrigin" }) fields[name].Clear();
         fields["historyMode"].Text = "auto"; historyChoices.Items.Clear(); historyChoices.Visible = false;
         planningSummary.Text = "Paquet précédent : à rechercher après validation des sources.";

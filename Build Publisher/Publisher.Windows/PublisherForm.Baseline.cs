@@ -14,9 +14,16 @@ public sealed partial class PublisherForm
     }
     private void UpdateBaselineDetails()
     {
-        baselineDetails.Text = draft.Baseline == null ? "Choisissez un tag de l'original dans la liste ; aucune référence n'est validée par une saisie manuelle." :
-            "Original : " + draft.Baseline + ".";
-        if (fields.TryGetValue("qualification", out var proof)) baselineDetails.Text += File.Exists(proof.Text) ? " Qualification disponible, inventaire à contrôler." : " Qualification à rechercher dans le dépôt lors de la vérification.";
+        baselineDetails.ForeColor = SystemColors.ControlText;
+        if (draft.Baseline == null) { baselineDetails.Text = "Choisissez la baseline à utiliser."; return; }
+        if (ExperimentSelected) { baselineDetails.Text = "Essai privé — approbation Steam non utilisée."; baselineDetails.ForeColor = Color.DarkOrange; return; }
+        if (repositoryProof is { } receipt && receipt.Qualification.Commit == draft.Baseline.Commit)
+        {
+            baselineDetails.Text = $"Baseline approuvée — Steam {receipt.Qualification.BuildId} — {receipt.Qualification.QualifiedBy}.";
+            baselineDetails.ForeColor = Color.DarkGreen; return;
+        }
+        if (baselineApprovalMissing) { baselineDetails.Text = "Approbation absente : faites approuver cette baseline en amont, ou préparez un essai privé."; baselineDetails.ForeColor = Color.DarkOrange; return; }
+        baselineDetails.Text = qualificationStamp != null ? "Référence approuvée importée — intégrité des sources contrôlée." : "L'approbation enregistrée sera lue automatiquement avec Suivant.";
     }
     private void PopulateBaselines(RefreshedSources references)
     {

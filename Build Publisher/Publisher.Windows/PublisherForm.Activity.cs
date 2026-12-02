@@ -14,7 +14,7 @@ public sealed partial class PublisherForm
     private readonly Label operationPercent = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "—" };
     private readonly Label operationElapsed = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "00:00" };
     private readonly TextBox operationLog = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.None, AccessibleName = "Journal d'activité en direct" };
-    private readonly Button activityToggle = new() { AutoSize = false, Width = 200, Height = 38, Text = "Afficher le journal" };
+    private readonly Button activityToggle = new() { AutoSize = false, Width = 200, Height = 38, Text = "Afficher les journaux" };
     private readonly System.Windows.Forms.Timer activityTimer = new() { Interval = 250 };
     private readonly Stopwatch operationWatch = new();
     private readonly Queue<string> activityLines = new();
@@ -27,7 +27,12 @@ public sealed partial class PublisherForm
     private string JournalPreferencesPath => Path.Combine(store.Directory, "journal-settings.json");
     private Control WorkArea()
     {
-        workSplit.Panel1.Controls.Add(content); workSplit.Panel2.Controls.Add(operationLog);
+        // Keep the activity commands above the resizable journal and navigation below it.
+        var upper = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+        upper.RowStyles.Add(new(SizeType.Percent, 100));
+        upper.RowStyles.Add(new(SizeType.AutoSize)); upper.RowStyles.Add(new(SizeType.AutoSize)); upper.RowStyles.Add(new(SizeType.AutoSize));
+        upper.Controls.Add(content, 0, 0); upper.Controls.Add(status, 0, 1); upper.Controls.Add(saveStatus, 0, 2); upper.Controls.Add(ActivityPanel(), 0, 3);
+        workSplit.Panel1.Controls.Add(upper); workSplit.Panel2.Controls.Add(operationLog);
         try { if (File.Exists(JournalPreferencesPath)) journalLines = Math.Clamp(Json.Read<JournalPreferences>(JournalPreferencesPath).Lines, 4, 20); } catch { journalLines = 4; }
         workSplit.SplitterMoved += (_, _) => { LayoutJournal(); if (!sizingJournal && !workSplit.Panel2Collapsed) { journalLines = Math.Clamp(VisibleJournalLines(), 4, 20); store.Materialize("journal-settings.json", Json.Bytes(new JournalPreferences(journalLines))); } };
         workSplit.Panel2.Resize += (_, _) => LayoutJournal();
@@ -57,7 +62,7 @@ public sealed partial class PublisherForm
             finally { sizingJournal = false; }
         }
         sizingJournal = false;
-        activityToggle.Text = workSplit.Panel2Collapsed ? "Afficher le journal" : "Masquer le journal";
+        activityToggle.Text = workSplit.Panel2Collapsed ? "Afficher les journaux" : "Masquer les journaux";
     }
     private Control ActivityPanel()
     {
@@ -67,6 +72,14 @@ public sealed partial class PublisherForm
         panel.RowStyles.Add(new(SizeType.AutoSize)); panel.RowStyles.Add(new(SizeType.Absolute, operationPhase.Font.Height + 4));
         var slot = new Panel { Width = 140, Height = 18, Anchor = AnchorStyles.Left }; slot.Controls.Add(operationProgress);
         panel.Controls.Add(slot, 0, 0); panel.Controls.Add(operationPercent, 1, 0); panel.Controls.Add(operationElapsed, 3, 0); panel.Controls.Add(activityToggle, 4, 0);
+        void SizePercent() => panel.ColumnStyles[1].Width = TextRenderer.MeasureText("100 %", operationPercent.Font).Width + 12;
+        operationPercent.FontChanged += (_, _) => SizePercent(); SizePercent();
+        void SizeJournalButton()
+        {
+            activityToggle.Width = Math.Max(activityToggle.Width, TextRenderer.MeasureText("Masquer les journaux", activityToggle.Font).Width + 24);
+            activityToggle.Height = Math.Max(activityToggle.Height, activityToggle.Font.Height + 14);
+        }
+        activityToggle.FontChanged += (_, _) => SizeJournalButton(); SizeJournalButton();
         panel.Controls.Add(operationPhase, 0, 1); panel.SetColumnSpan(operationPhase, 5);
         operationPhase.Visible = false;
         operationPhase.FontChanged += (_, _) => panel.RowStyles[1].Height = operationPhase.Font.Height + 4;
@@ -108,13 +121,24 @@ public sealed partial class PublisherForm
     private async Task VerifyActivityFeedback()
     {
         var startTicks = activityTicks; var buttonBounds = activityToggle.Bounds; var clockBounds = operationElapsed.Bounds;
+        if (TextRenderer.MeasureText("Masquer les journaux", activityToggle.Font).Width + 12 > activityToggle.ClientSize.Width) throw new Exception("Le bouton des journaux doit afficher son libellé complet.");
         activityToggle.PerformClick(); if (workSplit.Panel2Collapsed || VisibleJournalLines() < 4) throw new Exception("Le journal doit ouvrir au moins quatre lignes entières.");
+        void CheckJournalOrder()
+        {
+            var toggleBottom = PointToClient(activityToggle.PointToScreen(new(0, activityToggle.Height))).Y;
+            var logTop = PointToClient(operationLog.PointToScreen(Point.Empty)).Y;
+            var logBottom = PointToClient(operationLog.PointToScreen(new(0, operationLog.Height))).Y;
+            var footerTop = PointToClient(footer.PointToScreen(Point.Empty)).Y;
+            if (toggleBottom > logTop || logBottom > footerTop) throw new Exception("Le journal doit se situer entre sa commande d'affichage et la navigation.");
+        }
+        CheckJournalOrder();
         if (workSplit.Height > 6 * operationLog.Font.Height + SystemInformation.HorizontalScrollBarHeight + 70)
         {
             workSplit.SplitterDistance = workSplit.Height - 6 * operationLog.Font.Height - SystemInformation.HorizontalScrollBarHeight - 4 - workSplit.SplitterWidth;
             var preference = Json.Read<JournalPreferences>(JournalPreferencesPath);
             activityToggle.PerformClick(); activityToggle.PerformClick();
             if (VisibleJournalLines() != preference.Lines) throw new Exception("La hauteur du journal n'est pas mémorisée.");
+            CheckJournalOrder();
         }
         await Run(async () =>
         {
@@ -125,6 +149,7 @@ public sealed partial class PublisherForm
             if (activityToggle.Bounds != buttonBounds || operationElapsed.Bounds != clockBounds) throw new Exception("Les commandes de suivi doivent rester fixes.");
             Volatile.Write(ref measuredPercent, 37); FlushActivity();
             if (operationPercent.Text != "37 %" || operationProgress.Value != 37) throw new Exception("Pourcentage mesuré incorrect.");
+            if (TextRenderer.MeasureText("100 %", operationPercent.Font).Width > operationPercent.ClientSize.Width) throw new Exception("Le pourcentage doit rester lisible en entier à cette taille de lecture.");
             if (!operationProgress.Visible || operationProgress.IsAnimating || operationProgress.FillPixels != (int)Math.Round((operationProgress.ClientSize.Width - 2) * 0.37)) throw new Exception("Le remplissage doit représenter le pourcentage sans animation.");
             using (var fillImage = new Bitmap(operationProgress.Width, operationProgress.Height))
             {

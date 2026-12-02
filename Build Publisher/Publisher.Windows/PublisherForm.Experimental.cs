@@ -18,9 +18,9 @@ public sealed partial class PublisherForm
     {
         RequireExperimentConsent();
         if (ExperimentSelected) return;
-        Activity("Vérification des prérequis de préparation…");
+        Activity("Lecture de l'approbation de la baseline…");
         if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed!);
-        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("Qualification Steam absente. Activez explicitement l'essai privé pour tester ces sources, ou fournissez leur qualification avant de poursuivre. Aucun contenu LFS n'a été récupéré.");
+        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("Approbation de la baseline absente. Faites approuver la référence en amont, ou choisissez un essai privé dans Préparation → Sources avancées. Aucun contenu LFS n'a été récupéré.");
         PublisherInputs.RequireQualification(Json.Read<SteamQualification>(fields["qualification"].Text));
     }
     private void AddExperimentalChoice(Control parent)
@@ -31,18 +31,24 @@ public sealed partial class PublisherForm
     }
     private Task ChooseExperiment()
     {
-        if (ExperimentActive) { fields["experimentMode"].Clear(); experimentApprovalKey = null; Edited(0); return Task.CompletedTask; }
+        if (ExperimentActive) { fields["experimentMode"].Clear(); experimentApprovalKey = null; Edited(0); UpdateBaselineDetails(); return Task.CompletedTask; }
         if (HasLocalSource || draft.Baseline == null || draft.Release == null || !RepositoryChoicesAvailable)
             throw new PublisherException("Choisissez la baseline et la publication Forgejo avant de confirmer l'essai privé.");
         if (!smokeTest && MessageBox.Show(this, "Préparer un essai privé avec ces deux références Git ?\r\nLa référence Steam restera non vérifiée. Les empreintes, les fichiers LFS et le classement seront contrôlés.\r\nCe paquet ne pourra pas être publié et n'installera rien dans le jeu.", "Essai privé expérimental", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return Task.CompletedTask;
         fields["input"].Clear(); fields["qualification"].Clear(); fields["proofMode"].Text = "repository";
         experimentApprovalKey = ExperimentKey(); fields["experimentMode"].Text = "private"; Edited(0);
+        UpdateBaselineDetails();
         sourceSummary.Text = ExperimentReason + "\r\nCliquez sur Suivant pour vérifier les fichiers de ces deux commits.";
         return Task.CompletedTask;
     }
     private void RenderExperiment()
     {
         experimentAction.Enabled = !busy && draft.Step == 0 && sourceStage == 2 && !HasLocalSource && RepositoryChoicesAvailable && draft.Baseline != null && draft.Release != null;
+        privateTrialItem.Enabled = experimentAction.Enabled;
+        sourceAdvancedMenu.Enabled = !busy && draft.Step == 0 && sourceStage == 2;
+        privateTrialItem.Text = ExperimentActive ? "Désactiver l'essai privé" : "Préparer un essai privé…";
+        experimentAction.Visible = baselineApprovalMissing || ExperimentSelected;
+        experimentState.Visible = ExperimentSelected;
         experimentAction.Text = ExperimentActive ? "Désactiver l'essai privé" : "Préparer un essai privé…";
         experimentState.Text = ExperimentActive ? ExperimentReason : ExperimentSelected ? "Choix d'essai conservé : confirmez-le à nouveau pour ces sources." : "Si la référence Steam n'est pas encore vérifiée, un essai privé reste possible pour deux sources Forgejo.";
         experimentState.ForeColor = ExperimentSelected ? Color.DarkOrange : SystemColors.ControlText;
