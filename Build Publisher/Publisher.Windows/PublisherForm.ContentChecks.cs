@@ -11,6 +11,8 @@ public sealed partial class PublisherForm
         Check(rulesGrid.Columns.Count == 4 && rulesGrid.Columns[1].Width > rulesGrid.Columns[2].Width && rulesGrid.Columns[1].Width >= rulesGrid.Columns[3].Width, "Le fichier doit avoir la priorité de largeur, même avec la lecture agrandie.");
         Check(rulesGrid.Columns[2].ReadOnly && rulesGrid.Columns[2] is DataGridViewTextBoxColumn, "La décision doit être un état lisible.");
         Check(decisionActions.All(b => !b.Enabled), "Aucune action sans case cochée.");
+        var glyph = SelectionGlyph.Bounds(new Rectangle(0, 0, 120, 120), SelectionGlyph.Side(rulesGrid));
+        Check(glyph.Width == glyph.Height && glyph.Width >= 20 * InterfaceScale.CurrentPercent / 100 && rulesGrid.RowTemplate.MinimumHeight >= glyph.Height + 8, "Les cases carrées doivent suivre la taille de lecture.");
         var first = ruleRows[0]; draft.ContentReady(); draft.VersionReady(); draft.Verified();
         rulesGrid.CurrentCell = rulesGrid.Rows[0].Cells[0]; rulesGrid.BeginEdit(false);
         rulesGrid.CurrentCell.Value = true; rulesGrid.NotifyCurrentCellDirty(true); rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); rulesGrid.EndEdit();

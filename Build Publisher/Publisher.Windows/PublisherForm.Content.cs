@@ -8,7 +8,7 @@ public sealed partial class PublisherForm
     private readonly ComboBox decisionFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 215, AccessibleName = "Filtrer par décision" };
     private readonly Label decisionCount = new() { AutoSize = true, Padding = new(0, 6, 0, 0) };
     private readonly Label contentSourceWarning = new() { AutoSize = true, ForeColor = Color.DarkOrange, MaximumSize = new(1150, 0), Visible = false };
-    private readonly CheckBox checkAllContent = new() { ThreeState = true, AutoCheck = false, CheckAlign = ContentAlignment.MiddleCenter, AccessibleName = "Cocher ou décocher tous les fichiers modifiables affichés", TabStop = true, BackColor = SystemColors.Control };
+    private readonly CheckBox checkAllContent = new ScaledSquareCheckBox { ThreeState = true, AutoCheck = false, CheckAlign = ContentAlignment.MiddleCenter, AccessibleName = "Cocher ou décocher tous les fichiers modifiables affichés", TabStop = true, BackColor = SystemColors.Control };
     private readonly List<Button> decisionActions = [];
     private FlowLayoutPanel? contentActionBar;
     private Button? recoverContentSources;
@@ -58,9 +58,14 @@ public sealed partial class PublisherForm
         };
         rulesGrid.CellPainting += (_, e) =>
         {
-            if (e.RowIndex >= 0 && e.ColumnIndex == 0 && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && row.Protected)
-            { e.Paint(e.ClipBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border); e.Handled = true; }
+            if (e.RowIndex >= 0 && e.ColumnIndex == 0 && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row)
+            {
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border);
+                if (!row.Protected) SelectionGlyph.Draw(e.Graphics!, SelectionGlyph.Bounds(e.CellBounds, SelectionGlyph.Side(rulesGrid)), row.Checked ? CheckState.Checked : CheckState.Unchecked, row.CanCheck && ContentSourcesReady);
+                e.Handled = true;
+            }
         };
+        rulesGrid.FontChanged += (_, _) => SizeSelectionControls(); Shown += (_, _) => SizeSelectionControls();
         return panel;
     }
     private void RefreshRuleFilter()
@@ -106,8 +111,17 @@ public sealed partial class PublisherForm
     private void PositionContentHeader()
     {
         if (rulesGrid.Columns.Count == 0) return;
-        var rect = rulesGrid.GetCellDisplayRectangle(0, -1, true); var side = Math.Min(24 * DeviceDpi / 96, Math.Min(rect.Width, rect.Height));
+        var rect = rulesGrid.GetCellDisplayRectangle(0, -1, true); var side = Math.Min(SelectionGlyph.Side(rulesGrid) + 4, Math.Min(rect.Width, rect.Height));
         checkAllContent.Bounds = new(rect.X + (rect.Width - side) / 2, rect.Y + (rect.Height - side) / 2, Math.Max(0, side), Math.Max(0, side)); checkAllContent.BringToFront();
+    }
+    private void SizeSelectionControls()
+    {
+        var minimum = SelectionGlyph.Side(rulesGrid) + 8;
+        rulesGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
+        rulesGrid.ColumnHeadersHeight = Math.Max(minimum, rulesGrid.Font.Height + 8);
+        rulesGrid.RowTemplate.MinimumHeight = minimum;
+        foreach (DataGridViewRow row in rulesGrid.Rows) row.MinimumHeight = minimum;
+        PositionContentHeader();
     }
     private void ToggleVisibleChecked() => SetVisibleChecked(checkAllContent.CheckState != CheckState.Checked);
     private void SetVisibleChecked(bool value)

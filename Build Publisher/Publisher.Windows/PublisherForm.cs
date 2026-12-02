@@ -234,11 +234,11 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         if (busy) return; busy = true; content.Enabled = false; UseWaitCursor = true; Render(); status.Text = "Opération en cours…";
         Volatile.Write(ref measuredPercent, -1);
-        operationWatch.Restart(); operationProgress.Style = ProgressBarStyle.Marquee; activityTimer.Start(); Activity("Opération en cours…");
+        operationWatch.Restart(); FlushActivity(); activityTimer.Start(); Activity("Opération en cours…");
         await Task.Yield();
         try { await action(); if (status.Text == "Opération en cours…") status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
         catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; if (!smokeTest) MessageBox.Show(this, ex.Message, "Publisher — étape à compléter", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { activityTimer.Stop(); operationWatch.Stop(); operationProgress.Style = ProgressBarStyle.Continuous; Volatile.Write(ref measuredPercent, -1); FlushActivity(); Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : "Opération terminée."); busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
+        finally { activityTimer.Stop(); operationWatch.Stop(); busy = false; Volatile.Write(ref measuredPercent, -1); FlushActivity(); Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : "Opération terminée."); content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
     }
     private async Task Advance()
     {

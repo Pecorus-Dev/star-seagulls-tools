@@ -9,7 +9,7 @@ public sealed partial class PublisherForm
     private readonly SplitContainer workSplit = new() { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Size = new(800, 450), FixedPanel = FixedPanel.Panel2, Panel2Collapsed = true, SplitterWidth = 6, Panel1MinSize = 40 };
     private readonly Button prepareAction = new() { Text = "Préparer le paquet", AutoSize = true, Enabled = false };
     protected override Panel? FixedContentViewport => content;
-    private readonly ProgressBar operationProgress = new() { Width = 140, Height = 18, Anchor = AnchorStyles.Left, Style = ProgressBarStyle.Continuous, AccessibleName = "Progression de la phase" };
+    private readonly ActivityProgressBar operationProgress = new() { Dock = DockStyle.Fill, Visible = false, Style = ProgressBarStyle.Continuous, AccessibleName = "Progression de la phase" };
     private readonly Label operationPhase = new() { AutoSize = false, Dock = DockStyle.Fill, Text = "Prêt.", AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label operationPercent = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "—" };
     private readonly Label operationElapsed = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "00:00" };
@@ -64,7 +64,8 @@ public sealed partial class PublisherForm
         var panel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 1 };
         panel.ColumnStyles.Add(new(SizeType.AutoSize)); panel.ColumnStyles.Add(new(SizeType.Percent, 100));
         panel.ColumnStyles.Add(new(SizeType.Absolute, 65)); panel.ColumnStyles.Add(new(SizeType.Absolute, 85)); panel.ColumnStyles.Add(new(SizeType.AutoSize));
-        panel.Controls.Add(operationProgress, 0, 0); panel.Controls.Add(operationPhase, 1, 0); panel.Controls.Add(operationPercent, 2, 0); panel.Controls.Add(operationElapsed, 3, 0); panel.Controls.Add(activityToggle, 4, 0);
+        var slot = new Panel { Width = 140, Height = 18, Anchor = AnchorStyles.Left }; slot.Controls.Add(operationProgress);
+        panel.Controls.Add(slot, 0, 0); panel.Controls.Add(operationPhase, 1, 0); panel.Controls.Add(operationPercent, 2, 0); panel.Controls.Add(operationElapsed, 3, 0); panel.Controls.Add(activityToggle, 4, 0);
         activityToggle.Click += (_, _) => ToggleJournal();
         activityTimer.Tick += (_, _) => { activityTicks++; FlushActivity(); };
         FormClosed += (_, _) => activityTimer.Dispose();
@@ -75,8 +76,9 @@ public sealed partial class PublisherForm
         var message = Interlocked.Exchange(ref pendingActivity, null); if (message != null) Activity(message);
         operationElapsed.Text = operationWatch.Elapsed.ToString(@"mm\:ss");
         var percent = Volatile.Read(ref measuredPercent);
+        operationProgress.Visible = busy;
         operationPercent.Text = percent < 0 ? "—" : percent + " %";
-        if (busy) operationProgress.Style = percent < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
+        operationProgress.Style = busy && percent < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
         if (percent >= 0) operationProgress.Value = Math.Clamp(percent, 0, 100);
     }
     private void Activity(string message)
@@ -113,11 +115,19 @@ public sealed partial class PublisherForm
             if (activityToggle.Bounds != buttonBounds || operationElapsed.Bounds != clockBounds) throw new Exception("Les commandes de suivi doivent rester fixes.");
             Volatile.Write(ref measuredPercent, 37); FlushActivity();
             if (operationPercent.Text != "37 %" || operationProgress.Value != 37) throw new Exception("Pourcentage mesuré incorrect.");
+            if (!operationProgress.Visible || operationProgress.IsAnimating || operationProgress.FillPixels != (int)Math.Round((operationProgress.ClientSize.Width - 2) * 0.37)) throw new Exception("Le remplissage doit représenter le pourcentage sans animation.");
+            using (var fillImage = new Bitmap(operationProgress.Width, operationProgress.Height))
+            {
+                operationProgress.DrawToBitmap(fillImage, operationProgress.ClientRectangle);
+                var middle = operationProgress.Height / 2;
+                if (fillImage.GetPixel(Math.Max(1, operationProgress.FillPixels / 2), middle).ToArgb() != SystemColors.Highlight.ToArgb() || fillImage.GetPixel(operationProgress.Width - 3, middle).ToArgb() == SystemColors.Highlight.ToArgb()) throw new Exception("Le dessin de la barre ne suit pas la valeur.");
+            }
             var last = operationLog.GetFirstCharIndexFromLine(operationLog.Lines.Length - 1);
             if (operationLog.GetPositionFromCharIndex(last).Y + operationLog.Font.Height > operationLog.ClientSize.Height) throw new Exception("La dernière ligne du journal est coupée.");
             using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "activity-live.png"));
         });
         if (busy || !operationLog.Text.Contains("Traitement en arrière-plan")) throw new Exception("Journal en direct incorrect.");
+        if (operationProgress.Visible || operationProgress.IsAnimating) throw new Exception("La barre doit disparaître et arrêter son animation après l'opération.");
         activityToggle.PerformClick(); if (!workSplit.Panel2Collapsed) throw new Exception("Le journal doit pouvoir être replié.");
         if (previous.Text != "Précédent" || next.Text != "Suivant" || previous.Left >= next.Left || footer.Bottom > ClientSize.Height) throw new Exception("Navigation fixe incorrecte.");
     }
