@@ -8,64 +8,118 @@ public sealed partial class PublisherForm
     private readonly ComboBox decisionFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 215, AccessibleName = "Filtrer par décision" };
     private readonly ComboBox changeFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 215, AccessibleName = "Filtrer par changement" };
     private readonly Label decisionCount = new() { AutoSize = true, Padding = new(0, 6, 0, 0) };
+    private readonly Label contentSourceWarning = new() { AutoSize = true, ForeColor = Color.DarkOrange, MaximumSize = new(1150, 0), Visible = false };
+    private readonly CheckBox checkAllContent = new() { ThreeState = true, AutoCheck = false, CheckAlign = ContentAlignment.MiddleCenter, AccessibleName = "Cocher ou décocher tous les fichiers modifiables affichés", TabStop = true, BackColor = SystemColors.Control };
+    private readonly List<Button> decisionActions = [];
+    private DataGridViewColumn? changeColumn;
+    private bool filteringRules;
+    private bool ContentSourcesReady => draft.Sources != null && draft.AvailableThrough >= 1;
     private readonly BindingList<RuleRow> visibleRules = [];
     private string DecisionMemoryPath => Path.Combine(store.Directory, "content-decisions.json");
 
     private Panel ContentPage()
     {
         var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Un patch complet pour le client et son serveur local. Sélectionnez les fichiers à inclure ou à exclure ; les fichiers à examiner bloquent la suite. Vos décisions sont mémorisées pour ces contenus exacts."), 0, 0);
+        body.Controls.Add(Hint("Cochez les fichiers, puis choisissez Inclure ou Exclure. Cocher ne change pas la décision. Tous les fichiers à examiner doivent être traités avant la suite."), 0, 0);
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Top };
         decisionFilter.Items.AddRange(["Toutes les décisions", "À examiner", "Inclus", "Exclus", "Exclusions protégées"]); decisionFilter.SelectedIndex = 0;
         changeFilter.Items.AddRange(["Tous les changements", "Ajouts", "Modifications", "Retraits"]); changeFilter.SelectedIndex = 0;
-        filters.Controls.AddRange([pathFilter, decisionFilter, changeFilter]);
+        filters.Controls.AddRange([pathFilter, decisionFilter]);
         AddButton(filters, "Effacer les filtres", () => { pathFilter.Clear(); decisionFilter.SelectedIndex = changeFilter.SelectedIndex = 0; return Task.CompletedTask; }); tools.Controls.Add(filters);
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
-        AddButton(actions, "Sélectionner les résultats", () => { rulesGrid.SelectAll(); UpdateDecisionCount(); return Task.CompletedTask; });
-        AddButton(actions, "Inclure la sélection", () => DecideSelection("shared"));
-        AddButton(actions, "Exclure la sélection", () => DecideSelection("exclude"));
-        AddButton(actions, "Remettre à examiner", () => DecideSelection("review")); tools.Controls.Add(actions); tools.Controls.Add(decisionCount);
+        actions.Controls.Add(decisionCount);
+        decisionActions.Add(AddButton(actions, "Inclure", () => DecideSelection("shared")));
+        decisionActions.Add(AddButton(actions, "Exclure", () => DecideSelection("exclude")));
+        decisionActions.Add(AddButton(actions, "Remettre à examiner", () => DecideSelection("review")));
+        decisionActions.Add(AddButton(actions, "Tout décocher", () => { SetVisibleChecked(false); return Task.CompletedTask; }));
+        tools.Controls.Add(actions); tools.Controls.Add(contentSourceWarning);
         var advanced = new FlowLayoutPanel { AutoSize = true, Visible = false };
+        advanced.Controls.Add(new Label { Text = "Type de changement :", AutoSize = true, Padding = new(0, 6, 0, 0) }); advanced.Controls.Add(changeFilter);
         AddButton(advanced, "Importer des décisions…", ImportDecisions);
         AddButton(advanced, "Exporter les décisions…", ExportDecisions);
-        var link = new LinkLabel { Text = "Options avancées : importer ou exporter les décisions…", AutoSize = true };
-        link.LinkClicked += (_, _) => advanced.Visible = !advanced.Visible; tools.Controls.Add(link); tools.Controls.Add(advanced); body.Controls.Add(tools, 0, 1);
-        rulesGrid.MultiSelect = true; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        var link = new LinkLabel { Text = "Détails avancés : changements et import/export…", AutoSize = true };
+        link.LinkClicked += (_, _) => { advanced.Visible = !advanced.Visible; changeColumn!.Visible = advanced.Visible; if (!advanced.Visible) changeFilter.SelectedIndex = 0; }; tools.Controls.Add(link); tools.Controls.Add(advanced); body.Controls.Add(tools, 0, 1);
+        rulesGrid.MultiSelect = false; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; rulesGrid.EditMode = DataGridViewEditMode.EditOnEnter;
+        rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", HeaderText = "", Width = 48, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45 });
-        rulesGrid.Columns.Add(new DataGridViewComboBoxColumn { DataPropertyName = "Decision", HeaderText = "Décision", DataSource = new[] { new UsageChoice("review", "À examiner"), new("shared", "Inclure"), new("exclude", "Exclure") }, DisplayMember = "Label", ValueMember = "Value", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 20 });
+        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "DecisionLabel", HeaderText = "Décision", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 20 });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif (facultatif)", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 25 });
-        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Change", HeaderText = "Changement", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells });
+        changeColumn = new DataGridViewTextBoxColumn { DataPropertyName = "Change", HeaderText = "Changement", ReadOnly = true, Visible = false, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells }; rulesGrid.Columns.Add(changeColumn);
         rulesGrid.DataSource = visibleRules; body.Controls.Add(rulesGrid, 0, 2);
+        rulesGrid.Controls.Add(checkAllContent); checkAllContent.Click += (_, _) => ToggleVisibleChecked();
+        rulesGrid.ColumnHeaderMouseClick += (_, e) => { if (e.ColumnIndex == 0) ToggleVisibleChecked(); };
+        rulesGrid.Layout += (_, _) => PositionContentHeader(); rulesGrid.ColumnWidthChanged += (_, _) => PositionContentHeader(); rulesGrid.Scroll += (_, _) => PositionContentHeader();
         pathFilter.TextChanged += (_, _) => RefreshRuleFilter(); decisionFilter.SelectedIndexChanged += (_, _) => RefreshRuleFilter(); changeFilter.SelectedIndexChanged += (_, _) => RefreshRuleFilter();
-        rulesGrid.SelectionChanged += (_, _) => UpdateDecisionCount();
-        rulesGrid.CellBeginEdit += (_, e) => { if (rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && row.Protected) e.Cancel = true; };
+        rulesGrid.CellBeginEdit += (_, e) => { if (!ContentSourcesReady || rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && !row.CanCheck) e.Cancel = true; };
         rulesGrid.CellValueChanged += (_, _) => UpdateDecisionCount();
+        rulesGrid.CellFormatting += (_, e) =>
+        {
+            if (e.RowIndex < 0 || rulesGrid.Rows[e.RowIndex].DataBoundItem is not RuleRow row) return;
+            if (rulesGrid.Columns[e.ColumnIndex].DataPropertyName == "DecisionLabel" && !row.Protected)
+                e.CellStyle!.ForeColor = row.Usage == "review" ? Color.DarkOrange : row.Usage == "shared" ? Color.DarkGreen : SystemColors.ControlText;
+        };
+        rulesGrid.CellPainting += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex == 0 && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && !row.CanCheck)
+            { e.Paint(e.ClipBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border); e.Handled = true; }
+        };
         return panel;
     }
     private void RefreshRuleFilter()
     {
         if (rulesGrid.Columns.Count == 0) return;
+        filteringRules = true;
+        try
+        {
         rulesGrid.EndEdit(); visibleRules.RaiseListChangedEvents = false; visibleRules.Clear();
-        foreach (var row in ruleRows.Where(r => r.Path.Contains(pathFilter.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        var matches = ruleRows.Where(r => r.Path.Contains(pathFilter.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
             (decisionFilter.SelectedIndex <= 0 || decisionFilter.SelectedIndex == 1 && r.Usage == "review" || decisionFilter.SelectedIndex == 2 && r.Usage == "shared" || decisionFilter.SelectedIndex == 3 && r.Decision == "exclude" || decisionFilter.SelectedIndex == 4 && r.Protected) &&
-            (changeFilter.SelectedIndex <= 0 || changeFilter.SelectedIndex == 1 && r.Change == "Ajout" || changeFilter.SelectedIndex == 2 && r.Change == "Modification" || changeFilter.SelectedIndex == 3 && r.Change == "Retrait"))) visibleRules.Add(row);
+            (changeFilter.SelectedIndex <= 0 || changeFilter.SelectedIndex == 1 && r.Change == "Ajout" || changeFilter.SelectedIndex == 2 && r.Change == "Modification" || changeFilter.SelectedIndex == 3 && r.Change == "Retrait")).ToList();
+        // A hidden row must never remain selected for a later bulk action.
+        foreach (var row in ruleRows.Except(matches).Where(r => r.Checked)) row.Checked = false;
+        foreach (var row in matches) visibleRules.Add(row);
         visibleRules.RaiseListChangedEvents = true; visibleRules.ResetBindings();
         foreach (DataGridViewRow gridRow in rulesGrid.Rows)
-            if (gridRow.DataBoundItem is RuleRow row) { gridRow.ReadOnly = row.Protected; if (row.Protected) gridRow.DefaultCellStyle.ForeColor = SystemColors.GrayText; }
-        rulesGrid.ClearSelection(); UpdateDecisionCount();
+            if (gridRow.DataBoundItem is RuleRow row) { gridRow.ReadOnly = !row.CanCheck; if (row.Protected) gridRow.DefaultCellStyle.ForeColor = SystemColors.GrayText; }
+        rulesGrid.ClearSelection();
+        }
+        finally { filteringRules = false; }
+        UpdateDecisionCount();
     }
     private void UpdateDecisionCount()
     {
-        var selection = rulesGrid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.DataBoundItem).OfType<RuleRow>().ToList();
-        decisionCount.Text = $"{visibleRules.Count}/{ruleRows.Count} affichés · {selection.Count} sélectionnés ({selection.Count(r => !r.Protected)} modifiables) · {ruleRows.Count(r => r.Usage == "review")} à examiner au total";
+        if (filteringRules) return;
+        var candidates = visibleRules.Where(r => r.CanCheck && ContentSourcesReady).ToList(); var count = candidates.Count(r => r.Checked);
+        decisionCount.Text = $"{count} fichiers cochés · {visibleRules.Count}/{ruleRows.Count} affichés · {ruleRows.Count(r => r.Usage == "review")} à examiner au total";
+        checkAllContent.Enabled = candidates.Count > 0;
+        checkAllContent.CheckState = count == 0 ? CheckState.Unchecked : count == candidates.Count ? CheckState.Checked : CheckState.Indeterminate;
+        foreach (var button in decisionActions) button.Enabled = count > 0;
+        contentSourceWarning.Visible = ruleRows.Count > 0 && (!ContentSourcesReady || ruleRows.Any(r => !r.Bound));
+        contentSourceWarning.Text = "Ces contenus n'ont pas encore été vérifiés. Revenez à la sélection des sources et cliquez sur Suivant pour établir leurs empreintes avant de décider.";
+        foreach (DataGridViewRow gridRow in rulesGrid.Rows)
+            if (gridRow.DataBoundItem is RuleRow row) gridRow.ReadOnly = !row.CanCheck || !ContentSourcesReady;
+    }
+    private void PositionContentHeader()
+    {
+        if (rulesGrid.Columns.Count == 0) return;
+        var rect = rulesGrid.GetCellDisplayRectangle(0, -1, true); var side = Math.Min(24 * DeviceDpi / 96, Math.Min(rect.Width, rect.Height));
+        checkAllContent.Bounds = new(rect.X + (rect.Width - side) / 2, rect.Y + (rect.Height - side) / 2, Math.Max(0, side), Math.Max(0, side)); checkAllContent.BringToFront();
+    }
+    private void ToggleVisibleChecked() => SetVisibleChecked(checkAllContent.CheckState != CheckState.Checked);
+    private void SetVisibleChecked(bool value)
+    {
+        if (!ContentSourcesReady) return;
+        ruleRows.RaiseListChangedEvents = visibleRules.RaiseListChangedEvents = false;
+        try { foreach (var row in visibleRules.Where(r => r.CanCheck)) row.Checked = value; }
+        finally { ruleRows.RaiseListChangedEvents = visibleRules.RaiseListChangedEvents = true; visibleRules.ResetBindings(); UpdateDecisionCount(); }
     }
     private Task DecideSelection(string usage)
     {
         rulesGrid.EndEdit();
-        var rows = rulesGrid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.DataBoundItem).OfType<RuleRow>().Where(r => !r.Protected).ToList();
+        var rows = visibleRules.Where(r => r.Checked && r.CanCheck && ContentSourcesReady).ToList();
         if (rows.Count == 0) { status.Text = "Sélectionnez des lignes modifiables dans les résultats affichés."; return Task.CompletedTask; }
-        ChangeDecisions(() => ApplyDecision(rows, usage));
+        ChangeDecisions(() => { ApplyDecision(rows, usage); foreach (var row in rows) row.Checked = false; });
         status.Text = $"{rows.Count} fichiers : {(usage == "shared" ? "inclus" : usage == "exclude" ? "exclus" : "à examiner")}. Le paquet complet reste à vérifier et à approuver.";
         return Task.CompletedTask;
     }
@@ -120,10 +174,14 @@ public sealed class RuleRow(ContentRule rule) : INotifyPropertyChanged
     public string? CandidateSha256 { get; } = rule.CandidateSha256;
     public bool Bound { get; } = rule.Bound;
     public bool Protected => SafePaths.Excluded(Path) != null;
-    public string Change => !Bound ? "À vérifier" : BaselineSha256 == null ? "Ajout" : CandidateSha256 == null ? "Retrait" : "Modification";
+    public bool CanCheck => !Protected && Bound;
+    public string Change => !Bound ? "—" : BaselineSha256 == null ? "Ajout" : CandidateSha256 == null ? "Retrait" : "Modification";
+    private bool checkedValue;
+    public bool Checked { get => checkedValue; set { if (!CanCheck || checkedValue == value) return; checkedValue = value; PropertyChanged?.Invoke(this, new(nameof(Checked))); } }
+    public string DecisionLabel => Protected ? "Exclu — protégé" : Usage == "review" ? "À examiner" : Usage == "shared" ? "Inclus" : Usage == "preserve" ? "Exclu — personnel" : "Exclu";
     private string usageValue = SafePaths.Excluded(rule.Path) != null ? "exclude" : rule.Usage is "solo" or "multiplayer" ? "shared" : rule.Usage;
     private string reasonValue = rule.Reason;
-    public string Usage { get => usageValue; set { if (Protected || usageValue == value) return; usageValue = value; PropertyChanged?.Invoke(this, new(nameof(Usage))); PropertyChanged?.Invoke(this, new(nameof(Decision))); } }
+    public string Usage { get => usageValue; set { if (Protected || usageValue == value) return; usageValue = value; PropertyChanged?.Invoke(this, new(nameof(Usage))); PropertyChanged?.Invoke(this, new(nameof(Decision))); PropertyChanged?.Invoke(this, new(nameof(DecisionLabel))); } }
     public string Decision { get => Usage == "preserve" ? "exclude" : Usage; set => Usage = value == "exclude" && Usage == "preserve" ? "preserve" : value; }
     public string Reason { get => reasonValue; set { if (Protected || reasonValue == value) return; reasonValue = value; PropertyChanged?.Invoke(this, new(nameof(Reason))); } }
     public event PropertyChangedEventHandler? PropertyChanged;

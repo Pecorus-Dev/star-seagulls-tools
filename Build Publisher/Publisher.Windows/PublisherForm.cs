@@ -43,6 +43,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private bool viewingSavedPackage;
     private bool packageRequiresSourceAdoption;
     private TextBox? ruleEditor;
+    private string? ruleGridError;
     private Panel? welcome;
 
     public PublisherForm(bool smokeTest = false, string? draftDirectory = null)
@@ -75,7 +76,7 @@ public sealed partial class PublisherForm : PublisherWindow
         PreparationAction("Consulter un paquet déjà créé…", OpenPackage); settingsMenu.Items.Insert(0, preparationMenu);
         layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
-        ruleRows.ListChanged += (_, _) => Edited(1);
+        ruleRows.ListChanged += (_, e) => { if (e.PropertyDescriptor?.Name == nameof(RuleRow.Checked)) UpdateDecisionCount(); else Edited(1); };
         rulesGrid.EditingControlShowing += (_, e) =>
         {
             if (ruleEditor != null) ruleEditor.TextChanged -= RuleEditorChanged;
@@ -83,7 +84,7 @@ public sealed partial class PublisherForm : PublisherWindow
             if (ruleEditor != null) ruleEditor.TextChanged += RuleEditorChanged;
         };
         rulesGrid.CurrentCellDirtyStateChanged += (_, _) => { if (rulesGrid.IsCurrentCellDirty) rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-        rulesGrid.DataError += (_, e) => { e.ThrowException = false; status.Text = "Choisissez un usage dans la liste du tableau."; };
+        rulesGrid.DataError += (_, e) => { e.ThrowException = false; ruleGridError = e.Exception?.Message ?? "Valeur de cellule invalide"; status.Text = "Impossible d'afficher une valeur du tableau : " + ruleGridError; };
         Shown += (_, _) => StartSession();
         FormClosing += (_, e) =>
         {
@@ -223,6 +224,7 @@ public sealed partial class PublisherForm : PublisherWindow
         previous.Enabled = !busy && welcome == null && (WorkflowStep > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
         RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage(); RenderExperiment();
+        UpdateDecisionCount();
     }
     private async Task Run(Func<Task> action)
     {
@@ -435,7 +437,7 @@ public sealed partial class PublisherForm : PublisherWindow
         try { CheckQualificationUnchanged(); throw new Exception("Preuve altérée non détectée."); } catch (PublisherException) { } finally { File.WriteAllBytes(fields["qualification"].Text, qualificationBytes); }
         VerifyContentControls();
         var editable = ruleRows.Select((row, index) => new { row, index }).First(r => r.row.Usage != "exclude");
-        var originalReason = editable.row.Reason; rulesGrid.CurrentCell = rulesGrid.Rows[editable.index].Cells[2]; rulesGrid.BeginEdit(false);
+        var originalReason = editable.row.Reason; rulesGrid.CurrentCell = rulesGrid.Rows[editable.index].Cells[3]; rulesGrid.BeginEdit(false);
         if (rulesGrid.EditingControl is not TextBox editing) throw new Exception("Éditeur de motif indisponible.");
         editing.Text = originalReason + " autosave edit"; SaveDraft();
         if (store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason != editing.Text) throw new Exception("La cellule en cours d'édition n'est pas sauvegardée.");
