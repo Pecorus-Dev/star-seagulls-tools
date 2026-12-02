@@ -1,5 +1,7 @@
 # Build Publisher — Windows local
 
+Un [essai privé expérimental](docs/private-experiment.md) permet désormais de préparer un paquet à partir de deux références Forgejo lorsque l'identité Steam de la baseline reste non vérifiée. Les commits et contenus effectifs sont contrôlés, aucun justificatif n'est fabriqué et la publication reste bloquée.
+
 Application native C# / Windows Forms, moteur .NET 8 indépendant, sans dépendance NuGet applicative. Le choix utilise les SDK/runtime disponibles sur le poste, OpenSSH et Git existants ; aucune interface hébergée ni extraction de `.pak` n'est nécessaire. Le parcours local utilise des instantanés privés dédupliqués. Les archives modifiées sont transférées entières.
 
 **État : réalisation locale et parcours guidé, aucune distribution publique autorisée.** Le mainteneur a validé le contrat livré, transmis au Coordinateur Neo. Les tests ne prouvent ni raccordement du Launcher 0.1.8, ni recette du jeu, ni accès Web, ni qualification de la référence Steam. Les métadonnées de la copie ReadOnly déclarent le build Steam `26399053` ; cette détection reste distincte de sa qualification.

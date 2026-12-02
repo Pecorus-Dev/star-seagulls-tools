@@ -4,6 +4,7 @@ public sealed partial class PublisherForm
 {
     private async Task Publish(string channel)
     {
+        if (packageIsExperiment) throw new PublisherException("Essai privé : publication et transfert interdits, même après réouverture.");
         if (packageRequiresSourceAdoption) throw new PublisherException("Le paquet local/mixte est disponible pour revue. Son format doit être adopté avec Launcher/Web avant envoi.");
         var directory = packageDirectory ?? throw new PublisherException("Ouvrir un paquet vérifié.");
         var configPath = SelectFile("Prérequis adoptés et accès privés (PublicationSettings JSON)"); if (configPath == null) return;

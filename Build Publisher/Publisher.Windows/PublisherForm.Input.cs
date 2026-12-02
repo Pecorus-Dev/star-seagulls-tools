@@ -7,6 +7,7 @@ public sealed partial class PublisherForm
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
         body.Controls.Add(Hint("Sélectionnez la baseline et la version modifiée à comparer."));
         AddSourceChoices(body);
+        AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
         baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
         body.Controls.Add(inputState);
@@ -49,6 +50,7 @@ public sealed partial class PublisherForm
     private void StorePublisherInput(string path)
     {
         var input = PublisherInputs.Read(path); var bytes = Json.Bytes(input); var hash = Json.Hash(bytes);
+        fields["experimentMode"].Clear(); experimentApprovalKey = null;
         var directory = Path.Combine(store.Directory, "inputs"); SafePaths.RejectLinks(directory); Directory.CreateDirectory(directory);
         var destination = SafePaths.Under(directory, hash + ".json");
         if (File.Exists(destination) && Json.FileHash(destination) != hash) throw new PublisherException("Une référence locale conservée a été altérée. Examen requis.");
@@ -97,6 +99,7 @@ public sealed partial class PublisherForm
     {
         var path = SelectFile("Ancienne preuve Steam qualifiée (option avancée)"); if (path == null) return Task.CompletedTask;
         var proof = Json.Read<SteamQualification>(path); PublisherInputs.RequireQualification(proof);
+        fields["experimentMode"].Clear(); experimentApprovalKey = null;
         repositoryProof = null; fields["proofMode"].Text = "external"; fields["input"].Clear(); fields["qualification"].Text = store.Materialize("imported-qualification-" + Json.Hash(Json.Bytes(proof)) + ".json", Json.Bytes(proof));
         UpdateBaselineDetails(); inputState.Text = "Ancienne preuve importée. Choisissez sa baseline et une publication Forgejo ; les contenus seront vérifiés."; return Task.CompletedTask;
     }
@@ -109,6 +112,7 @@ public sealed partial class PublisherForm
     }
     private Task UseRepositoryQualification()
     {
+        fields["experimentMode"].Clear(); experimentApprovalKey = null;
         repositoryProof = null; fields["proofMode"].Text = "repository"; fields["input"].Clear(); fields["qualification"].Clear();
         inputState.Text = "Qualification du dépôt sélectionnée. Vérifiez la publication et la baseline pour continuer."; UpdateBaselineDetails(); return Task.CompletedTask;
     }
@@ -116,7 +120,7 @@ public sealed partial class PublisherForm
     {
         repositoryProof = null;
         var found = await Task.Run(() => RepositoryQualifications.Find(source, pins.BaselineCommit, pins.CandidateCommit, references));
-        if (found == null) throw new PublisherException("Le tag de baseline existe, mais sa qualification Steam n'est pas disponible dans cette publication ou dans le catalogue publisher-metadata du dépôt. Un inventaire et un appmanifest seuls ne suffisent pas. Faites qualifier cette base et enregistrer son justificatif ; Git Builder reste facultatif. Un justificatif existant peut aussi être importé dans les options avancées.");
+        if (found == null) throw new PublisherException("Cette baseline est identifiée, mais sa référence Steam n'est pas encore vérifiée. Pour examiner un paquet local, choisissez « Préparer un essai privé… » à cette étape. La publication restera bloquée. Un justificatif contrôlé peut aussi être retrouvé dans le dépôt ou importé dans les détails techniques.");
         var before = loading; loading = true;
         try { fields["qualification"].Text = store.Materialize("repository-qualification-" + Json.Hash(Json.Bytes(found.Qualification)) + ".json", Json.Bytes(found.Qualification)); }
         finally { loading = before; }
@@ -132,6 +136,11 @@ public sealed partial class PublisherForm
     private string QualificationStamp() => Json.Hash(Json.Bytes(new { proof = Json.FileHash(fields["qualification"].Text), input = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text) }));
     private void CheckQualificationUnchanged()
     {
+        if (ExperimentSelected)
+        {
+            if (!ExperimentActive) throw new PublisherException("Confirmez à nouveau l'essai privé pour ces sources, à l'étape Sélection des sources.");
+            return;
+        }
         if (qualificationStamp == null || !File.Exists(fields["qualification"].Text) || QualificationStamp() != qualificationStamp) throw new PublisherException("La référence qualifiée a changé ou n'a pas été vérifiée. Revenez à l'étape Publication et baseline.");
     }
 }

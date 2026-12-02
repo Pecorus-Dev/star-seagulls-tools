@@ -155,4 +155,5 @@ checks += await ForgejoChecks.Run(root, repo, baseline, v1);
 checks += PublisherInputChecks.Run(root, repo, baseline, v1, q);
 checks += RepositoryQualificationChecks.Run(root);
 checks += await LocalSourceChecks.Run(root);
+checks += await ExperimentalChecks.Run(Request(v1, "private-experiment-fixture", 100));
 Console.WriteLine($"\n{checks} checks passed. Private fixtures: {root}");

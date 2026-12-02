@@ -7,6 +7,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--prepare-private-test")
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            try { return PrivatePilot.Run(args[1]); }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+        }
         if (args.Length == 2 && args[0] == "--verify-fixture-credential" && args[1].StartsWith("StarSeagullsPublisher/Fixture/", StringComparison.Ordinal))
             return WindowsCredentials.Read(args[1]) == WindowsCredentialChecks.SyntheticValue ? 0 : 1;
         ApplicationConfiguration.Initialize();

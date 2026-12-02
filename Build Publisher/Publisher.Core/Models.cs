@@ -25,9 +25,11 @@ public sealed record PatchFile(string Path, string Usage, string Operation, long
 public sealed record ManagedPath(string Path, string Usage, string? OriginalSha256, List<string> KnownPatchHashes);
 public sealed record Retirement(string Path, string Operation, string? OriginalSha256, List<string> AllowedCurrentHashes);
 public sealed record PatchManifest(string Schema, string Product, string Version, long Build, long MinLauncherBuild,
-    SteamQualification Steam, string ForgejoRepository, string CandidateCommit, string? PreviousManifestSha256, List<PatchFile> Files,
+    SteamQualification? Steam, string ForgejoRepository, string CandidateCommit, string? PreviousManifestSha256, List<PatchFile> Files,
     List<ManagedPath> ManagedHistory, List<Retirement> Retirements, string NotesSha256,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SourceProvenance? Sources = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SourceProvenance? Sources = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExperimentalReference? Experiment = null);
+public sealed record ExperimentalReference(string Status, SourceIdentity Baseline, SourceIdentity Candidate, string Reason);
 public sealed record Difference(string Path, string Status, string Usage, long Size, string? Sha256, string Reason);
 public sealed record BuildReport(string BaselineCommit, string CandidateCommit, string Version, long DownloadBytes,
     List<Difference> Differences, List<string> Blockers);

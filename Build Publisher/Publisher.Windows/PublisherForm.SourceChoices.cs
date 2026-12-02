@@ -41,6 +41,8 @@ public sealed partial class PublisherForm
         {
             if (loading) return;
             fields[original ? "baselineMode" : "candidateMode"].Text = (original ? baselineModeChoice : candidateModeChoice).SelectedIndex == 1 ? "local" : "forgejo";
+            if (fields.TryGetValue("experimentMode", out var experiment)) experiment.Clear();
+            experimentApprovalKey = null;
             originsAccepted = false; refreshed = null; verifiedConnectionTarget = null;
             localApproval.Checked = false; if (!original && !CandidateFromRepository) { draft.Release = null; UpdateNotesOrigin(); }
             if (HasLocalSource) { fields["input"].Clear(); }

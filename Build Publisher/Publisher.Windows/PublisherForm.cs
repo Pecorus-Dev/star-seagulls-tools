@@ -158,7 +158,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void Defaults()
     {
         loading = true;
-        var values = new Dictionary<string, string> { ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["proofMode"] = "repository", ["baselineMode"] = "forgejo", ["candidateMode"] = "forgejo", ["baselineLocal"] = "", ["candidateLocal"] = "", ["localQualification"] = "", ["snapshotStore"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "source-snapshots"), ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
+        var values = new Dictionary<string, string> { ["experimentMode"] = "", ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["proofMode"] = "repository", ["baselineMode"] = "forgejo", ["candidateMode"] = "forgejo", ["baselineLocal"] = "", ["candidateLocal"] = "", ["localQualification"] = "", ["snapshotStore"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "source-snapshots"), ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
         if (File.Exists(SourceSettingsFile)) { try { values["repository"] = Json.Read<SourceCacheSettings>(SourceSettingsFile).Repository; } catch (Exception) { } }
         foreach (var field in values) fields[field.Key].Text = field.Value; qualificationStamp = null; preparedPair = null; localApproval.Checked = false; loading = false;
     }
@@ -175,6 +175,8 @@ public sealed partial class PublisherForm : PublisherWindow
     private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); sourceStage = 0; originsAccepted = false; loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
     private void RestoreDraft(DraftData data)
     {
+        experimentApprovalKey = null;
+        loading = true; fields["experimentMode"].Clear(); loading = false;
         sourceStage = 0; originsAccepted = false;
         var restored = PreparationDraft.Restore(data);
         loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
@@ -231,7 +233,7 @@ public sealed partial class PublisherForm : PublisherWindow
         next.Visible = !viewingSavedPackage; previous.Text = viewingSavedPackage ? "Revenir à la préparation" : WorkflowStep == 2 ? NeedsRepository ? "Précédent — Connexion" : "Précédent — Origine des sources" : "Précédent";
         previous.Enabled = !busy && welcome == null && (WorkflowStep > 0 || viewingSavedPackage); navigation.Enabled = !busy && welcome == null;
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
-        RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage();
+        RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage(); RenderExperiment();
     }
     private async Task Run(Func<Task> action)
     {
@@ -306,11 +308,20 @@ public sealed partial class PublisherForm : PublisherWindow
         }
         if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); await source.FetchLfs(pins, cancellation.Token); }
         VerifyInputBinding(refreshed, pins);
-        if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed);
-        if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
-        var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
-        PublisherInputs.VerifyInventory(qualification, await Task.Run(() => source.Inspect(pins.BaselineCommit)));
-        qualificationStamp = QualificationStamp();
+        if (ExperimentSelected)
+        {
+            if (!ExperimentActive) throw new PublisherException("Confirmez l'essai privé pour ces sources.");
+            await Task.Run(() => { source.Inspect(pins.BaselineCommit); source.Inspect(pins.CandidateCommit); });
+            qualificationStamp = null; repositoryProof = null;
+        }
+        else
+        {
+            if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed);
+            if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
+            var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
+            PublisherInputs.VerifyInventory(qualification, await Task.Run(() => source.Inspect(pins.BaselineCommit)));
+            qualificationStamp = QualificationStamp();
+        }
         if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1) return;
         var paths = await Task.Run(() => source.ChangedPaths(pins.BaselineCommit, pins.CandidateCommit)); var existing = Rules().ToDictionary(r => r.Path, StringComparer.Ordinal);
         var rules = paths.Union(existing.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(path => SafePaths.Excluded(path) is string reason ? new ContentRule(path, "exclude", reason) : existing.TryGetValue(path, out var rule) ? rule : new ContentRule(path, "review", "")).ToList();
@@ -344,10 +355,10 @@ public sealed partial class PublisherForm : PublisherWindow
         if (HasLocalSource) await RecheckMixedSources(); else if (!smokeTest) { CheckQualificationUnchanged(); await RecheckRelease(); }
         if (draft.Sources == null || draft.AvailableThrough < 3) throw new PublisherException("Revérifiez les Sources puis la Version avant l'analyse.");
         CheckQualificationUnchanged();
-        var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
-        PublisherInputs.RequireQualification(qualification, !BaselineFromRepository);
-        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => preparedPair is { } pair ? builder.Analyze(request, pair.Baseline, pair.Candidate, pair.Qualification, pair.Provenance) : builder.Analyze(request)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
-        summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {qualification.BuildId}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
+        SteamQualification? qualification = ExperimentActive ? null : Json.Read<SteamQualification>(fields["qualification"].Text);
+        if (qualification != null) PublisherInputs.RequireQualification(qualification, !BaselineFromRepository);
+        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => ExperimentActive ? builder.AnalyzeExperimental(request, ExperimentReason) : preparedPair is { } pair ? builder.Analyze(request, pair.Baseline, pair.Candidate, pair.Qualification, pair.Provenance) : builder.Analyze(request)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
+        summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {qualification?.BuildId ?? "NON VÉRIFIÉE — ESSAI PRIVÉ NON PUBLIABLE"}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
         if (analysis.Report.Blockers.Count == 0) draft.Verified();
     }
     private async Task Prepare()
@@ -356,9 +367,9 @@ public sealed partial class PublisherForm : PublisherWindow
         var current = analysis ?? throw new PublisherException("Lancez les vérifications avant de préparer le paquet.");
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
         var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
-        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = Json.FileHash(fields["qualification"].Text), manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
-        packageRequiresSourceAdoption = package.Manifest.Sources != null; packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
-        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte : format de provenance à adopter et tester avec Launcher/Web avant publication.");
+        if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = ExperimentActive ? null : Json.FileHash(fields["qualification"].Text), experiment = package.Manifest.Experiment, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
+        packageIsExperiment = package.Manifest.Experiment != null; packageRequiresSourceAdoption = package.Manifest.Schema != "star-seagulls.publisher-draft/1"; packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
+        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason); else if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte : format de provenance à adopter et tester avec Launcher/Web avant publication.");
     }
     private Task ExportReport()
     {
@@ -366,8 +377,14 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private async Task OpenPackage()
     {
-        using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) != DialogResult.OK) return; var m = await Task.Run(() => PackageVerifier.Verify(d.SelectedPath)); packageRequiresSourceAdoption = m.Sources != null; packageDirectory = d.SelectedPath; viewingSavedPackage = true;
+        using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) != DialogResult.OK) return;
+        var m = await Task.Run(() => PackageVerifier.Verify(d.SelectedPath)); ShowSavedPackage(m, d.SelectedPath);
+    }
+    private void ShowSavedPackage(PatchManifest m, string directory)
+    {
+        packageIsExperiment = m.Experiment != null; packageRequiresSourceAdoption = m.Schema != "star-seagulls.publisher-draft/1"; packageDirectory = directory; viewingSavedPackage = true;
         packageSummary.Text = $"Paquet conservé ouvert explicitement : {m.Version} / build {m.Build}\r\n{packageDirectory}\r\nManifeste : {Json.FileHash(Path.Combine(packageDirectory, "manifest.json"))}\r\nCe paquet est indépendant du brouillon courant. Aucune publication effectuée.";
+        if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason);
     }
     private string? SelectFile(string title) { using var d = new OpenFileDialog { Title = title, Filter = "Tous les fichiers|*.*" }; return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null; }
     private Task ImportSession()
@@ -377,6 +394,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private void LoadRequest(BuildRequest r)
     {
+        experimentApprovalKey = null; loading = true; fields["experimentMode"].Clear(); fields["baselineMode"].Text = fields["candidateMode"].Text = "forgejo"; loading = false;
         preparedPair = null; localApproval.Checked = false; fields["baselineMode"].Text = fields["candidateMode"].Text = "forgejo"; var importedRules = Json.Read<List<ContentRule>>(r.RulesFile); var importedNotes = File.ReadAllText(r.NotesFile); repositoryProof = null;
         SafePaths.Unique(importedRules.Select(rule => rule.Path));
         loading = true; draft = new(); fields["input"].Clear(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Associez cette session à une publication Forgejo."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
@@ -449,6 +467,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (File.Exists(repositoryFixture)) await VerifyRepositoryFixture(repositoryFixture);
         var choicesFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-source-choices.json");
         if (File.Exists(choicesFixture)) await VerifySourceChoices(choicesFixture);
+        await VerifyExperimentalFixture(request);
     }
     private async Task VerifyRepositoryFixture(string session)
     {
