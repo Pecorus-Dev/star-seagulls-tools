@@ -36,7 +36,7 @@ internal sealed class ActivityProgressBar : Control
 
 internal static class SelectionGlyph
 {
-    internal static int Side(Control control) => Math.Max(20, (int)Math.Round(20 * InterfaceScale.CurrentPercent / 100d * control.DeviceDpi / 96d));
+    internal static int Side(Control control) => Math.Max(16, (int)Math.Round(16 * InterfaceScale.CurrentPercent / 100d * control.DeviceDpi / 96d));
     internal static Rectangle Bounds(Rectangle cell, int side) => new(cell.X + (cell.Width - side) / 2, cell.Y + (cell.Height - side) / 2, side, side);
     internal static void Draw(Graphics graphics, Rectangle rect, CheckState state, bool enabled)
     {

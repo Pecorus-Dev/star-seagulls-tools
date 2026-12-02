@@ -93,12 +93,24 @@ public sealed partial class PublisherForm : PublisherWindow
             rulesGrid.EndEdit(); autosave.Stop(); if (ready) SaveDraft(); cancellation.Cancel();
         };
         FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); profileLease?.Dispose(); foreach (var field in fields.Values.Where(f => f.Parent == null)) field.Dispose(); };
+        saveStatus.Visible = false;
+        saveStatus.TextChanged += (_, _) => saveStatus.Visible = saveStatus.Text.StartsWith("Sauvegarde impossible", StringComparison.Ordinal);
+        status.TextChanged += (_, _) => status.Visible = status.Text.Length > 0 && status.Text != "Opération en cours…" && !status.Text.StartsWith("Opération terminée", StringComparison.Ordinal);
         Defaults(); UpdateConnectionStatus(); UpdateBaselineDetails(); Render();
     }
     private static TextBox ReadOnlyBox() => new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true };
     private static TableLayoutPanel Table() { var t = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 }; t.ColumnStyles.Add(new(SizeType.Absolute, 230)); t.ColumnStyles.Add(new(SizeType.Percent, 100)); t.ColumnStyles.Add(new(SizeType.Absolute, 55)); return t; }
     private static TableLayoutPanel PageLayout() { var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.Percent, 100)); return t; }
-    private static Label Hint(string text) => new() { Text = text, Dock = DockStyle.Top, AutoSize = true, MaximumSize = new(1250, 0), Padding = new(0, 4, 0, 8) };
+    private static Button Hint(string text)
+    {
+        var help = new Button { Text = "?", Size = new(28, 28), Anchor = AnchorStyles.Top | AnchorStyles.Left, AccessibleName = "Aide", AccessibleDescription = text };
+        var tip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 350, ReshowDelay = 100, ShowAlways = true };
+        tip.SetToolTip(help, text);
+        help.Enter += (_, _) => tip.Show(text, help, new Point(0, help.Height), 15000);
+        help.Leave += (_, _) => tip.Hide(help);
+        help.Click += (_, _) => MessageBox.Show(help, text, "Aide", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        help.Disposed += (_, _) => tip.Dispose(); return help;
+    }
     private Button AddButton(Control parent, string text, Func<Task> action)
     {
         var b = new Button { Text = text, AutoSize = true }; b.Click += async (_, _) => await Run(action); parent.Controls.Add(b); return b;

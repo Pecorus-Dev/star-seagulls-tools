@@ -38,8 +38,8 @@ public sealed partial class PublisherForm
         body.Controls.Add(tools, 0, 1);
         // Secondary settings precede the summary; file actions stay immediately above their table.
         tools.Controls.Add(recovery); tools.Controls.Add(decisionCount); tools.Controls.Add(actions);
-        rulesGrid.MultiSelect = false; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; rulesGrid.EditMode = DataGridViewEditMode.EditOnEnter;
-        rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", HeaderText = "", Width = 48, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
+        rulesGrid.MultiSelect = false; rulesGrid.AllowUserToResizeRows = false; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; rulesGrid.EditMode = DataGridViewEditMode.EditOnEnter;
+        rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", HeaderText = "", Width = 32, Resizable = DataGridViewTriState.False, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 70 });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "DecisionLabel", HeaderText = "Décision", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif (facultatif)", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
@@ -117,10 +117,10 @@ public sealed partial class PublisherForm
     private void SizeSelectionControls()
     {
         var minimum = SelectionGlyph.Side(rulesGrid) + 8;
-        rulesGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
+        rulesGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
         rulesGrid.ColumnHeadersHeight = Math.Max(minimum, rulesGrid.Font.Height + 8);
-        rulesGrid.RowTemplate.MinimumHeight = minimum;
-        foreach (DataGridViewRow row in rulesGrid.Rows) row.MinimumHeight = minimum;
+        rulesGrid.Columns[0].Width = rulesGrid.ColumnHeadersHeight; rulesGrid.RowTemplate.MinimumHeight = rulesGrid.ColumnHeadersHeight;
+        foreach (DataGridViewRow row in rulesGrid.Rows) row.MinimumHeight = rulesGrid.ColumnHeadersHeight;
         PositionContentHeader();
     }
     private void ToggleVisibleChecked() => SetVisibleChecked(checkAllContent.CheckState != CheckState.Checked);

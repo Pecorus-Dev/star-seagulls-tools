@@ -61,11 +61,15 @@ public sealed partial class PublisherForm
     }
     private Control ActivityPanel()
     {
-        var panel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 1 };
-        panel.ColumnStyles.Add(new(SizeType.AutoSize)); panel.ColumnStyles.Add(new(SizeType.Percent, 100));
-        panel.ColumnStyles.Add(new(SizeType.Absolute, 65)); panel.ColumnStyles.Add(new(SizeType.Absolute, 85)); panel.ColumnStyles.Add(new(SizeType.AutoSize));
+        var panel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 2 };
+        panel.ColumnStyles.Add(new(SizeType.AutoSize)); panel.ColumnStyles.Add(new(SizeType.Absolute, 65));
+        panel.ColumnStyles.Add(new(SizeType.Percent, 100)); panel.ColumnStyles.Add(new(SizeType.Absolute, 85)); panel.ColumnStyles.Add(new(SizeType.AutoSize));
+        panel.RowStyles.Add(new(SizeType.AutoSize)); panel.RowStyles.Add(new(SizeType.Absolute, operationPhase.Font.Height + 4));
         var slot = new Panel { Width = 140, Height = 18, Anchor = AnchorStyles.Left }; slot.Controls.Add(operationProgress);
-        panel.Controls.Add(slot, 0, 0); panel.Controls.Add(operationPhase, 1, 0); panel.Controls.Add(operationPercent, 2, 0); panel.Controls.Add(operationElapsed, 3, 0); panel.Controls.Add(activityToggle, 4, 0);
+        panel.Controls.Add(slot, 0, 0); panel.Controls.Add(operationPercent, 1, 0); panel.Controls.Add(operationElapsed, 3, 0); panel.Controls.Add(activityToggle, 4, 0);
+        panel.Controls.Add(operationPhase, 0, 1); panel.SetColumnSpan(operationPhase, 5);
+        operationPhase.Visible = false;
+        operationPhase.FontChanged += (_, _) => panel.RowStyles[1].Height = operationPhase.Font.Height + 4;
         activityToggle.Click += (_, _) => ToggleJournal();
         activityTimer.Tick += (_, _) => { activityTicks++; FlushActivity(); };
         FormClosed += (_, _) => activityTimer.Dispose();
@@ -76,8 +80,8 @@ public sealed partial class PublisherForm
         var message = Interlocked.Exchange(ref pendingActivity, null); if (message != null) Activity(message);
         operationElapsed.Text = operationWatch.Elapsed.ToString(@"mm\:ss");
         var percent = Volatile.Read(ref measuredPercent);
-        operationProgress.Visible = busy;
-        operationPercent.Text = percent < 0 ? "—" : percent + " %";
+        operationProgress.Visible = busy; operationPhase.Visible = busy;
+        operationPercent.Text = !busy ? "" : percent < 0 ? "—" : percent + " %";
         operationProgress.Style = busy && percent < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
         if (percent >= 0) operationProgress.Value = Math.Clamp(percent, 0, 100);
     }

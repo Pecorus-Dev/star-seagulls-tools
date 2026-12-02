@@ -12,7 +12,9 @@ public sealed partial class PublisherForm
         Check(rulesGrid.Columns[2].ReadOnly && rulesGrid.Columns[2] is DataGridViewTextBoxColumn, "La décision doit être un état lisible.");
         Check(decisionActions.All(b => !b.Enabled), "Aucune action sans case cochée.");
         var glyph = SelectionGlyph.Bounds(new Rectangle(0, 0, 120, 120), SelectionGlyph.Side(rulesGrid));
-        Check(glyph.Width == glyph.Height && glyph.Width >= 20 * InterfaceScale.CurrentPercent / 100 && rulesGrid.RowTemplate.MinimumHeight >= glyph.Height + 8, "Les cases carrées doivent suivre la taille de lecture.");
+        Check(glyph.Width == glyph.Height && glyph.Width >= 16 * InterfaceScale.CurrentPercent / 100 && rulesGrid.RowTemplate.MinimumHeight >= glyph.Height + 8, "Les cases carrées doivent suivre la taille de lecture.");
+        Check(rulesGrid.Columns[0].Resizable == DataGridViewTriState.False && rulesGrid.Columns[0].Width == rulesGrid.ColumnHeadersHeight, "La colonne des cases doit rester carrée et non redimensionnable.");
+        using (var help = Hint("Aide de test")) Check(help.Text == "?" && help.AccessibleDescription == "Aide de test", "L'aide doit être disponible à la demande et au clavier.");
         var first = ruleRows[0]; draft.ContentReady(); draft.VersionReady(); draft.Verified();
         rulesGrid.CurrentCell = rulesGrid.Rows[0].Cells[0]; rulesGrid.BeginEdit(false);
         rulesGrid.CurrentCell.Value = true; rulesGrid.NotifyCurrentCellDirty(true); rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); rulesGrid.EndEdit();
