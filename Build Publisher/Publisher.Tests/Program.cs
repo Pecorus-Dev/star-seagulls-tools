@@ -145,6 +145,7 @@ await service.Publish(p2.Directory, "beta", 2, DateTimeOffset.UtcNow.AddHours(1)
 await Reject(() => service.Publish(p1.Directory, "beta", 3, DateTimeOffset.UtcNow.AddHours(1), contract, adoption, Approval(p1, "beta", 3), key, transport), "build downgrade blocked");
 await Reject(() => service.Publish(p1.Directory, "stable", 2, DateTimeOffset.UtcNow.AddHours(1), contract, adoption, Approval(p1, "stable", 2), key, transport, acceptance, betaReceipt), "acceptance for beta no longer announced rejected");
 await Reject(() => transport.ReplaceIndex("beta", Encoding.UTF8.GetBytes("race"), new('0', 64), default), "concurrent index change rejected");
+checks += await PackagePlanningChecks.Run(root, p1, p2, adoption, File.ReadAllBytes(contract), key, Path.Combine(root, "isolated-web"));
 var payloadFile = Path.Combine(p3.Directory, "payload", "data", "b.pak"); File.AppendAllText(payloadFile, "corrupt"); Throws(() => PackageVerifier.Verify(p3.Directory), "tampered package rejected");
 var remoteFile = Path.Combine(immutableDir, "payload", "data", "a.pak"); File.AppendAllText(remoteFile, "corrupt");
 await Reject(() => transport.VerifyRemote("versions/fixture-1/payload/data/a.pak", Hash("patch-a-1"), default), "remote content alteration rejected");

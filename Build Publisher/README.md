@@ -1,5 +1,7 @@
 # Build Publisher — Windows local
 
+La [version et le paquet précédent](docs/package-planning.md) sont désormais proposés automatiquement : nom du tag Forgejo, itération `-test.x` en essai privé et historique compatible, avec choix explicite si plusieurs chaînes existent.
+
 Un [essai privé expérimental](docs/private-experiment.md) permet désormais de préparer un paquet à partir de deux références Forgejo lorsque l'identité Steam de la baseline reste non vérifiée. Les commits et contenus effectifs sont contrôlés, aucun justificatif n'est fabriqué et la publication reste bloquée.
 
 Application native C# / Windows Forms, moteur .NET 8 indépendant, sans dépendance NuGet applicative. Le choix utilise les SDK/runtime disponibles sur le poste, OpenSSH et Git existants ; aucune interface hébergée ni extraction de `.pak` n'est nécessaire. Le parcours local utilise des instantanés privés dédupliqués. Les archives modifiées sont transférées entières.

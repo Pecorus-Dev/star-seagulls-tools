@@ -15,17 +15,22 @@ internal static class Program
         }
         if (args.Length == 2 && args[0] == "--verify-fixture-credential" && args[1].StartsWith("StarSeagullsPublisher/Fixture/", StringComparison.Ordinal))
             return WindowsCredentials.Read(args[1]) == WindowsCredentialChecks.SyntheticValue ? 0 : 1;
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
         var isSmoke = args.Contains("--smoke-test");
         var sessionIndex = Array.IndexOf(args, "--session");
         var smokeStore = isSmoke && sessionIndex >= 0 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[sessionIndex + 1]))!, "ui-state") : null;
         var dataIndex = Array.IndexOf(args, "--data-directory");
         var profile = smokeStore ?? (dataIndex >= 0 ? args[dataIndex + 1] : isSmoke ? Path.Combine(Path.GetTempPath(), "PublisherUiSmoke-" + Guid.NewGuid().ToString("N")) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation"));
+        if (isSmoke) { Directory.CreateDirectory(profile); PublisherWindow.StartupTrace = message => File.AppendAllText(Path.Combine(profile, "startup-trace.txt"), message + Environment.NewLine); }
+        PublisherWindow.StartupTrace?.Invoke("Profile configured");
         var scaleIndex = Array.IndexOf(args, "--ui-scale");
         InterfaceScale.Configure(profile, isSmoke && scaleIndex >= 0 ? int.Parse(args[scaleIndex + 1]) : null);
+        PublisherWindow.StartupTrace?.Invoke("Scale configured");
         PublisherForm form;
         try { form = new PublisherForm(isSmoke, smokeStore ?? (dataIndex >= 0 ? args[dataIndex + 1] : null)); }
         catch (IOException) { MessageBox.Show("Le dossier de préparation est indisponible ou déjà utilisé par une autre instance de Publisher.", "Publisher", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+        PublisherWindow.StartupTrace?.Invoke("Form constructed");
         using var formLifetime = form;
         var exitCode = 0;
         if (args.Contains("--smoke-test"))
@@ -42,7 +47,14 @@ internal static class Program
                 finally { form.Close(); }
             };
         }
-        Application.Run(form);
+        try { Application.Run(form); }
+        catch (Exception ex)
+        {
+            exitCode = 1;
+            var diagnostic = FailureDiagnostics.Write(profile, ex);
+            if (isSmoke) File.WriteAllText(Path.Combine(profile, "smoke-failure.txt"), ex.ToString());
+            else MessageBox.Show("Une erreur inattendue a interrompu Publisher. Rouvrez l'application pour reprendre la dernière préparation sauvegardée.\r\n" + (diagnostic == null ? "Le diagnostic n'a pas pu être enregistré." : "Diagnostic local : " + diagnostic), "Publisher — redémarrage nécessaire", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
         return exitCode;
     }
 }

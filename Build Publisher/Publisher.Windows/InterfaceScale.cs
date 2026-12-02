@@ -34,13 +34,17 @@ internal static class InterfaceScale
 // DPI remains managed by WinForms. This adds a separate user-selected reading scale once per window.
 public class PublisherWindow : Form
 {
+    internal static Action<string>? StartupTrace;
     private readonly List<Font> scaledFonts = [];
     internal Panel? ReadingViewport { get; private set; }
     protected PublisherWindow() { AutoScaleMode = AutoScaleMode.Dpi; }
     protected virtual Panel? FixedContentViewport => null;
     protected override void OnLoad(EventArgs e)
     {
-        if (InterfaceScale.CurrentPercent != 100) ApplyReadingScale(InterfaceScale.CurrentPercent / 100f);
+        StartupTrace?.Invoke("Load starting");
+        try { if (InterfaceScale.CurrentPercent != 100) ApplyReadingScale(InterfaceScale.CurrentPercent / 100f); }
+        catch (Exception ex) { StartupTrace?.Invoke(ex.ToString()); throw; }
+        StartupTrace?.Invoke("Reading scale applied");
         base.OnLoad(e);
     }
     private void ApplyReadingScale(float factor)
@@ -50,18 +54,24 @@ public class PublisherWindow : Form
         // Capture every font before changing inheritance so a child's font is never multiplied twice.
         var fonts = controls.ToDictionary(c => c, c => new Font(c.Font.FontFamily, c.Font.SizeInPoints * factor, c.Font.Style, GraphicsUnit.Point));
         SuspendLayout();
+        StartupTrace?.Invoke("Scale controls");
         Scale(new SizeF(factor, factor));
+        StartupTrace?.Invoke("Assign fonts");
         foreach (var control in controls)
         {
             scaledFonts.Add(fonts[control]); control.Font = fonts[control];
             if (control is ComboBox combo) { combo.MinimumSize = new(combo.MinimumSize.Width, Math.Max(combo.Height, combo.PreferredHeight)); combo.DropDownWidth = (int)Math.Ceiling(combo.DropDownWidth * factor); }
             if (control is DataGridView grid) { grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells; grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize; foreach (DataGridViewColumn column in grid.Columns) if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.None) column.Width = (int)Math.Ceiling(column.Width * factor); }
         }
+        StartupTrace?.Invoke("Fonts assigned");
         // Native ComboBox height rounds differently from TableLayoutPanel's preferred row height.
         foreach (var combo in controls.OfType<ComboBox>())
             if (combo.Parent is TableLayoutPanel table)
             {
-                var row = table.GetPositionFromControl(combo).Row;
+                // Hidden wizard controls may have no computed cell yet. Use their declared row.
+                var row = table.GetRow(combo);
+                if (row < 0) row = table.GetPositionFromControl(combo).Row;
+                if (row < 0) continue;
                 while (table.RowStyles.Count <= row) table.RowStyles.Add(new(SizeType.AutoSize));
                 table.RowStyles[row].SizeType = SizeType.Absolute;
                 table.RowStyles[row].Height = Math.Max(combo.Height, combo.PreferredHeight) + combo.Margin.Vertical + 4;

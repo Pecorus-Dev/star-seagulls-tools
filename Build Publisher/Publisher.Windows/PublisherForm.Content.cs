@@ -177,7 +177,7 @@ public sealed partial class PublisherForm
         var temporary = DecisionMemoryPath + ".pending"; SafePaths.RejectLinks(temporary);
         File.WriteAllBytes(temporary, Json.Bytes(rules)); File.Move(temporary, DecisionMemoryPath, true);
     }
-    private void ReconcileRules(Snapshot original, Snapshot candidate) => SetRules(ContentDecisions.Reconcile(original, candidate, RememberedDecisions()));
+    private void ReconcileRules(Snapshot original, Snapshot candidate) { baselineForPlanning = new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256); planningReady = false; SetRules(ContentDecisions.Reconcile(original, candidate, RememberedDecisions())); }
 
 }
 

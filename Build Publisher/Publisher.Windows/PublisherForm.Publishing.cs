@@ -20,6 +20,8 @@ public sealed partial class PublisherForm
         using var key = ECDsa.Create(); key.ImportFromPem(File.ReadAllText(config.SigningKeyFile));
         using var transport = new SshHttpsTransport(config.SshKeyFile);
         var result = await new PublicationService().Publish(directory, channel, approval.Revision, DateTimeOffset.UtcNow.AddHours(12), config.ContractFile, adoption, approval, key, transport, acceptance, receipt, cancellation.Token);
+        var before = loading; loading = true;
+        try { fields["historyContract"].Text = config.ContractFile; fields["historyTrust"].Text = config.AdoptionFile; RememberHistorySettings(); } finally { loading = before; }
         packageSummary.AppendText($"\r\nAnnonce {result.Channel} confirmée : {result.IndexSha256}");
     }
     private static void ProtectKey(string key, string directory)
