@@ -58,6 +58,7 @@ public sealed partial class GitSource(string repository) : IContentSource
     }
     public Snapshot Inspect(string reference, Action<string>? progress = null)
         => InspectMeasured(reference, progress, null);
+    public int FileCount(string reference) => new UTF8Encoding(false, true).GetString(Run("ls-tree", "-r", "-z", "--name-only", Resolve(reference))).Split('\0', StringSplitOptions.RemoveEmptyEntries).Length;
     public Snapshot InspectMeasured(string reference, Action<string>? progress, Action<int, int>? completed)
     {
         var commit = Resolve(reference);

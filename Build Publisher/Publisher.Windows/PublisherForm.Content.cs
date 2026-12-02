@@ -20,7 +20,7 @@ public sealed partial class PublisherForm
     private Panel ContentPage()
     {
         var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Cochez les fichiers, puis choisissez Inclure ou Exclure. Cocher ne change pas la décision. Tous les fichiers à examiner doivent être traités avant la suite."), 0, 0);
+        SetStepHelp(3, "Cochez les fichiers, puis choisissez Inclure ou Exclure. Cocher ne change pas la décision. Tous les fichiers à examiner doivent être traités avant la suite.");
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Top };
         decisionFilter.Items.AddRange(["Toutes les décisions", "À examiner", "Inclus", "Exclus", "Exclusions protégées"]); decisionFilter.SelectedIndex = 0;
@@ -39,7 +39,7 @@ public sealed partial class PublisherForm
         // Secondary settings precede the summary; file actions stay immediately above their table.
         tools.Controls.Add(recovery); tools.Controls.Add(decisionCount); tools.Controls.Add(actions);
         rulesGrid.MultiSelect = false; rulesGrid.AllowUserToResizeRows = false; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; rulesGrid.EditMode = DataGridViewEditMode.EditOnEnter;
-        rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", HeaderText = "", Width = 32, Resizable = DataGridViewTriState.False, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
+        rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", ReadOnly = true, HeaderText = "", Width = 32, Resizable = DataGridViewTriState.False, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 70 });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "DecisionLabel", HeaderText = "Décision", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif (facultatif)", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
@@ -49,6 +49,8 @@ public sealed partial class PublisherForm
         rulesGrid.Layout += (_, _) => PositionContentHeader(); rulesGrid.ColumnWidthChanged += (_, _) => PositionContentHeader(); rulesGrid.Scroll += (_, _) => PositionContentHeader();
         pathFilter.TextChanged += (_, _) => RefreshRuleFilter(); decisionFilter.SelectedIndexChanged += (_, _) => RefreshRuleFilter();
         rulesGrid.CellBeginEdit += (_, e) => { if (!ContentSourcesReady || rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow row && !row.CanCheck) e.Cancel = true; };
+        rulesGrid.CellMouseDown += (_, e) => { if (e.Button == MouseButtons.Left && e.ColumnIndex == 0 && e.RowIndex >= 0) ToggleContentRow(e.RowIndex); };
+        rulesGrid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Space && rulesGrid.CurrentCell?.ColumnIndex == 0) { ToggleContentRow(rulesGrid.CurrentCell.RowIndex); e.Handled = true; e.SuppressKeyPress = true; } };
         rulesGrid.CellValueChanged += (_, _) => UpdateDecisionCount();
         rulesGrid.CellFormatting += (_, e) =>
         {
@@ -67,6 +69,10 @@ public sealed partial class PublisherForm
         };
         rulesGrid.FontChanged += (_, _) => SizeSelectionControls(); Shown += (_, _) => SizeSelectionControls();
         return panel;
+    }
+    private void ToggleContentRow(int rowIndex)
+    {
+        if (ContentSourcesReady && rulesGrid.Rows[rowIndex].DataBoundItem is RuleRow row && row.CanCheck) { row.Checked = !row.Checked; rulesGrid.InvalidateCell(0, rowIndex); }
     }
     private void RefreshRuleFilter()
     {

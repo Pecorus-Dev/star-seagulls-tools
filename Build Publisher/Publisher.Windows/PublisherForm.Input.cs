@@ -5,7 +5,7 @@ public sealed partial class PublisherForm
     private Panel SourcesPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Sélectionnez la baseline et la version modifiée à comparer."));
+        SetStepHelp(2, "Sélectionnez la baseline et la version modifiée à comparer.");
         AddSourceChoices(body);
         AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };

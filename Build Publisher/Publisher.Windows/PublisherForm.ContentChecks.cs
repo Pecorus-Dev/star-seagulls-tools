@@ -2,6 +2,15 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendGridMouse(IntPtr hwnd, uint message, IntPtr buttons, IntPtr point);
+    private void ClickSelectionCell(int row)
+    {
+        var rect = rulesGrid.GetCellDisplayRectangle(0, row, true);
+        var point = new IntPtr(((rect.Y + rect.Height / 2) << 16) | ((rect.X + rect.Width / 2) & 0xffff));
+        SendGridMouse(rulesGrid.Handle, 0x0201, new IntPtr(1), point);
+        SendGridMouse(rulesGrid.Handle, 0x0202, IntPtr.Zero, point);
+    }
     private void VerifyContentControls()
     {
         void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
@@ -16,9 +25,16 @@ public sealed partial class PublisherForm
         Check(rulesGrid.Columns[0].Resizable == DataGridViewTriState.False && rulesGrid.Columns[0].Width == rulesGrid.ColumnHeadersHeight, "La colonne des cases doit rester carrée et non redimensionnable.");
         using (var help = Hint("Aide de test")) Check(help.Text == "?" && help.AccessibleDescription == "Aide de test", "L'aide doit être disponible à la demande et au clavier.");
         var first = ruleRows[0]; draft.ContentReady(); draft.VersionReady(); draft.Verified();
-        rulesGrid.CurrentCell = rulesGrid.Rows[0].Cells[0]; rulesGrid.BeginEdit(false);
-        rulesGrid.CurrentCell.Value = true; rulesGrid.NotifyCurrentCellDirty(true); rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); rulesGrid.EndEdit();
+        rulesGrid.CurrentCell = rulesGrid.Rows[1].Cells[1];
+        ClickSelectionCell(0);
         Check(first.Checked && first.Usage == "review" && draft.ReportVerified, "Cocher doit sélectionner sans changer la décision ni invalider le rapport.");
+        ClickSelectionCell(0); Check(!first.Checked, "Le second clic doit décocher exactement une fois.");
+        rulesGrid.CurrentCell = rulesGrid.Rows[1].Cells[1]; ClickSelectionCell(0);
+        Check(first.Checked, "Une case non focalisée doit répondre au premier clic.");
+        SendGridMouse(rulesGrid.Handle, 0x0100, new IntPtr(0x20), IntPtr.Zero); SendGridMouse(rulesGrid.Handle, 0x0101, new IntPtr(0x20), IntPtr.Zero);
+        Check(!first.Checked, "Espace doit décocher la case sans entrer en édition.");
+        SendGridMouse(rulesGrid.Handle, 0x0100, new IntPtr(0x20), IntPtr.Zero); SendGridMouse(rulesGrid.Handle, 0x0101, new IntPtr(0x20), IntPtr.Zero);
+        Check(first.Checked, "Espace doit recocher la case exactement une fois.");
         Check(checkAllContent.CheckState == CheckState.Indeterminate && decisionActions.All(b => b.Enabled), "En-tête partiel et actions actives attendus.");
         pathFilter.Text = "cloud/";
         Check(!first.Checked && !ruleRows.Any(r => r.Checked) && decisionActions.All(b => !b.Enabled), "Le filtrage doit décocher les lignes masquées.");
@@ -82,6 +98,12 @@ public sealed partial class PublisherForm
         var bar = contentActionBar!; var tableLocation = rulesGrid.PointToScreen(Point.Empty); var actionsLocation = bar.PointToScreen(Point.Empty);
         Check(actionsLocation.Y + bar.Height <= tableLocation.Y && decisionActions[0].Left < decisionActions[1].Left && decisionActions[1].Left < decisionActions[2].Left, "Les actions doivent être ordonnées et placées directement au-dessus du tableau.");
         Check(ruleGridError == null, "Erreur de tableau pendant la récupération : " + ruleGridError);
+        Check(headingHelp.Parent == heading.Parent && headingHelp.Left >= heading.Right && headingHelp is HelpMarker, "L'aide doit suivre le titre, sans bouton isolé.");
+        var counts = (Baseline: source.FileCount(pins.BaselineCommit), Candidate: source.FileCount(pins.CandidateCommit)); var combined = counts.Baseline + counts.Candidate;
+        await InspectWithActivity(source, pins.BaselineCommit, "Baseline", 0, combined); var halfway = Volatile.Read(ref measuredPercent);
+        Check(halfway < 99, "La baseline seule ne doit pas atteindre la fin de la progression.");
+        await InspectWithActivity(source, pins.CandidateCommit, "Version modifiée", counts.Baseline, combined);
+        Check(Volatile.Read(ref measuredPercent) == 99 && halfway <= Volatile.Read(ref measuredPercent), "La deuxième source doit continuer la progression cumulée, sans remise à zéro.");
         using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "content-legacy-recovered.png"));
     }
 }

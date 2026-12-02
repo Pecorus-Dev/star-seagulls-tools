@@ -92,12 +92,18 @@ public sealed partial class PublisherForm
         activityLines.Enqueue($"[{DateTime.Now:HH:mm:ss}] {message}"); while (activityLines.Count > 200) activityLines.Dequeue();
         operationLog.Text = string.Join(Environment.NewLine, activityLines); operationLog.SelectionStart = operationLog.TextLength; operationLog.ScrollToCaret();
     }
-    private async Task<Snapshot> InspectWithActivity(IContentSource source, string reference, string role)
+    private static int SourceFileCount(IContentSource source, string reference) => source switch { GitSource git => git.FileCount(reference), FrozenDirectorySource local => local.FileCount, _ => throw new PublisherException("Source de progression inconnue.") };
+    private async Task<Snapshot> InspectWithActivity(IContentSource source, string reference, string role, int offset = 0, int combinedTotal = 0)
     {
-        Activity("Vérification des fichiers : " + role); Volatile.Write(ref measuredPercent, -1);
-        return await Task.Run(() => source is GitSource git
-            ? git.InspectMeasured(reference, path => Activity(role + " : " + path), (done, total) => Volatile.Write(ref measuredPercent, total == 0 ? 100 : (int)(100L * done / total)))
-            : source.Inspect(reference, path => Activity(role + " : " + path)), cancellation.Token);
+        Activity("Vérification des fichiers : " + role);
+        void Completed(int done, int total) => Volatile.Write(ref measuredPercent, combinedTotal > 0 ? (int)(99L * (offset + done) / combinedTotal) : total == 0 ? 100 : (int)(100L * done / total));
+        if (combinedTotal > 0) Completed(0, combinedTotal); else Volatile.Write(ref measuredPercent, -1);
+        return await Task.Run(() => source switch
+        {
+            GitSource git => git.InspectMeasured(reference, path => Activity(role + " : " + path), Completed),
+            FrozenDirectorySource local => local.InspectMeasured(reference, path => Activity(role + " : " + path), Completed),
+            _ => source.Inspect(reference, path => Activity(role + " : " + path))
+        }, cancellation.Token);
     }
     private async Task VerifyActivityFeedback()
     {

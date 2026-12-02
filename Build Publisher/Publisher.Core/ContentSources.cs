@@ -102,10 +102,14 @@ public sealed class FrozenDirectorySource : IContentSource
         if (!File.Exists(path) || new FileInfo(path).Length != file.Size || Json.FileHash(path) != file.Sha256) throw new PublisherException("Contenu de l'instantané absent ou altéré : " + file.Path);
     }
     public Snapshot Inspect(string reference, Action<string>? progress = null)
+        => InspectMeasured(reference, progress, null);
+    public int FileCount => record.Files.Count;
+    public Snapshot InspectMeasured(string reference, Action<string>? progress, Action<int, int>? completed)
     {
         if (reference != record.Identity || record.Identity != "local-sha256:" + record.InventorySha256 || InventoryHash(record.Files) != record.InventorySha256) throw new PublisherException("Identité d'instantané local incompatible.");
         SafePaths.Unique(record.Files.Select(f => f.Path));
-        foreach (var file in record.Files) { if (SafePaths.Excluded(file.Path) != null || file.ObjectId != file.Sha256 || file.LfsObject != null) throw new PublisherException("Contenu d'instantané local non admis."); progress?.Invoke(file.Path); VerifyObject(ObjectPath(Repository, file.Sha256), file); }
+        var count = 0; completed?.Invoke(0, record.Files.Count);
+        foreach (var file in record.Files) { if (SafePaths.Excluded(file.Path) != null || file.ObjectId != file.Sha256 || file.LfsObject != null) throw new PublisherException("Contenu d'instantané local non admis."); progress?.Invoke(file.Path); VerifyObject(ObjectPath(Repository, file.Sha256), file); completed?.Invoke(++count, record.Files.Count); }
         return new(record.Identity, record.InventorySha256, record.Files);
     }
     public void Export(SourceFile file, string destination)

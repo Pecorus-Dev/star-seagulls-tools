@@ -15,21 +15,20 @@ public sealed partial class PublisherForm
     private Panel OriginsPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Choisissez l'origine de chaque source."));
+        SetStepHelp(0, "Choisissez l'origine de chaque source.");
         AddOriginChoices(body);
         return panel;
     }
     private Panel ConnectionPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Connectez-vous au dépôt du jeu. Cette connexion sert aux deux sources Forgejo."));
+        SetStepHelp(1, "Connectez-vous au dépôt du jeu. Cette connexion sert aux deux sources Forgejo.");
         body.Controls.Add(connectionDestination);
         var line = new FlowLayoutPanel { AutoSize = true }; line.Controls.Add(connectionStatus); line.Controls.Add(connectionSettingsLink); body.Controls.Add(line);
         connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo);
         automaticConnection.Checked = ForgejoPreferences.Load(PreferencesPath);
         automaticConnection.CheckedChanged += (_, _) => { if (!loading) ForgejoPreferences.Save(PreferencesPath, automaticConnection.Checked); };
-        body.Controls.Add(automaticConnection);
-        body.Controls.Add(Hint("Si cette option est cochée, la connexion démarre à l'ouverture de cette étape. Après réussite, cliquez sur Suivant."));
+        body.Controls.Add(WithHelp(automaticConnection, "Si cette option est cochée, la connexion démarre à l'ouverture de cette étape. Après réussite, cliquez sur Suivant."));
         quickConnection.Click += async (_, _) => await Run(() => ConnectSourceStage()); body.Controls.Add(quickConnection);
         return panel;
     }

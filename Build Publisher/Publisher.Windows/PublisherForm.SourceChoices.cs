@@ -31,9 +31,9 @@ public sealed partial class PublisherForm
         candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); releaseList.MinimumSize = new(1110, 0); releasePreview.Width = 1110; releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
         baselineLocalPanel = Vertical(); var originalTable = Table(); originalTable.MinimumSize = new(1110, 0); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); Field(originalTable, "localQualification", "Qualification locale", 0, "file"); baselineLocalPanel.Controls.Add(originalTable);
         AddButton(baselineLocalPanel, "Exporter l'inventaire pour qualification…", ExportLocalInventory);
-        baselineLocalPanel.Controls.Add(Hint("Un dossier complet et une qualification liée à ses empreintes sont requis. Exporter un inventaire ne certifie pas l'origine Steam."));
+        baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Un dossier complet et une qualification liée à ses empreintes sont requis. Exporter un inventaire ne certifie pas l'origine Steam."));
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
-        candidateLocalPanel.Controls.Add(Hint("Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
+        candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineRemotePanel, baselineLocalPanel));
         parent.Controls.Add(SourceGroup("Version modifiée à distribuer", candidateRemotePanel, candidateLocalPanel));
         parent.Controls.Add(localApproval);
@@ -124,12 +124,14 @@ public sealed partial class PublisherForm
         IContentSource originalSource = BaselineFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(originalDirectory, root, true, progress, cancellation.Token));
         IContentSource candidateSource = CandidateFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(candidateDirectory, root, true, progress, cancellation.Token));
         var baselineId = remote.Baseline ?? ((FrozenDirectorySource)originalSource).Identity; var candidateId = remote.Candidate ?? ((FrozenDirectorySource)candidateSource).Identity;
-        var original = await InspectWithActivity(originalSource, baselineId, "Baseline"); var modified = await InspectWithActivity(candidateSource, candidateId, "Version modifiée");
+        var counts = await Task.Run(() => (Baseline: SourceFileCount(originalSource, baselineId), Candidate: SourceFileCount(candidateSource, candidateId)));
+        var totalFiles = counts.Baseline + counts.Candidate;
+        var original = await InspectWithActivity(originalSource, baselineId, "Baseline", 0, totalFiles); var modified = await InspectWithActivity(candidateSource, candidateId, "Version modifiée", counts.Baseline, totalFiles);
         PublisherInputs.VerifyInventory(qualification, original, !BaselineFromRepository);
         var provenance = new SourceProvenance(new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256), new(CandidateFromRepository ? "forgejo" : "local", modified.Commit, modified.InventorySha256));
         var previous = loading; loading = true;
         fields["baseline"].Text = baselineId; fields["candidate"].Text = candidateId; fields["qualification"].Text = store.Materialize("source-qualification-" + Json.Hash(Json.Bytes(qualification)) + ".json", Json.Bytes(qualification)); loading = previous;
-        ReconcileRules(original, modified);
+        ReconcileRules(original, modified); Volatile.Write(ref measuredPercent, 100);
         preparedPair = new(originalSource, candidateSource, original, modified, qualification, provenance); qualificationStamp = QualificationStamp();
         draft.Pin(new(NeedsRepository ? remote.Source!.Repository : root, baselineId, candidateId, DateTimeOffset.UtcNow));
         sourceSummary.Text = $"Sources figées :\r\nBaseline {provenance.Baseline.Kind} : {baselineId}\r\nVersion modifiée {provenance.Candidate.Kind} : {candidateId}\r\nInstantanés privés : {root}\r\nLes changements ultérieurs des dossiers de travail ne modifient pas ces instantanés. Revenir aux sources pour les capturer à nouveau.";

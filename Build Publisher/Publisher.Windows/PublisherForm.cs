@@ -64,7 +64,7 @@ public sealed partial class PublisherForm : PublisherWindow
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
             button.Click += (_, _) => NavigateWorkflow(step); crumbs[i] = button; navigation.Controls.Add(button);
         }
-        layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(heading, 0, 2); layout.Controls.Add(WorkArea(), 0, 3);
+        layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(HeadingPanel(), 0, 2); layout.Controls.Add(WorkArea(), 0, 3);
         pages[0] = OriginsPage(); pages[1] = ConnectionPage(); pages[2] = SourcesPage(); pages[3] = ContentPage(); pages[4] = VersionPage(); pages[5] = ReportPage(); pages[6] = PackagePage();
         foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
         previous.Click += (_, _) => PreviousWorkflow(); next.Click += async (_, _) => await Run(Advance);
@@ -101,16 +101,6 @@ public sealed partial class PublisherForm : PublisherWindow
     private static TextBox ReadOnlyBox() => new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true };
     private static TableLayoutPanel Table() { var t = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 }; t.ColumnStyles.Add(new(SizeType.Absolute, 230)); t.ColumnStyles.Add(new(SizeType.Percent, 100)); t.ColumnStyles.Add(new(SizeType.Absolute, 55)); return t; }
     private static TableLayoutPanel PageLayout() { var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.Percent, 100)); return t; }
-    private static Button Hint(string text)
-    {
-        var help = new Button { Text = "?", Size = new(28, 28), Anchor = AnchorStyles.Top | AnchorStyles.Left, AccessibleName = "Aide", AccessibleDescription = text };
-        var tip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 350, ReshowDelay = 100, ShowAlways = true };
-        tip.SetToolTip(help, text);
-        help.Enter += (_, _) => tip.Show(text, help, new Point(0, help.Height), 15000);
-        help.Leave += (_, _) => tip.Hide(help);
-        help.Click += (_, _) => MessageBox.Show(help, text, "Aide", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        help.Disposed += (_, _) => tip.Dispose(); return help;
-    }
     private Button AddButton(Control parent, string text, Func<Task> action)
     {
         var b = new Button { Text = text, AutoSize = true }; b.Click += async (_, _) => await Run(action); parent.Controls.Add(b); return b;
@@ -153,7 +143,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private Panel PackagePage()
     {
         var panel = new Panel(); var body = PageLayout(); panel.Controls.Add(body);
-        body.Controls.Add(Hint("Le paquet préparé conserve son contenu exact. Une publication beta exige sa propre validation, puis une recette via le launcher avant toute promotion stable."), 0, 0);
+        SetStepHelp(6, "Le paquet préparé conserve son contenu exact. Une publication beta exige sa propre validation, puis une recette via le launcher avant toute promotion stable.");
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
         beta.Click += async (_, _) => await Run(() => Publish("beta")); stable.Click += async (_, _) => await Run(() => Publish("stable")); actions.Controls.Add(beta); actions.Controls.Add(stable);
         AddButton(actions, "Ouvrir un paquet conservé…", OpenPackage); body.Controls.Add(actions, 0, 1); body.Controls.Add(packageSummary, 0, 2); return panel;
@@ -170,7 +160,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (smokeTest) return;
         if (!store.Exists) { ready = true; return; }
         welcome = new Panel { Dock = DockStyle.Fill }; var box = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new(16) };
-        box.Controls.Add(Hint("Une préparation est enregistrée sur ce poste. Reprenez vos choix et votre étape ; les contrôles nécessaires seront revérifiés."));
+        box.Controls.Add(HelpCaption("Préparation enregistrée", "Reprenez vos choix et votre étape ; les contrôles nécessaires seront revérifiés."));
         AddButton(box, "Reprendre ma préparation", async () => { RestoreDraft(store.Load()); DismissWelcome(); if (draft.Step == 0 && sourceStage == 1 && automaticConnection.Checked) await ConnectSourceStage(); });
         AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
     }
@@ -209,10 +199,21 @@ public sealed partial class PublisherForm : PublisherWindow
     private void SaveDraft()
     {
         if (!ready || loading) return;
-        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Fields["sourceStage"] = sourceStage.ToString(); draft.Rules = Rules(); SaveDecisionMemory(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
+        var editedRow = rulesGrid.CurrentCell?.OwningColumn.DataPropertyName == "Reason" ? rulesGrid.CurrentRow?.DataBoundItem as RuleRow : null;
+        var editedText = rulesGrid.EditingControl is TextBox editor ? editor.Text : null;
+        try { rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); if (editedRow is { Protected: false } && editedText != null) { loading = true; try { editedRow.Reason = editedText; var actualRow = ruleRows.FirstOrDefault(r => r.Path == editedRow.Path); if (actualRow != null) actualRow.Reason = editedText; } finally { loading = false; } } foreach (var field in fields) draft.Fields[field.Key] = field.Value.Text; draft.Fields["sourceStage"] = sourceStage.ToString(); draft.Rules = Rules(); SaveDecisionMemory(); store.Save(draft.Capture()); saveStatus.Text = "Préparation enregistrée automatiquement sur ce poste."; }
         catch (Exception ex) { saveStatus.Text = "Sauvegarde impossible : " + ex.Message; }
     }
-    private void RuleEditorChanged(object? sender, EventArgs e) => Edited(1);
+    private void RuleEditorChanged(object? sender, EventArgs e)
+    {
+        if (sender is TextBox editor && rulesGrid.CurrentCell?.OwningColumn.DataPropertyName == "Reason" && rulesGrid.CurrentRow?.DataBoundItem is RuleRow row && !row.Protected)
+        {
+            var before = loading; loading = true;
+            try { row.Reason = editor.Text; rulesGrid.CurrentCell.Value = editor.Text; }
+            finally { loading = before; }
+        }
+        Edited(1);
+    }
     private void Navigate(int step)
     {
         if (busy || welcome != null) return;
@@ -233,6 +234,7 @@ public sealed partial class PublisherForm : PublisherWindow
             crumbs[i].Text = $"{Array.IndexOf(visibleSteps, i) + 1}. {StepNames[i]}" + (i == current ? " ●" : "");
         }
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {Array.IndexOf(visibleSteps, current) + 1} sur {visibleSteps.Length} — {StepNames[current]}";
+        SetHelpText(headingHelp, viewingSavedPackage ? "Ce paquet est distinct de la préparation en cours." : stepHelp.GetValueOrDefault(current, ""));
         next.Text = "Suivant";
         next.Enabled = !busy && welcome == null && draft.Step < 3;
         next.Visible = true; previous.Text = "Précédent";
@@ -320,24 +322,26 @@ public sealed partial class PublisherForm : PublisherWindow
         await ValidateDistributionPrerequisites(source, pins);
         if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); Activity("Récupération des contenus LFS…"); await Task.Run(() => source.FetchLfs(pins, cancellation.Token)); }
         VerifyInputBinding(refreshed, pins);
+        var counts = await Task.Run(() => (Baseline: source.FileCount(pins.BaselineCommit), Candidate: source.FileCount(pins.CandidateCommit)));
+        var totalFiles = counts.Baseline + counts.Candidate;
         Snapshot baselineSnapshot;
         if (ExperimentSelected)
         {
             if (!ExperimentActive) throw new PublisherException("Confirmez l'essai privé pour ces sources.");
-            baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline");
+            baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline", 0, totalFiles);
             qualificationStamp = null; repositoryProof = null;
         }
         else
         {
             if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
             var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
-            baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline");
+            baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline", 0, totalFiles);
             PublisherInputs.VerifyInventory(qualification, baselineSnapshot);
             qualificationStamp = QualificationStamp();
         }
-        if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1 && ruleRows.All(r => r.Bound)) return;
-        var candidateSnapshot = await InspectWithActivity(source, pins.CandidateCommit, "Version modifiée");
-        Activity("Comparaison des empreintes et reprise des décisions…"); ReconcileRules(baselineSnapshot, candidateSnapshot);
+        if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1 && ruleRows.All(r => r.Bound)) { Volatile.Write(ref measuredPercent, 100); return; }
+        var candidateSnapshot = await InspectWithActivity(source, pins.CandidateCommit, "Version modifiée", counts.Baseline, totalFiles);
+        Activity("Comparaison des empreintes et reprise des décisions…"); ReconcileRules(baselineSnapshot, candidateSnapshot); Volatile.Write(ref measuredPercent, 100);
         var paths = Rules();
         loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; loading = false;
         draft.Pin(pins); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
@@ -347,10 +351,12 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         SafePaths.Unique(rules.Select(r => r.Path));
         if (rules.Any(r => r.Usage is not ("review" or "shared" or "multiplayer" or "solo" or "preserve" or "exclude"))) throw new PublisherException("Classement incompatible : usage inconnu.");
+        rulesGrid.EndEdit(); rulesGrid.DataSource = null;
         var before = loading; loading = true;
         try { ruleRows.Clear(); foreach (var rule in rules) ruleRows.Add(new(rule)); }
         finally { loading = before; }
         RefreshRuleFilter();
+        rulesGrid.DataSource = visibleRules; UpdateDecisionCount();
     }
     private BuildRequest Request()
     {
@@ -462,7 +468,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var originalReason = editable.row.Reason; rulesGrid.CurrentCell = rulesGrid.Rows[editable.index].Cells[3]; rulesGrid.BeginEdit(false);
         if (rulesGrid.EditingControl is not TextBox editing) throw new Exception("Éditeur de motif indisponible.");
         editing.Text = originalReason + " autosave edit"; SaveDraft();
-        if (store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason != editing.Text) throw new Exception("La cellule en cours d'édition n'est pas sauvegardée.");
+        if (store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason != editing.Text) throw new Exception($"Cellule non sauvegardée : attendu={editing.Text}; lu={store.Load().Rules.Single(r => r.Path == editable.row.Path).Reason}; colonne={rulesGrid.CurrentCell?.ColumnIndex}; ligne={(rulesGrid.CurrentRow?.DataBoundItem as RuleRow)?.Path}; attenduligne={editable.row.Path}; rowIndex={rulesGrid.CurrentCell?.RowIndex}; sauvegarde={saveStatus.Text}");
         rulesGrid.EndEdit(); editable.row.Reason = originalReason;
         Navigate(0); Navigate(1); if (draft.Sources == null) throw new Exception("Consultation invalide les sources.");
         await Advance(); await Advance(); Render(); await Analyze(); Render(); if (!prepareAction.Enabled || !draft.ReportVerified || reportRows.Count == 0) throw new Exception("Rapport non lié ou préparation désactivée.");
