@@ -54,7 +54,7 @@ public class PublisherWindow : Form
         {
             scaledFonts.Add(fonts[control]); control.Font = fonts[control];
             if (control is ComboBox combo) { combo.MinimumSize = new(combo.MinimumSize.Width, Math.Max(combo.Height, combo.PreferredHeight)); combo.DropDownWidth = (int)Math.Ceiling(combo.DropDownWidth * factor); }
-            if (control is DataGridView grid) { grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells; grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize; foreach (DataGridViewColumn column in grid.Columns) column.Width = (int)Math.Ceiling(column.Width * factor); }
+            if (control is DataGridView grid) { grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells; grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize; foreach (DataGridViewColumn column in grid.Columns) if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.None) column.Width = (int)Math.Ceiling(column.Width * factor); }
         }
         // Native ComboBox height rounds differently from TableLayoutPanel's preferred row height.
         foreach (var combo in controls.OfType<ComboBox>())

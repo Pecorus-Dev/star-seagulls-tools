@@ -52,7 +52,7 @@ public sealed partial class PublisherForm : PublisherWindow
         store = new(draftDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation"));
         if (!smokeTest) profileLease = store.AcquireOwner();
         Text = "Star Seagulls — Build Publisher"; Width = 1400; Height = 980; MinimumSize = new(1050, 760); AutoScaleMode = AutoScaleMode.Dpi;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new(16) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new(16) };
         foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
         var parameters = new ToolStripMenuItem("⚙ &Paramètres ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5), ToolTipText = "Ouvrir les réglages de l'application" }; var connections = new ToolStripMenuItem("&Connexions");
         connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); settingsMenu.Items.Add(parameters);
@@ -74,7 +74,8 @@ public sealed partial class PublisherForm : PublisherWindow
         PreparationAction("Nouvelle préparation…", () => { if (MessageBox.Show(this, "Commencer une nouvelle préparation ? Le brouillon précédent sera archivé et les paquets conservés.", "Nouvelle préparation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) NewDraft(); return Task.CompletedTask; });
         PreparationAction("Importer une préparation enregistrée…", ImportSession);
         PreparationAction("Consulter un paquet déjà créé…", OpenPackage); settingsMenu.Items.Insert(0, preparationMenu);
-        layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); Controls.Add(layout);
+        layout.RowStyles.Add(new(SizeType.AutoSize));
+        layout.Controls.Add(footer, 0, 4); layout.Controls.Add(status, 0, 5); layout.Controls.Add(saveStatus, 0, 6); layout.Controls.Add(ActivityPanel(), 0, 7); Controls.Add(layout);
         autosave.Tick += (_, _) => { autosave.Stop(); SaveDraft(); autosave.Stop(); };
         ruleRows.ListChanged += (_, e) => { if (e.PropertyDescriptor?.Name == nameof(RuleRow.Checked)) UpdateDecisionCount(); else Edited(1); };
         rulesGrid.EditingControlShowing += (_, e) =>
@@ -231,9 +232,11 @@ public sealed partial class PublisherForm : PublisherWindow
     private async Task Run(Func<Task> action)
     {
         if (busy) return; busy = true; content.Enabled = false; UseWaitCursor = true; Render(); status.Text = "Opération en cours…";
+        operationWatch.Restart(); operationProgress.Style = ProgressBarStyle.Marquee; activityTimer.Start(); Activity("Opération en cours…");
+        await Task.Yield();
         try { await action(); if (status.Text == "Opération en cours…") status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
         catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; if (!smokeTest) MessageBox.Show(this, ex.Message, "Publisher — étape à compléter", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
+        finally { activityTimer.Stop(); operationWatch.Stop(); operationProgress.Style = ProgressBarStyle.Continuous; Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : $"Opération terminée ({operationWatch.Elapsed:mm\\:ss})."); busy = false; content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
     }
     private async Task Advance()
     {
@@ -259,10 +262,10 @@ public sealed partial class PublisherForm : PublisherWindow
         using var client = ConnectForgejo(out var connection);
         try
         {
-            await client.TestConnection(GitSource.GameOrigin, cancellation.Token);
+            Activity("Vérification de la connexion Forgejo…"); await client.TestConnection(GitSource.GameOrigin, cancellation.Token);
             verifiedConnectionTarget = connection.CredentialTarget; UpdateConnectionStatus();
-            var releases = await client.Releases(cancellation.Token);
-            var references = await new GitSource(fields["repository"].Text).Refresh(cancellation.Token);
+            Activity("Chargement des publications Forgejo…"); var releases = await client.Releases(cancellation.Token);
+            Activity("Actualisation des références Git…"); var references = await new GitSource(fields["repository"].Text).Refresh(cancellation.Token);
             loading = true;
             try
             {
@@ -291,20 +294,21 @@ public sealed partial class PublisherForm : PublisherWindow
             if (releaseList.SelectedItem is not ForgejoRelease chosen || chosen.Fingerprint != selection.Release.Fingerprint) throw new PublisherException("Sélection sauvegardée absente ou modifiée : choisissez explicitement une publication actualisée.");
             using var client = ConnectForgejo(out var connection);
             if (connection != selection.Connection) throw new PublisherException("La connexion a changé. Actualisez les publications de cette cible.");
-            await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
-            refreshed = await source.Refresh(cancellation.Token);
+            Activity("Vérification de la connexion Forgejo…"); await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
+            Activity("Contrôle des références distantes…"); refreshed = await source.Refresh(cancellation.Token);
             baseline = BaselineChoices.Verify(refreshed, draft.Baseline);
             if (baselineList.SelectedItem is not BaselineSelection selectedBaseline || selectedBaseline != draft.Baseline) throw new PublisherException("Choisissez une référence originale dans la liste actualisée.");
             pins = await Task.Run(() => ReleaseBinding.Pin(source, refreshed, baseline, selection));
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
             draft.Release = selection with { Commit = pins.CandidateCommit };
         }
-        if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); await source.FetchLfs(pins, cancellation.Token); }
+        if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); Activity("Récupération des contenus LFS…"); await Task.Run(() => source.FetchLfs(pins, cancellation.Token)); }
         VerifyInputBinding(refreshed, pins);
+        Snapshot baselineSnapshot;
         if (ExperimentSelected)
         {
             if (!ExperimentActive) throw new PublisherException("Confirmez l'essai privé pour ces sources.");
-            await Task.Run(() => { source.Inspect(pins.BaselineCommit); source.Inspect(pins.CandidateCommit); });
+            baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline");
             qualificationStamp = null; repositoryProof = null;
         }
         else
@@ -312,13 +316,13 @@ public sealed partial class PublisherForm : PublisherWindow
             if (fields["proofMode"].Text != "external") await LoadRepositoryQualification(source, pins, refreshed);
             if (!File.Exists(fields["qualification"].Text)) throw new PublisherException("La qualification Steam de cette baseline est absente. Elle doit être disponible dans le dépôt ou importée depuis un justificatif contrôlé ; Git Builder n'est pas obligatoire.");
             var qualification = Json.Read<SteamQualification>(fields["qualification"].Text);
-            PublisherInputs.VerifyInventory(qualification, await Task.Run(() => source.Inspect(pins.BaselineCommit)));
+            baselineSnapshot = await InspectWithActivity(source, pins.BaselineCommit, "Baseline");
+            PublisherInputs.VerifyInventory(qualification, baselineSnapshot);
             qualificationStamp = QualificationStamp();
         }
         if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1 && ruleRows.All(r => r.Bound)) return;
-        var baselineSnapshot = await Task.Run(() => source.Inspect(pins.BaselineCommit));
-        var candidateSnapshot = await Task.Run(() => source.Inspect(pins.CandidateCommit));
-        ReconcileRules(baselineSnapshot, candidateSnapshot);
+        var candidateSnapshot = await InspectWithActivity(source, pins.CandidateCommit, "Version modifiée");
+        Activity("Comparaison des empreintes et reprise des décisions…"); ReconcileRules(baselineSnapshot, candidateSnapshot);
         var paths = Rules();
         loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; loading = false;
         draft.Pin(pins); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
@@ -353,7 +357,7 @@ public sealed partial class PublisherForm : PublisherWindow
         CheckQualificationUnchanged();
         SteamQualification? qualification = ExperimentActive ? null : Json.Read<SteamQualification>(fields["qualification"].Text);
         if (qualification != null) PublisherInputs.RequireQualification(qualification, !BaselineFromRepository);
-        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => ExperimentActive ? builder.AnalyzeExperimental(request, ExperimentReason) : preparedPair is { } pair ? builder.Analyze(request, pair.Baseline, pair.Candidate, pair.Qualification, pair.Provenance) : builder.Analyze(request)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
+        var request = Request(); var stamp = InputStamp(); analysis = await Task.Run(() => ExperimentActive ? builder.AnalyzeExperimental(request, ExperimentReason, Activity) : preparedPair is { } pair ? builder.Analyze(request, pair.Baseline, pair.Candidate, pair.Qualification, pair.Provenance, Activity) : builder.Analyze(request, Activity)); analysisStamp = stamp; reportRows.DataSource = analysis.Report.Differences;
         summary.Text = $"Version {analysis.Manifest.Version} — patch complet client/Solo\r\n{analysis.Manifest.Files.Count} fichiers, {analysis.Report.DownloadBytes:N0} octets\r\nBase Steam : {qualification?.BuildId ?? "NON VÉRIFIÉE — ESSAI PRIVÉ NON PUBLIABLE"}\r\nCandidat : {analysis.Candidate.Commit}\r\n" + (analysis.Report.Blockers.Count == 0 ? "Vérifications réussies. Vous pouvez préparer le paquet." : "À résoudre :\r\n" + string.Join("\r\n", analysis.Report.Blockers));
         if (analysis.Report.Blockers.Count == 0) draft.Verified();
     }
@@ -362,7 +366,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (!smokeTest) { CheckQualificationUnchanged(); await RecheckRelease(); }
         var current = analysis ?? throw new PublisherException("Lancez les vérifications avant de préparer le paquet.");
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
-        var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
+        Activity("Préparation et vérification du paquet…"); var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
         if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = ExperimentActive ? null : Json.FileHash(fields["qualification"].Text), experiment = package.Manifest.Experiment, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
         packageIsExperiment = package.Manifest.Experiment != null; packageRequiresSourceAdoption = package.Manifest.Schema != "star-seagulls.publisher-draft/1"; packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
         packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason); else if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte : format de provenance à adopter et tester avec Launcher/Web avant publication.");
@@ -403,6 +407,7 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion, mais Suivant doit permettre de se connecter.");
         await VerifySourcePreflight();
+        await VerifyActivityFeedback();
         await VerifyInitialRepositoryChoices();
         var routes = new List<string>(); hasStoredAccess = false; verifiedConnectionTarget = null;
         await QuickConnect(() => { routes.Add("credentials"); return Task.CompletedTask; }, () => { routes.Add("refresh"); return Task.CompletedTask; });
@@ -465,7 +470,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var choicesFixture = Path.Combine(Path.GetDirectoryName(session)!, "ui-source-choices.json");
         if (File.Exists(choicesFixture)) await VerifySourceChoices(choicesFixture);
         await VerifyExperimentalFixture(request);
-        VerifyLegacyContentRecovery(request);
+        await VerifyLegacyContentRecovery(request);
     }
     private async Task VerifyRepositoryFixture(string session)
     {

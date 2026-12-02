@@ -111,12 +111,12 @@ public sealed partial class PublisherForm
         }
         FrozenDirectorySource.PrivateStore(root, BaselineFromRepository ? "" : originalDirectory, CandidateFromRepository ? "" : candidateDirectory, NeedsRepository ? fields["repository"].Text : "");
         var remote = await CheckSelectedRepositorySources();
-        if (!smokeTest && remote.Source != null) await remote.Source.FetchLfsCommits(new[] { remote.Baseline, remote.Candidate }.Where(s => s != null).Select(s => s!), cancellation.Token);
-        var progress = new Progress<string>(message => status.Text = message);
+        if (!smokeTest && remote.Source != null) await Task.Run(() => remote.Source.FetchLfsCommits(new[] { remote.Baseline, remote.Candidate }.Where(s => s != null).Select(s => s!), cancellation.Token));
+        var progress = new ActivityProgress(Activity); Activity("Capture des sources locales…");
         IContentSource originalSource = BaselineFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(originalDirectory, root, true, progress, cancellation.Token));
         IContentSource candidateSource = CandidateFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(candidateDirectory, root, true, progress, cancellation.Token));
         var baselineId = remote.Baseline ?? ((FrozenDirectorySource)originalSource).Identity; var candidateId = remote.Candidate ?? ((FrozenDirectorySource)candidateSource).Identity;
-        var original = await Task.Run(() => originalSource.Inspect(baselineId)); var modified = await Task.Run(() => candidateSource.Inspect(candidateId));
+        var original = await InspectWithActivity(originalSource, baselineId, "Baseline"); var modified = await InspectWithActivity(candidateSource, candidateId, "Version modifiée");
         SteamQualification qualification;
         if (!BaselineFromRepository) qualification = localProof!;
         else

@@ -11,6 +11,7 @@ internal sealed class ForgejoSettingsForm : PublisherWindow
     private readonly TextBox token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, PlaceholderText = "Jeton de lecture du dépôt ; vide pour conserver le jeton mémorisé" };
     private readonly Label destination = new() { AutoSize = true, MaximumSize = new(700, 0) };
     private readonly Label result = new() { AutoSize = true, MaximumSize = new(700, 0) };
+    private readonly ProgressBar connectionProgress = new() { Dock = DockStyle.Bottom, Height = 20, Style = ProgressBarStyle.Marquee, Visible = false, AccessibleName = "Connexion Forgejo en cours" };
     private readonly string settingsPath;
     internal bool AccessForgotten { get; private set; }
     internal bool ConnectionVerified { get; private set; }
@@ -42,6 +43,7 @@ internal sealed class ForgejoSettingsForm : PublisherWindow
         connect.Click += async (_, _) =>
         {
             table.Enabled = false; ConnectionVerified = false; result.ForeColor = SystemColors.ControlText; result.Text = "Connexion en cours…";
+            connectionProgress.Visible = true; await Task.Yield();
             try
             {
                 var connection = Current(); var saved = WindowsCredentials.Read(connection.CredentialTarget); var remembered = saved == null ? null : ForgejoAuthorization.FromWindows(saved);
@@ -54,11 +56,11 @@ internal sealed class ForgejoSettingsForm : PublisherWindow
                 password.Clear(); token.Clear(); ConnectionVerified = true; AccessUpdated = true; result.ForeColor = Color.DarkGreen; result.Text = "✓ Connecté à " + identity.FullName + " — vérifié à " + DateTime.Now.ToString("HH:mm:ss"); connect.Text = "Vérifier la connexion";
             }
             catch (Exception ex) { result.ForeColor = Color.Firebrick; result.Text = ex is PublisherException ? ex.Message : "Connexion impossible. Vérifiez l'adresse et les informations saisies."; }
-            finally { if (!IsDisposed) table.Enabled = true; }
+            finally { if (!IsDisposed) { table.Enabled = true; connectionProgress.Visible = false; } }
         };
         forget.Click += (_, _) => { try { WindowsCredentials.Forget(Current().CredentialTarget); AccessForgotten = true; ConnectionVerified = false; password.Clear(); token.Clear(); result.ForeColor = SystemColors.ControlText; result.Text = "Accès oublié pour ce dépôt."; } catch (PublisherException ex) { result.Text = ex.Message; } };
         close.Click += (_, _) => Close(); buttons.Controls.AddRange([connect, forget, close]); Span(buttons); Span(result);
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; scroll.Controls.Add(table); Controls.Add(scroll); AcceptButton = connect; CancelButton = close;
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; scroll.Controls.Add(table); Controls.Add(scroll); Controls.Add(connectionProgress); AcceptButton = connect; CancelButton = close;
         var originParts = new Uri(GitSource.GameOrigin).AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         owner.Text = originParts[^2]; repository.Text = originParts[^1].Replace(".git", "", StringComparison.Ordinal);
         if (File.Exists(settingsPath))

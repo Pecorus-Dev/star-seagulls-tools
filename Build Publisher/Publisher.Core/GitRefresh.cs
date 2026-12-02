@@ -20,11 +20,11 @@ public sealed partial class GitSource
     // Expected origin is injectable for isolated fixture repositories; the UI always uses the documented game origin.
     public async Task<RefreshedSources> Refresh(CancellationToken ct = default, string expectedOrigin = GameOrigin)
     {
-        if (Origin != expectedOrigin) throw new PublisherException("Le clone ne correspond pas au dépôt Forgejo attendu.");
+        if (await Task.Run(() => Origin, ct).ConfigureAwait(false) != expectedOrigin) throw new PublisherException("Le clone ne correspond pas au dépôt Forgejo attendu.");
         // Only remote-tracking refs and a Publisher tag namespace change. No checkout, pull, prune or local branch rewrite.
         var sshSetting = ExternalTools.GitSshSetting;
-        await RunAsync(ct, "-c", sshSetting, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/publisher/tags/*");
-        var advertised = Encoding.UTF8.GetString(await RunAsync(ct, "-c", sshSetting, "ls-remote", "--refs", "--heads", "--tags", "origin"));
+        await RunAsync(ct, "-c", sshSetting, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/publisher/tags/*").ConfigureAwait(false);
+        var advertised = Encoding.UTF8.GetString(await RunAsync(ct, "-c", sshSetting, "ls-remote", "--refs", "--heads", "--tags", "origin").ConfigureAwait(false));
         var candidates = new List<RemoteCandidate>();
         foreach (var line in advertised.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {

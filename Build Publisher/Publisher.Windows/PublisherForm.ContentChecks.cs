@@ -8,7 +8,7 @@ public sealed partial class PublisherForm
         var saved = Rules();
         var hash = new string('a', 64); var other = new string('b', 64);
         SetRules([new("data/a.pak", "review", "", hash, other, true), new("cloud/server.xml", "review", "", null, other, true), new("data/old.lua", "review", "", hash, null, true), new("accounts/private.db", "exclude", "Protégé", null, other, true)]);
-        Check(changeColumn is { Visible: false } && !changeFilter.Visible, "Les changements doivent être avancés et masqués initialement.");
+        Check(rulesGrid.Columns.Count == 4 && rulesGrid.Columns[1].Width > rulesGrid.Columns[2].Width && rulesGrid.Columns[1].Width >= rulesGrid.Columns[3].Width, "Le fichier doit avoir la priorité de largeur, même avec la lecture agrandie.");
         Check(rulesGrid.Columns[2].ReadOnly && rulesGrid.Columns[2] is DataGridViewTextBoxColumn, "La décision doit être un état lisible.");
         Check(decisionActions.All(b => !b.Enabled), "Aucune action sans case cochée.");
         var first = ruleRows[0]; draft.ContentReady(); draft.VersionReady(); draft.Verified();
@@ -19,11 +19,11 @@ public sealed partial class PublisherForm
         pathFilter.Text = "cloud/";
         Check(!first.Checked && !ruleRows.Any(r => r.Checked) && decisionActions.All(b => !b.Enabled), "Le filtrage doit décocher les lignes masquées.");
         pathFilter.Text = "data/"; Check(visibleRules.Count == 2, "Filtre de dossier incorrect.");
-        changeFilter.SelectedIndex = 3; Check(visibleRules.Count == 1 && visibleRules[0].Path == "data/old.lua", "Filtres combinés incorrects.");
+        pathFilter.Text = "data/old.lua"; Check(visibleRules.Count == 1, "Filtre de fichier incorrect.");
         ToggleVisibleChecked(); Check(checkAllContent.CheckState == CheckState.Checked, "L'en-tête doit cocher les résultats affichés.");
         DecideSelection("exclude").GetAwaiter().GetResult();
         Check(ruleRows.Single(r => r.Path == "data/old.lua").Usage == "exclude" && first.Usage == "review" && !draft.ReportVerified, "L'action doit modifier uniquement les cases cochées et invalider le rapport.");
-        pathFilter.Clear(); changeFilter.SelectedIndex = 0; decisionFilter.SelectedIndex = 1;
+        pathFilter.Clear(); decisionFilter.SelectedIndex = 1;
         Check(visibleRules.Count == 2, "Filtre à examiner incorrect."); SetVisibleChecked(true); DecideSelection("shared").GetAwaiter().GetResult();
         Check(visibleRules.Count == 0 && ruleRows.Count(r => r.Usage == "shared") == 2, "Action groupée / actualisation de filtre incorrecte.");
         decisionFilter.SelectedIndex = 0; ToggleVisibleChecked();
@@ -38,14 +38,15 @@ public sealed partial class PublisherForm
         Check(contentSourceWarning.Visible && !ruleRows[0].Checked && !checkAllContent.Enabled && ruleRows[0].Change == "—", "Sources non vérifiées : avertissement global et sélection bloquée.");
         SetRules(bound); PerformLayout(); PositionContentHeader();
         Check(checkAllContent.Width > 0 && checkAllContent.Bounds.IntersectsWith(rulesGrid.GetCellDisplayRectangle(0, -1, true)), "La case globale doit être placée dans l'en-tête.");
-        Check(!string.IsNullOrWhiteSpace(decisionFilter.Text) && !string.IsNullOrWhiteSpace(changeFilter.Text), "Les filtres doivent montrer leur choix courant.");
+        Check(!string.IsNullOrWhiteSpace(decisionFilter.Text), "Les filtres doivent montrer leur choix courant.");
         Check(ruleGridError == null, "Erreur d'affichage du tableau : " + ruleGridError);
         using (var picture = new Bitmap(Width, Height)) { DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "content-checkboxes.png")); }
         SetRules(saved); ApplyDecision(ruleRows, "shared"); RefreshRuleFilter();
     }
-    private void VerifyLegacyContentRecovery(BuildRequest request)
+    private async Task VerifyLegacyContentRecovery(BuildRequest request)
     {
         void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
+        async Task Click(Button button) { button.PerformClick(); while (busy) await Task.Delay(10); }
         LoadRequest(request); var source = new GitSource(request.Repository);
         var pins = new PinnedSources(request.Repository, source.Resolve(request.BaselineRef), source.Resolve(request.CandidateRef), DateTimeOffset.UtcNow);
         draft.Pin(pins); draft.Go(1); SaveDraft();
@@ -56,19 +57,19 @@ public sealed partial class PublisherForm
         // Also recover an already-open legacy screen without restarting the application.
         draft.Pin(pins); draft.Go(1); Render();
         Check(recoverContentSources is { Visible: true, Enabled: true }, "Une action de récupération doit accompagner le blocage.");
-        recoverContentSources!.PerformClick();
+        await Click(recoverContentSources!);
         Check(draft.Step == 0 && sourceStage == 1 && draft.Sources == null && !busy, "Le bouton de récupération doit être réellement opérationnel.");
         ReconcileRules(source.Inspect(pins.BaselineCommit), source.Inspect(pins.CandidateCommit)); draft.Pin(pins); draft.Go(1); Render(); PerformLayout();
-        Check(checkAllContent.Enabled && checkDisplayedContent is { Enabled: true } && ruleRows.Where(r => !r.Protected).All(r => r.Bound), "La vérification effective doit rétablir les cases et la sélection.");
-        checkDisplayedContent!.PerformClick();
+        Check(checkAllContent.Enabled && ruleRows.Where(r => !r.Protected).All(r => r.Bound), "La vérification effective doit rétablir les cases et la sélection.");
+        checkAllContent.AccessibilityObject.DoDefaultAction();
         Check(ruleRows.Count(r => r.Checked) > 0 && decisionActions[0].Enabled && !busy, "Le bouton Cocher les résultats doit fonctionner via son événement réel.");
-        decisionActions[0].PerformClick();
+        await Click(decisionActions[0]);
         Check(ruleRows.Where(r => !r.Protected).All(r => r.Usage == "shared") && !ruleRows.Any(r => r.Checked) && !busy, "Le bouton Inclure doit fonctionner via son événement réel.");
         checkAllContent.AccessibilityObject.DoDefaultAction();
         Check(ruleRows.Count(r => r.Checked) > 0, "La case d'en-tête doit fonctionner via son action accessible.");
-        decisionActions[1].PerformClick();
+        await Click(decisionActions[1]);
         Check(ruleRows.Where(r => !r.Protected).All(r => r.Usage == "exclude"), "Le bouton Exclure doit fonctionner via son événement réel.");
-        checkDisplayedContent.PerformClick(); decisionActions[2].PerformClick();
+        checkAllContent.AccessibilityObject.DoDefaultAction(); await Click(decisionActions[2]);
         Check(ruleRows.Where(r => !r.Protected).All(r => r.Usage == "review") && ruleRows.Where(r => r.Protected).All(r => !r.Checked && r.Usage == "exclude"), "Le bouton Remettre à examiner doit préserver les exclusions protégées.");
         var bar = contentActionBar!; var tableLocation = rulesGrid.PointToScreen(Point.Empty); var actionsLocation = bar.PointToScreen(Point.Empty);
         Check(actionsLocation.Y + bar.Height <= tableLocation.Y && decisionActions[0].Left < decisionActions[1].Left && decisionActions[1].Left < decisionActions[2].Left, "Les actions doivent être ordonnées et placées directement au-dessus du tableau.");
