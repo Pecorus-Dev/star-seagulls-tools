@@ -430,7 +430,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     internal async Task VerifyFixtureSession(string session)
     {
-        if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion, mais Suivant doit permettre de se connecter.");
+        if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant validation du dépôt.");
         await ForgejoConnectionEditor.VerifyFixture(this, store.Directory);
         await VerifySourcePreflight();
         await VerifyActivityFeedback();

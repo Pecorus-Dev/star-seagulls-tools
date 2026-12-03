@@ -29,13 +29,11 @@ public sealed partial class PublisherForm
     {
         var section = Vertical(); section.AutoSizeMode = AutoSizeMode.GrowAndShrink; repositorySection = section;
         var access = new FlowLayoutPanel { AutoSize = true }; access.Controls.Add(connectionStatus);
-        quickConnection.Text = "Connexion Forgejo…";
-        quickConnection.Click += async (_, _) => await Run(ConfigureForgejo, "Connexion Forgejo");
         var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(1110, 0); repositoryPanel.Width = 1170;
         section.Controls.Add(repositoryPanel);
-        var actions = connectionEditor.RepositoryActions;
-        validateRepository = AddButton(actions, "Valider le dépôt", ValidateGameRepository);
-        actions.Controls.Add(quickConnection); section.Controls.Add(access);
+        validateRepository = new Button { Text = "Valider", AutoSize = true, AccessibleName = "Valider le dépôt du jeu" };
+        validateRepository.Click += async (_, _) => await Run(ValidateGameRepository, "Validation du dépôt et chargement des versions");
+        connectionEditor.PlaceRepositoryValidation(validateRepository); section.Controls.Add(access);
         connectionEditor.RefreshRequested = InitializeRepositorySelection; connectionEditor.CompactRepository();
         body.Controls.Add(section);
     }

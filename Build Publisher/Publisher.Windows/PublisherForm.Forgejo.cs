@@ -7,7 +7,6 @@ public sealed partial class PublisherForm
     private readonly LinkLabel connectionSettingsLink = new() { Text = "Configurer…", AutoSize = true, Padding = new(0, 3, 0, 3), AccessibleName = "Ouvrir les paramètres de connexion Forgejo" };
     private string? verifiedConnectionTarget;
     private bool hasStoredAccess;
-    private readonly Button quickConnection = new() { Text = "Se connecter à Forgejo", AutoSize = true, AccessibleName = "Connexion rapide Forgejo" };
     private Button? refreshPublications;
     private bool RepositoryChoicesAvailable => refreshed != null && verifiedConnectionTarget != null;
     private async Task<bool> EnsureInitialRepositoryChoices(Func<Task>? connect = null)
@@ -49,8 +48,6 @@ public sealed partial class PublisherForm
         var available = RepositoryChoicesAvailable;
         releaseList.Enabled = !busy && CandidateFromRepository && available && releaseList.Items.Count > 0;
         baselineList.Enabled = !busy && BaselineFromRepository && available && baselineList.Items.Count > 0;
-        quickConnection.Enabled = !busy && NeedsRepository && !ConnectionLocked;
-        quickConnection.Text = "Connexion Forgejo…";
         if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
     }
     private readonly SourceList releaseList = new() { AccessibleName = "Publication Forgejo du jeu" };

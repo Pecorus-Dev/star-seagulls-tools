@@ -3,7 +3,7 @@
 ## Parcours guidé
 
 1. **Origine des sources** : deux groupes de boutons visibles, Forgejo ou Dossier local, indépendants pour la baseline et la version modifiée.
-2. **Sélection des sources** : si Forgejo est nécessaire, connexion en arrière-plan ou fenêtre d’identifiants si nécessaire ; choix du dépôt avant les versions. **Valider le dépôt** vérifie son identité puis charge baselines et publications. Les listes de versions restent grisées jusque-là. **Mémoriser ce dépôt par défaut** permet sa validation et son chargement automatiques lors des préparations suivantes. Les tags et publications ne sont jamais sélectionnés arbitrairement.
+2. **Sélection des sources** : si Forgejo est nécessaire, connexion en arrière-plan ou fenêtre d’identifiants si nécessaire ; choix du dépôt avant les versions. **Valider** vérifie son identité puis charge baselines et publications. Les listes de versions restent grisées jusque-là. **Mémoriser ce dépôt par défaut** permet sa validation et son chargement automatiques lors des préparations suivantes. Les tags et publications ne sont jamais sélectionnés arbitrairement.
 3. **Contenu du patch** : examiner les différences, inclure ou exclure les fichiers du patch complet client et serveur local, avec exclusions protégées.
 4. **Version et notes** : version du paquet, notes préremplies si la version vient de Forgejo, historique précédent.
 5. **Vérifier et préparer** : contrôler puis créer le paquet complet nécessaire à une installation ou un saut de versions.

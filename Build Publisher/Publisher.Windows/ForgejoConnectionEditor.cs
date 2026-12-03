@@ -104,6 +104,13 @@ internal sealed class ForgejoConnectionEditor : UserControl
         Disposed += (_, _) => { persistentLoginWindow?.Dispose(); owner.Dispose(); if (!loginPanel.IsDisposed) loginPanel.Dispose(); };
     }
     internal Func<Task>? RefreshRequested { get; set; }
+    internal void PlaceRepositoryValidation(Button button)
+    {
+        var table = (TableLayoutPanel)RepositoryPanel.Controls[0];
+        table.ColumnCount = 3; table.ColumnStyles.Add(new(SizeType.AutoSize));
+        table.Controls.Add(button, 2, table.GetRow(repositories)); button.Anchor = AnchorStyles.Left;
+        table.SetColumnSpan(RepositoryActions, 3); table.SetColumnSpan(result, 3);
+    }
     internal void CompactRepository()
     {
         result.Visible = false;

@@ -100,7 +100,7 @@ public sealed partial class PublisherForm
             }
             if (!baselineModeChoice.Text.Contains(localBaseline ? "Dossier local" : "Dépôt Forgejo") || !candidateModeChoice.Text.Contains(localCandidate ? "Dossier local" : "Dépôt Forgejo")) throw new Exception("Les modes sélectionnés doivent être lisibles : " + version);
             if (releaseList.Enabled == localCandidate || baselineList.Enabled == localBaseline || !next.Enabled) throw new Exception("Activation incorrecte des choix indépendants : " + version);
-            if (localBaseline && localCandidate && quickConnection.Enabled) throw new Exception("Un parcours entièrement local ne doit pas nécessiter de connexion.");
+            if (localBaseline && localCandidate && repositorySection.Visible) throw new Exception("Un parcours entièrement local ne doit pas nécessiter de connexion.");
             PerformLayout(); using (var picture = new Bitmap(Width, Height)) { DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, version + ".sources.png")); }
             await Advance(); Render();
             if (draft.Step != 1 || (preparedPair != null) != (localBaseline || localCandidate)) throw new Exception("Les sources sélectionnées ne sont pas figées correctement : " + version);
