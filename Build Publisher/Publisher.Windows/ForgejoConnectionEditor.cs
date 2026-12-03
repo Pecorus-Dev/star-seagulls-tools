@@ -77,14 +77,16 @@ internal sealed class ForgejoConnectionEditor : UserControl
             finally { loginBusy = false; loginPanel.Enabled = true; loginProgress.Visible = false; }
         }; Span(login, connect); Span(login, loginResult); Span(login, loginProgress);
         var selection = Group("Dépôt cible"); RepositoryPanel = selection.Parent!;
-        selection.ColumnStyles[0] = new(SizeType.Percent, 100); selection.ColumnStyles[1] = new(SizeType.AutoSize);
+        selection.ColumnCount = 3; selection.ColumnStyles.Clear();
+        selection.ColumnStyles.Add(new(SizeType.AutoSize)); selection.ColumnStyles.Add(new(SizeType.Percent, 100)); selection.ColumnStyles.Add(new(SizeType.AutoSize));
         var targetLine = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
         repositories.Dock = DockStyle.None; repositories.Width = 650;
-        targetLine.Controls.AddRange([repositories, remember]); selection.Controls.Add(targetLine, 0, 0); selection.SetColumnSpan(targetLine, 2);
+        targetLine.Controls.AddRange([repositories, remember]); targetLine.Anchor = AnchorStyles.Left; selection.Controls.Add(targetLine, 1, 0);
         targetLine.Layout += (_, _) => remember.Margin = new(6, Math.Max(3, (repositories.Height - remember.Height) / 2 + repositories.Margin.Top), 3, 3);
         var refresh = new Button { Text = "Changer de cible", AutoSize = true, AccessibleName = "Changer et déverrouiller le dépôt cible" };
         refresh.Click += async (_, _) => await run(RefreshRequested ?? RefreshRepositories, "Actualisation des dépôts Forgejo");
-        RepositoryActions.Controls.Add(refresh); selection.Controls.Add(RepositoryActions, 0, 1); selection.Controls.Add(result, 0, 2); selection.SetColumnSpan(result, 2);
+        RepositoryActions.Margin = Padding.Empty; RepositoryActions.Anchor = AnchorStyles.Left;
+        RepositoryActions.Controls.Add(refresh); selection.Controls.Add(RepositoryActions, 0, 0); selection.Controls.Add(result, 0, 1); selection.SetColumnSpan(result, 3);
         selection.SizeChanged += (_, _) => result.MaximumSize = new(Math.Max(100, selection.ClientSize.Width - 12), 0);
         foreach (var box in new[] { server, user, password, token }) box.TextChanged += (_, _) => InvalidateSelection(true);
         server.TextChanged += (_, _) => { if (!filling) preferredRepository = null; };
@@ -113,7 +115,13 @@ internal sealed class ForgejoConnectionEditor : UserControl
     internal void PlaceRepositoryValidation(Button button)
     {
         var table = (TableLayoutPanel)RepositoryPanel.Controls[0];
-        table.Controls.Add(button, 1, 1); button.Anchor = AnchorStyles.Right;
+        table.Controls.Add(button, 2, 0); button.Anchor = AnchorStyles.Right;
+    }
+    internal bool RepositoryControlsShareRow(Button validate)
+    {
+        int Center(Control control) => control.PointToScreen(new(0, control.Height / 2)).Y;
+        var refresh = RepositoryActions.Controls[0];
+        return Math.Abs(Center(refresh) - Center(repositories)) <= 2 && Math.Abs(Center(validate) - Center(repositories)) <= 2 && Math.Abs(Center(remember) - Center(repositories)) <= 2;
     }
     internal void LockRepositoryChoice(bool locked)
     {

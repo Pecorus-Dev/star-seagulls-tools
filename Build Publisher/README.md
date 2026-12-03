@@ -132,7 +132,7 @@ L'aide complémentaire du parcours est accessible par les repères « ? » immé
 
 Les cellules de sélection ne passent plus par l'édition native du tableau : chaque clic gauche dans la première colonne bascule exactement une fois le fichier modifiable, et Espace conserve cette action au clavier. Les fichiers protégés restent exclus. Les tests simulent les messages souris Windows avant et après changement de focus ; le texte du motif est synchronisé avant tout rafraîchissement pour préserver la sauvegarde automatique.
 
-Le bloc **Dépôt cible** présente la liste et **Mémoriser** sur la première ligne, **Changer de cible** en bas à gauche et **Valider** en bas à droite. Après validation, la liste, la mémorisation et Valider sont grisés. **Changer de cible** déverrouille le choix et relit les dépôts ; cette action attend la validation explicite de la nouvelle cible, qui charge aussi ses versions. La validation automatique du défaut reste réservée au chargement initial.
+Le bloc **Dépôt cible** regroupe sur une seule ligne **Changer de cible**, la liste du dépôt, **Mémoriser** et **Valider**, avec un alignement vertical commun. Après validation, le choix reste verrouillé ; seul Changer de cible permet de le modifier. Actualiser conserve la cible et ne rafraîchit que ses versions.
 
 L’état Forgejo reste affiché dans la barre des menus : connecté en vert, déconnecté en rouge. Le bloc Détails des références est retiré ; le nombre de baselines figure à gauche de Baseline et son aide à droite. Les erreurs bloquantes restent affichées et journalisées.
 

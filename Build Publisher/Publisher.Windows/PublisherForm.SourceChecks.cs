@@ -50,6 +50,7 @@ public sealed partial class PublisherForm
         Check(CanReplaceReleaseNotes("identiques", null, "identiques") && CanReplaceReleaseNotes("ligne 1\r\nligne 2", null, "ligne 1\nligne 2") && CanReplaceReleaseNotes("anciennes", "anciennes", "nouvelles") && !CanReplaceReleaseNotes("personnalisées", "anciennes", "nouvelles"),
             "Seules des notes différentes doivent demander un arbitrage ; les notes identiques ou préremplies ne doivent pas déclencher de fausse alerte.");
         var actions = connectionEditor.RepositoryActions;
+        Check(connectionEditor.RepositoryControlsShareRow(validateRepository), "Changer de cible, dépôt, Mémoriser et Valider doivent être alignés sur une seule ligne.");
         var lowestAction = actions.Controls.Cast<Control>().Max(c => c.Bottom + c.Margin.Bottom);
         var group = connectionEditor.RepositoryPanel;
         Check(group.Height <= group.Controls[0].Bottom + group.Padding.Bottom + group.Font.Height,

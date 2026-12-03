@@ -77,7 +77,7 @@ Ce volet reste fermé par défaut. Dans le parcours Forgejo normal, aucun de ces
 
 Un champ vide avant vérification ne signifie pas qu'il faut le saisir manuellement. Si une preuve obligatoire manque, le contrôle bloque la suite et l'indique.
 
-Le bloc **Dépôt cible** présente la liste et **Mémoriser** sur la première ligne, **Changer de cible** en bas à gauche et **Valider** en bas à droite. Après validation, la liste, la mémorisation et Valider sont grisés. **Changer de cible** déverrouille le choix et relit les dépôts ; cette action attend la validation explicite de la nouvelle cible, qui charge aussi ses versions. La validation automatique du défaut reste réservée au chargement initial.
+Le bloc **Dépôt cible** regroupe sur une seule ligne **Changer de cible**, la liste du dépôt, **Mémoriser** et **Valider**, avec un alignement vertical commun. Après validation, le choix reste verrouillé ; seul Changer de cible permet de le modifier. Actualiser conserve la cible et ne rafraîchit que ses versions.
 
 L’état Forgejo reste affiché dans la barre des menus : connecté en vert, déconnecté en rouge. Le bloc Détails des références est retiré ; le nombre de baselines figure à gauche de Baseline et son aide à droite. Les erreurs bloquantes restent affichées et journalisées.
 
