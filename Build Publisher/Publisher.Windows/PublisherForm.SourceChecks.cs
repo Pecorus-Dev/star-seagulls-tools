@@ -5,6 +5,13 @@ public sealed partial class PublisherForm
     private async Task VerifySourcePreflight()
     {
         void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
+        verifiedConnectionTarget = "fixture"; forgejoUnavailable = false; UpdateConnectionStatus();
+        Check(connectionStatus.Owner == settingsMenu && connectionStatus.Text == "Forgejo connecté" && connectionStatus.ForeColor == Color.DarkGreen,
+            "L'état connecté doit rester dans la barre des menus, en vert.");
+        forgejoUnavailable = true; UpdateConnectionStatus();
+        Check(connectionStatus.Text == "Forgejo déconnecté" && connectionStatus.ForeColor == Color.Firebrick,
+            "Une connexion en erreur doit être affichée en rouge.");
+        verifiedConnectionTarget = null; forgejoUnavailable = false; UpdateConnectionStatus();
         void Capture(string name) { Render(); PerformLayout(); using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, name + ".png")); }
         sourceStage = 0; originsAccepted = false; Render();
         Check(WorkflowStep == 0 && !ConnectionLocked && pages[0].Visible && !pages[2].Visible, "L'origine doit être séparée des listes et des chemins."); Capture("workflow-origins");

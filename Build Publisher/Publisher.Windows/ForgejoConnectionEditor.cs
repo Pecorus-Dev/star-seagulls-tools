@@ -78,7 +78,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
         var selection = Group("Dépôt cible"); RepositoryPanel = selection.Parent!;
         selection.ColumnStyles[0] = new(SizeType.Percent, 100); selection.ColumnStyles[1] = new(SizeType.AutoSize);
         selection.RowCount = 1; selection.Controls.Add(repositories, 0, 0); selection.Controls.Add(remember, 1, 0); remember.Anchor = AnchorStyles.Left;
-        var refresh = new Button { Text = "Actualiser", AutoSize = true, AccessibleName = "Actualiser et déverrouiller le dépôt cible" };
+        var refresh = new Button { Text = "Changer de cible", AutoSize = true, AccessibleName = "Changer et déverrouiller le dépôt cible" };
         refresh.Click += async (_, _) => await run(RefreshRequested ?? RefreshRepositories, "Actualisation des dépôts Forgejo");
         RepositoryActions.Controls.Add(refresh); selection.Controls.Add(RepositoryActions, 0, 1); selection.Controls.Add(result, 0, 2); selection.SetColumnSpan(result, 2);
         selection.SizeChanged += (_, _) => result.MaximumSize = new(Math.Max(100, selection.ClientSize.Width - 12), 0);

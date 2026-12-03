@@ -55,7 +55,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new(16) };
         foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
         var parameters = new ToolStripMenuItem("⚙ &Paramètres ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5), ToolTipText = "Ouvrir les réglages de l'application" }; var connections = new ToolStripMenuItem("&Connexions");
-        settingsMenu.Items.Add(parameters);
+        settingsMenu.Items.Add(parameters); settingsMenu.Items.Add(connectionStatus);
         cacheSettingsItem.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cacheSettingsItem);
         var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
         forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
@@ -95,7 +95,7 @@ public sealed partial class PublisherForm : PublisherWindow
         FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); connectionEditor.Dispose(); profileLease?.Dispose(); foreach (var field in fields.Values.Where(f => f.Parent == null)) field.Dispose(); };
         saveStatus.Visible = false;
         saveStatus.TextChanged += (_, _) => saveStatus.Visible = saveStatus.Text.StartsWith("Sauvegarde impossible", StringComparison.Ordinal);
-        status.TextChanged += (_, _) => status.Visible = status.Text.Length > 0 && status.Text != "Opération en cours…" && !status.Text.StartsWith("Opération terminée", StringComparison.Ordinal);
+        status.TextChanged += (_, _) => UpdateStatusVisibility();
         Defaults(); UpdateConnectionStatus(); UpdateBaselineDetails(); Render();
     }
     private static TextBox ReadOnlyBox() => new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = true };
@@ -223,8 +223,9 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private void Render()
     {
-        settingsMenu.Enabled = !busy;
-        settingsMenu.Items[0].Enabled = welcome == null;
+        settingsMenu.Enabled = true;
+        foreach (ToolStripItem item in settingsMenu.Items) if (item != connectionStatus) item.Enabled = !busy;
+        settingsMenu.Items[0].Enabled = !busy && welcome == null;
         footer.Enabled = !busy && welcome == null;
         var current = viewingSavedPackage ? 6 : WorkflowStep;
         var visibleSteps = Enumerable.Range(0, 7).Where(i => i != 1).ToArray();
@@ -245,6 +246,7 @@ public sealed partial class PublisherForm : PublisherWindow
         RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage(); RenderExperiment();
         prepareAction.Enabled = !busy && draft.Step == 3 && draft.ReportVerified;
         UpdateDecisionCount(); UpdateSourceMetadata();
+        UpdateStatusVisibility();
         if (WorkflowStep == 2 && NeedsRepository && !RepositoryChoicesAvailable) next.Enabled = false;
     }
     private async Task Run(Func<Task> action, string? operation = null)
@@ -283,10 +285,11 @@ public sealed partial class PublisherForm : PublisherWindow
         using var client = ConnectForgejo(out var connection);
         try
         {
-            Activity("Vérification de la connexion Forgejo…"); await client.TestConnection(GitSource.GameOrigin, cancellation.Token);
-            verifiedConnectionTarget = connection.CredentialTarget; UpdateConnectionStatus();
-            Activity("Chargement des publications Forgejo…"); var releases = await client.Releases(cancellation.Token);
-            Activity("Actualisation des références Git…"); var references = await new GitSource(fields["repository"].Text).Refresh(cancellation.Token);
+            if (choicesRepositoryTarget != connection) throw new PublisherException("Validez le dépôt cible avant d'actualiser ses versions.");
+            Activity("Actualisation des publications et baselines de la cible…");
+            var lists = await LoadReferenceLists(client, () => new GitSource(fields["repository"].Text).Refresh(cancellation.Token), cancellation.Token);
+            var releases = lists.Releases; var references = lists.References;
+            verifiedConnectionTarget = connection.CredentialTarget; forgejoUnavailable = false; UpdateConnectionStatus();
             loading = true;
             try
             {
@@ -300,7 +303,7 @@ public sealed partial class PublisherForm : PublisherWindow
             sourceSummary.Text = "Références Forgejo actualisées.\r\n" +
                 (releaseList.SelectedItem == null ? "Choisissez explicitement une publication. La sélection sauvegardée éventuelle reste consultable ; une publication absente ou modifiée n'est pas revalidée." : "Sélection conservée. Vérifiez les sources pour continuer.");
         }
-        catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); sourceSummary.Text = "Actualisation échouée : travail conservé, sources non vérifiées. Recommencez après avoir rétabli l'accès."; throw; }
+        catch { refreshed = null; verifiedConnectionTarget = null; forgejoUnavailable = true; UpdateConnectionStatus(); sourceSummary.Text = "Actualisation échouée : travail conservé, sources non vérifiées. Recommencez après avoir rétabli l'accès."; throw; }
     }
     private async Task ValidateSources()
     {
@@ -433,6 +436,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant validation du dépôt.");
         await ForgejoConnectionEditor.VerifyFixture(this, store.Directory);
         await VerifySourcePreflight();
+        await VerifyReferenceRefresh();
         await VerifyActivityFeedback();
         await VerifyInitialRepositoryChoices();
         var routes = new List<string>(); hasStoredAccess = false; verifiedConnectionTarget = null;
@@ -443,7 +447,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (!routes.SequenceEqual(new[] { "refresh" })) throw new Exception("La connexion mémorisée doit actualiser directement.");
         hasStoredAccess = false;
         InterfaceScaleChecks.Run(this, store.Directory);
-        if (baselineList.Bottom > baselineDetails.Top || releaseList.Bottom > releasePreview.Top) throw new Exception($"Sélecteurs superposés : baseline {baselineList.Bottom}/{baselineDetails.Top}, publication {releaseList.Bottom}/{releasePreview.Top}.");
+        if (baselineDetails.Parent != null || inputState.Parent != null || sourceSummary.Parent != null || releaseList.Bottom > releasePreview.Top) throw new Exception("Les détails des références doivent rester hors de la page ; les champs ne doivent pas se superposer.");
         ready = true; VerifyForgejoControls(); WindowsCredentialChecks.Run(); FailureDiagnostics.Verify(store.Directory); var request = Json.Read<BuildRequest>(session); LoadRequest(request); var q = Json.Read<SteamQualification>(request.QualificationFile);
         // In-memory source receipts only in this smoke test. Fetch and Steam parsing have separate isolated tests.
         var fixtureSource = new GitSource(request.Repository); var baselineCommit = fixtureSource.Resolve(request.BaselineRef); var candidateCommit = fixtureSource.Resolve(request.CandidateRef);

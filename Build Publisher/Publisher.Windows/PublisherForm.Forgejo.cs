@@ -3,7 +3,8 @@ namespace StarSeagulls.Publisher.Windows;
 public sealed partial class PublisherForm
 {
     private readonly ToolStripMenuItem forgejoSettingsItem = new("&Forgejo…");
-    private readonly Label connectionStatus = new() { AutoSize = true, Padding = new(0, 3, 8, 3) };
+    private readonly ToolStripLabel connectionStatus = new() { Margin = new(12, 0, 0, 0), Text = "Forgejo déconnecté", ForeColor = Color.Firebrick };
+    private bool forgejoUnavailable;
     private readonly LinkLabel connectionSettingsLink = new() { Text = "Configurer…", AutoSize = true, Padding = new(0, 3, 0, 3), AccessibleName = "Ouvrir les paramètres de connexion Forgejo" };
     private string? verifiedConnectionTarget;
     private bool hasStoredAccess;
@@ -48,7 +49,7 @@ public sealed partial class PublisherForm
         var available = RepositoryChoicesAvailable;
         releaseList.Enabled = !busy && CandidateFromRepository && available && releaseList.Items.Count > 0;
         baselineList.Enabled = !busy && BaselineFromRepository && available && baselineList.Items.Count > 0;
-        if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
+        if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && !ConnectionLocked && repositoryChoiceLocked;
     }
     private readonly SourceList releaseList = new() { AccessibleName = "Publication Forgejo du jeu" };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
@@ -57,30 +58,17 @@ public sealed partial class PublisherForm
     private async Task ConfigureForgejo()
     {
         if (ConnectionLocked) throw new PublisherException("Revenez à la sélection des sources pour modifier les paramètres Forgejo.");
-        if (repositoryChoiceLocked) throw new PublisherException("Cliquez sur Actualiser dans Dépôt cible pour déverrouiller ce choix avant de modifier la connexion.");
+        if (repositoryChoiceLocked) throw new PublisherException("Cliquez sur Changer de cible dans Dépôt cible pour déverrouiller ce choix avant de modifier la connexion.");
         if (!connectionEditor.ShowLogin(this)) return;
         if (connectionEditor.CanAutoValidate) await ValidateGameRepository();
         else status.Text = "Connexion réussie. Choisissez le dépôt du jeu puis validez-le.";
     }
     private void UpdateConnectionStatus()
     {
-        if (sessionConnection != null && sessionAuthorization != null)
-        { hasStoredAccess = true; connectionStatus.Text = verifiedConnectionTarget == sessionConnection.CredentialTarget ? "Forgejo connecté" : "Accès disponible pour cette session"; connectionStatus.ForeColor = verifiedConnectionTarget != null ? Color.DarkGreen : SystemColors.ControlText; return; }
-        hasStoredAccess = false;
-        connectionStatus.Text = "Connexion à configurer"; connectionStatus.ForeColor = SystemColors.ControlText; connectionSettingsLink.Text = "Configurer…";
-        if (connectionEditor.Connected) { hasStoredAccess = true; connectionStatus.Text = "Forgejo connecté — dépôt à valider"; connectionStatus.ForeColor = Color.DarkGreen; return; }
-        try
-        {
-            if (!File.Exists(ConnectionPath)) { verifiedConnectionTarget = null; return; }
-            var connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
-            if (WindowsCredentials.Read(connection.CredentialTarget) == null) { verifiedConnectionTarget = null; return; }
-            hasStoredAccess = true;
-            if (verifiedConnectionTarget != connection.CredentialTarget) verifiedConnectionTarget = null;
-            connectionStatus.Text = verifiedConnectionTarget == connection.CredentialTarget ? "Forgejo connecté" : "Forgejo : accès mémorisé — à vérifier";
-            connectionStatus.ForeColor = verifiedConnectionTarget == connection.CredentialTarget ? Color.DarkGreen : SystemColors.ControlText;
-            connectionSettingsLink.Text = "Paramètres…";
-        }
-        catch { verifiedConnectionTarget = null; connectionStatus.Text = "Connexion à vérifier dans les paramètres"; }
+        hasStoredAccess = sessionAuthorization != null || connectionEditor.HasAccess;
+        var online = !forgejoUnavailable && (connectionEditor.Connected || verifiedConnectionTarget != null);
+        connectionStatus.Text = online ? "Forgejo connecté" : "Forgejo déconnecté";
+        connectionStatus.ForeColor = online ? Color.DarkGreen : Color.Firebrick;
     }
     private ForgejoClient ConnectForgejo(out ForgejoConnection connection)
     {
@@ -155,7 +143,7 @@ public sealed partial class PublisherForm
             await Task.Run(() => RecheckRepositoryQualification(source, fresh, pins));
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
         }
-        catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); Edited(0); throw; }
+        catch { refreshed = null; verifiedConnectionTarget = null; forgejoUnavailable = true; UpdateConnectionStatus(); Edited(0); throw; }
     }
     private void VerifyForgejoControls()
     {

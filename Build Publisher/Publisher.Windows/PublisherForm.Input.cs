@@ -11,16 +11,11 @@ public sealed partial class PublisherForm
         AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
         baselineList.SelectedIndexChanged += (_, _) => SelectBaseline();
-        body.Controls.Add(inputState);
         // Persist source identities and legacy receipts without exposing qualification work as form fields.
         foreach (var name in new[] { "repository", "baseline", "candidate", "qualification", "input", "proofMode", "snapshotStore" }) InternalField(name);
         fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails();
         fields["snapshotStore"].TextChanged += (_, _) => { if (!loading) localApproval.Checked = false; };
-        var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); actions.Controls.Add(sourceRefreshDate); body.Controls.Add(actions);
-        var details = new LinkLabel { Text = "Détails des références…", AutoSize = true };
-        sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); sourceSummary.Visible = false;
-        details.LinkClicked += (_, _) => sourceSummary.Visible = !sourceSummary.Visible;
-        body.Controls.Add(details); body.Controls.Add(sourceSummary); return panel;
+        return panel;
     }
     private readonly Label inputState = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Sélectionnez les sources à comparer. Suivant lance leurs vérifications." };
     private RepositoryProof? repositoryProof;
