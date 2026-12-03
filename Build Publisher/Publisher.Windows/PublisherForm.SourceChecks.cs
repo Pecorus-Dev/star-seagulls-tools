@@ -14,6 +14,8 @@ public sealed partial class PublisherForm
         verifiedConnectionTarget = null; forgejoUnavailable = false; UpdateConnectionStatus();
         void Capture(string name) { Render(); PerformLayout(); using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, name + ".png")); }
         sourceStage = 0; originsAccepted = false; Render();
+        status.Text = "Choix modifiés : les vérifications concernées sont à refaire.";
+        Check(!status.Visible, "Le message technique de modification ne doit pas encombrer les origines.");
         Check(WorkflowStep == 0 && !ConnectionLocked && pages[0].Visible && !pages[2].Visible, "L'origine doit être séparée des listes et des chemins."); Capture("workflow-origins");
         await EnterSourceSelection(() => Task.CompletedTask); Render();
         Check(sourceStage == 2 && !crumbs[1].Visible && !pages[1].Visible && pages[2].Visible && draft.Sources == null && !ConnectionLocked,
@@ -27,6 +29,26 @@ public sealed partial class PublisherForm
         await EnterSourceSelection(() => { calls++; refreshed = new("fixture", DateTimeOffset.UtcNow, []); verifiedConnectionTarget = "fixture"; return Task.CompletedTask; }); Render();
         Check(calls == 1 && sourceStage == 2 && draft.Sources == null && !ConnectionLocked && heading.Text.Contains("sur 6"),
             "Le chargement automatique doit rester sur la sélection sans figer les sources."); Capture("workflow-source-selection");
+        Check(!headingHelp.Visible && originalSourceGroup is GroupBox && modifiedSourceGroup is GroupBox,
+            "La sélection doit retirer ses aides redondantes et utiliser les mêmes titres de blocs.");
+        Check(originalSourceGroup!.Padding == modifiedSourceGroup!.Padding && originalSourceGroup.Width == modifiedSourceGroup.Width && originalSourceGroup.Margin == modifiedSourceGroup.Margin,
+            "Les deux sources doivent partager largeur, marges et espacement intérieur.");
+        var originalTop = baselineList.PointToScreen(Point.Empty).Y - originalSourceGroup.PointToScreen(Point.Empty).Y;
+        var candidateTop = releaseList.PointToScreen(Point.Empty).Y - modifiedSourceGroup.PointToScreen(Point.Empty).Y;
+        Check(Math.Abs(originalTop - candidateTop) <= 1, "Les champs des deux sources doivent commencer au même décalage sous leur titre.");
+        Check(Math.Abs(pages[2].Left - (content.ClientSize.Width - pages[2].Width) / 2) <= 1,
+            "La page doit être centrée dans la zone de travail.");
+        var initialWidth = Width;
+        try
+        {
+            Width = Math.Max(Width, 2800); PerformLayout(); content.PerformLayout();
+            var maximum = (int)Math.Round(1240 * content.DeviceDpi / 96d * InterfaceScale.CurrentPercent / 100d);
+            Check(pages.All(p => p.Width <= maximum && Math.Abs(p.Left - (content.ClientSize.Width - p.Width) / 2) <= 1),
+                "Toutes les étapes doivent conserver une largeur de lecture centrée sur un écran large.");
+        }
+        finally { Width = initialWidth; PerformLayout(); }
+        Check(CanReplaceReleaseNotes("identiques", null, "identiques") && CanReplaceReleaseNotes("ligne 1\r\nligne 2", null, "ligne 1\nligne 2") && CanReplaceReleaseNotes("anciennes", "anciennes", "nouvelles") && !CanReplaceReleaseNotes("personnalisées", "anciennes", "nouvelles"),
+            "Seules des notes différentes doivent demander un arbitrage ; les notes identiques ou préremplies ne doivent pas déclencher de fausse alerte.");
         var actions = connectionEditor.RepositoryActions;
         var lowestAction = actions.Controls.Cast<Control>().Max(c => c.Bottom + c.Margin.Bottom);
         var group = connectionEditor.RepositoryPanel;

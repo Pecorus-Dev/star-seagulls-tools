@@ -56,7 +56,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
         root.ColumnStyles.Add(new(SizeType.Percent, 50)); root.ColumnStyles.Add(new(SizeType.Percent, 50)); Controls.Add(root);
         TableLayoutPanel Group(string title)
         {
-            var group = new GroupBox { Text = title, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new(12, 20, 12, 12) };
+            var group = new GroupBox { Text = title, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new(12), Margin = new(0, 0, 0, 12) };
             var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2 };
             table.ColumnStyles.Add(new(SizeType.Absolute, 150)); table.ColumnStyles.Add(new(SizeType.Percent, 100)); group.Controls.Add(table); root.Controls.Add(group, root.Controls.Count, 0); return table;
         }
@@ -78,7 +78,10 @@ internal sealed class ForgejoConnectionEditor : UserControl
         }; Span(login, connect); Span(login, loginResult); Span(login, loginProgress);
         var selection = Group("Dépôt cible"); RepositoryPanel = selection.Parent!;
         selection.ColumnStyles[0] = new(SizeType.Percent, 100); selection.ColumnStyles[1] = new(SizeType.AutoSize);
-        selection.RowCount = 1; selection.Controls.Add(repositories, 0, 0); selection.Controls.Add(remember, 1, 0); remember.Anchor = AnchorStyles.Left;
+        var targetLine = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
+        repositories.Dock = DockStyle.None; repositories.Width = 650;
+        targetLine.Controls.AddRange([repositories, remember]); selection.Controls.Add(targetLine, 0, 0); selection.SetColumnSpan(targetLine, 2);
+        targetLine.Layout += (_, _) => remember.Margin = new(6, Math.Max(3, (repositories.Height - remember.Height) / 2 + repositories.Margin.Top), 3, 3);
         var refresh = new Button { Text = "Changer de cible", AutoSize = true, AccessibleName = "Changer et déverrouiller le dépôt cible" };
         refresh.Click += async (_, _) => await run(RefreshRequested ?? RefreshRepositories, "Actualisation des dépôts Forgejo");
         RepositoryActions.Controls.Add(refresh); selection.Controls.Add(RepositoryActions, 0, 1); selection.Controls.Add(result, 0, 2); selection.SetColumnSpan(result, 2);

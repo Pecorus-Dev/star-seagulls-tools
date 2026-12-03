@@ -10,13 +10,13 @@ public sealed partial class PublisherForm
         if (refreshed != null) sourceRefreshDate.Text = "Dernière actualisation : " + refreshed.At.LocalDateTime.ToString("g");
         sourceRefreshDate.Visible = NeedsRepository;
         var baselines = baselineList.Items.Count; var baselineSuffix = baselines == 1 ? "" : "s";
-        baselineCount.Text = "Original de référence" + (!BaselineFromRepository ? "" : RepositoryChoicesAvailable ? $" — {baselines} baseline{baselineSuffix} trouvée{baselineSuffix}" : " — références à actualiser");
+        if (originalSourceGroup != null) originalSourceGroup.Text = "Original de référence" + (!BaselineFromRepository ? "" : RepositoryChoicesAvailable ? $" — {baselines} baseline{baselineSuffix} trouvée{baselineSuffix}" : " — références à actualiser");
         var count = releaseList.Items.Count; var suffix = count == 1 ? "" : "s";
         if (modifiedSourceGroup != null) modifiedSourceGroup.Text = "Version à distribuer" +
             (!CandidateFromRepository ? "" : RepositoryChoicesAvailable ? $" — {count} publication{suffix} trouvée{suffix}" : " — références à actualiser");
     }
     private void UpdateStatusVisibility() => status.Visible = status.Text.Length > 0 && status.Text != "Opération en cours…" &&
-        !status.Text.StartsWith("Opération terminée", StringComparison.Ordinal) && !(WorkflowStep == 2 && status.Text.StartsWith("Choix modifiés", StringComparison.Ordinal));
+        !status.Text.StartsWith("Opération terminée", StringComparison.Ordinal) && !status.Text.StartsWith("Choix modifiés", StringComparison.Ordinal);
     private string DescribeOperation(Func<Task> action) => action.Method.Name switch
     {
         nameof(Advance) => WorkflowStep switch { 0 => "Validation de l'origine des sources", 1 => "Connexion et chargement des références Forgejo", 2 => "Contrôle des sources sélectionnées", 3 => "Validation du contenu du patch", 4 => "Validation de la version et des notes", _ => "Préparation du paquet" },

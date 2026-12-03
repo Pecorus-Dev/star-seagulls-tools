@@ -11,7 +11,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private readonly Button[] crumbs = new Button[7];
     private readonly FlowLayoutPanel navigation = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
     private readonly FlowLayoutPanel footer = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-    private readonly Panel content = new() { Dock = DockStyle.Fill };
+    private readonly Panel content = new PublisherWorkspace { Dock = DockStyle.Fill };
     private readonly MenuStrip settingsMenu = new() { Dock = DockStyle.Fill, AutoSize = true };
     private readonly Label heading = new() { AutoSize = true, Dock = DockStyle.Fill, Padding = new(0, 8, 0, 8) };
     private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill, MaximumSize = new(1300, 0) };
@@ -66,7 +66,7 @@ public sealed partial class PublisherForm : PublisherWindow
         }
         layout.Controls.Add(navigation, 0, 1); layout.Controls.Add(HeadingPanel(), 0, 2); layout.Controls.Add(WorkArea(), 0, 3);
         pages[0] = OriginsPage(); pages[1] = ConnectionPage(); pages[2] = SourcesPage(); pages[3] = ContentPage(); pages[4] = VersionPage(); pages[5] = ReportPage(); pages[6] = PackagePage();
-        foreach (var page in pages) { page.Dock = DockStyle.Fill; content.Controls.Add(page); }
+        foreach (var page in pages) content.Controls.Add(page);
         previous.Click += (_, _) => PreviousWorkflow(); next.Click += async (_, _) => await Run(Advance);
         footer.FlowDirection = FlowDirection.RightToLeft; footer.WrapContents = false; footer.Controls.Add(next); footer.Controls.Add(previous);
         var preparationMenu = new ToolStripMenuItem("&Préparation ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5) };

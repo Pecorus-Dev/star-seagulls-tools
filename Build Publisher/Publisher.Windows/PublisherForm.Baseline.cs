@@ -4,8 +4,7 @@ public sealed partial class PublisherForm
 {
     private readonly SourceList baselineList = new() { AccessibleName = "Tag de l'original Steam" };
     private readonly Label baselineDetails = new() { AutoSize = true, MaximumSize = new(1250, 0), Text = "Actualisez les choix pour sélectionner un tag baseline/." };
-    private readonly Label baselineHelp = Hint("La baseline sélectionnée sera utilisée comme référence originale.");
-    private readonly Label baselineCount = new() { Text = "Original de référence", AutoSize = true, Margin = new(0, 8, 3, 0) };
+    private Control? originalSourceGroup;
     private void SelectBaseline()
     {
         if (loading || baselineList.SelectedItem is not BaselineSelection selected) return;

@@ -19,7 +19,7 @@ public sealed partial class PublisherForm
     private string ExpectedGitOrigin => smokeTest ? GitSource.GameOrigin : targetGitOrigin ?? throw new PublisherException("Validez le dépôt cible pour établir son cache Git.");
     private Panel OriginsPage()
     {
-        var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
+        var panel = new Panel { AutoScroll = true }; var body = Vertical(); panel.Controls.Add(body);
         SetStepHelp(0, "Choisissez l'origine de chaque source."); AddOriginChoices(body); return panel;
     }
     private Panel ConnectionPage()
@@ -30,8 +30,8 @@ public sealed partial class PublisherForm
     }
     private void AddRepositorySelection(Control body)
     {
-        var section = Vertical(); section.AutoSizeMode = AutoSizeMode.GrowAndShrink; repositorySection = section;
-        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(800, 0); repositoryPanel.Width = 850;
+        var section = Vertical(); section.AutoSizeMode = AutoSizeMode.GrowAndShrink; section.Margin = Padding.Empty; repositorySection = section;
+        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(1170, 0); repositoryPanel.Width = 1170;
         section.Controls.Add(repositoryPanel);
         validateRepository = new Button { Text = "Valider", AutoSize = true, AccessibleName = "Valider le dépôt du jeu" };
         validateRepository.Click += async (_, _) => await Run(ValidateGameRepository, "Validation du dépôt et chargement des versions");

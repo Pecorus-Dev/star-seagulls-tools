@@ -87,10 +87,10 @@ public sealed partial class PublisherForm
         if (loading) return;
         var connection = sessionConnection ?? Json.Read<ForgejoConnection>(ConnectionPath).Validate();
         if (draft.Release is { } same && same.Connection == connection && same.Release.Fingerprint == release.Fingerprint) return;
-        var notes = fields["notesText"].Text; var replace = string.IsNullOrWhiteSpace(notes) || notes == draft.Release?.Release.Notes;
+        var notes = fields["notesText"].Text; var replace = CanReplaceReleaseNotes(notes, draft.Release?.Release.Notes, release.Notes);
         if (!replace)
         {
-            var answer = smokeTest ? DialogResult.No : MessageBox.Show(this, "Des notes personnalisées sont présentes.\r\nOui : reprendre les notes de la publication choisie.\r\nNon : conserver vos notes.\r\nAnnuler : garder la sélection précédente.", "Notes du paquet", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            var answer = smokeTest ? DialogResult.No : MessageBox.Show(this, "Des notes différentes de celles de la publication choisie sont déjà présentes dans cette préparation.\r\nOui : reprendre les notes de la publication choisie.\r\nNon : conserver vos notes.\r\nAnnuler : garder la sélection précédente.", "Notes du paquet", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (answer == DialogResult.Cancel)
             {
                 loading = true; releaseList.SelectedItem = releaseList.Items.Cast<ForgejoRelease>().FirstOrDefault(r => r.Fingerprint == draft.Release?.Release.Fingerprint); loading = false;
@@ -104,8 +104,12 @@ public sealed partial class PublisherForm
         if (fields["proofMode"].Text != "external") { loading = true; fields["qualification"].Clear(); loading = false; inputState.Text = "La baseline sélectionnée sera utilisée comme référence originale."; }
         UpdateNotesOrigin(); Edited(0); TrySelectInput(); SaveDraft();
     }
+    private static bool CanReplaceReleaseNotes(string notes, string? previousNotes, string selectedNotes) =>
+        string.IsNullOrWhiteSpace(notes) || SameReleaseNotes(notes, previousNotes) || SameReleaseNotes(notes, selectedNotes);
+    private static bool SameReleaseNotes(string notes, string? other) => other != null &&
+        notes.Replace("\r\n", "\n").Replace('\r', '\n') == other.Replace("\r\n", "\n").Replace('\r', '\n');
     private void UpdateNotesOrigin() => notesOrigin.Text = !CandidateFromRepository ? "Notes de la version locale ; aucun texte Forgejo imposé." : draft.Release == null ? "Notes conservées ; associez une publication à l'étape Sources." :
-        "Source des notes : " + draft.Release.Release.Tag + (fields["notesText"].Text == draft.Release.Release.Notes ? " — texte Forgejo" : " — notes du paquet personnalisées/conservées");
+        "Source des notes : " + draft.Release.Release.Tag + (SameReleaseNotes(fields["notesText"].Text, draft.Release.Release.Notes) ? " — texte Forgejo" : " — notes du paquet personnalisées/conservées");
     private async Task ReconfirmRelease()
     {
         if (releaseList.SelectedItem is not ForgejoRelease chosen || draft.Release is not { } previousSelection || previousSelection.Release.Fingerprint != chosen.Fingerprint)

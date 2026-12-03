@@ -4,8 +4,8 @@ public sealed partial class PublisherForm
 {
     private Panel SourcesPage()
     {
-        var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        SetStepHelp(2, "Choisissez votre référence originale et la publication modifiée.");
+        var panel = new Panel { AutoScroll = true }; var body = Vertical(); panel.Controls.Add(body);
+        SetStepHelp(2, "");
         AddRepositorySelection(body);
         AddSourceChoices(body);
         AddExperimentalChoice(body);
