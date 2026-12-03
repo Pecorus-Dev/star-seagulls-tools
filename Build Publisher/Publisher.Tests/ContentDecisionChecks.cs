@@ -26,6 +26,15 @@ internal static class ContentDecisionChecks
         Check(ContentDecisions.Reconcile(baseline, candidate, migrated).Where(r => SafePaths.Excluded(r.Path) == null).All(r => r.Usage == "shared"), "old solo decisions migrate to unified full patch");
         var roundTrip = System.Text.Json.JsonSerializer.Deserialize<List<ContentRule>>(Json.Bytes(approved), Json.Options)!;
         Check(roundTrip.SequenceEqual(approved), "decision export preserves content binding");
+        var legacy = approved.Single(r => r.Path == "data/a") with { Reason = "Inclus dans le patch complet" };
+        Check(ContentDecisions.FirstReason(legacy) == "Décision antérieure", "legacy generic reason does not invent manual origin");
+        var manual = approved.Single(r => r.Path == "data/a") with { Reason = "Choix manuel" };
+        var resumed = ContentDecisions.Restored(manual);
+        Check(resumed.Reason == "Restauré (\"Choix manuel\")" && ContentDecisions.Restored(resumed) == resumed, "draft resume preserves first reason without nesting");
+        var reused = ContentDecisions.Reconcile(baseline, candidate, [manual]).Single(r => r.Path == manual.Path);
+        Check(reused.Reason == "Décision antérieure" && reused.OriginalReason == "Choix manuel", "previous decision keeps original reason separately");
+        Check(ContentDecisions.Restored(reused).Reason == resumed.Reason, "resume after reuse restores the first validation reason");
+        Check(System.Text.Json.JsonSerializer.Deserialize<ContentRule>(Json.Bytes(resumed), Json.Options) == resumed, "reason lineage survives serialization");
         return checks;
     }
 }

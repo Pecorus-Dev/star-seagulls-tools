@@ -182,7 +182,7 @@ public sealed partial class PublisherForm : PublisherWindow
         {
             originsAccepted = true; sourceStage = NeedsRepository ? 1 : visited;
         }
-        SetRules(data.Rules); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
+        SetRules(data.Rules.Select(ContentDecisions.Restored).ToList()); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
         // A saved content screen must not become a dead end with disabled controls.
         if (draft.Step is >= 1 and <= 3) ReturnToSourceValidation();
         baselineList.Items.Clear(); UpdateBaselineDetails();
@@ -348,7 +348,7 @@ public sealed partial class PublisherForm : PublisherWindow
         loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; loading = false;
         draft.Pin(pins); UpdateBaselineDetails(); sourceSummary.AppendText($"\r\nCandidat figé : {pins.CandidateCommit}\r\nOriginal Git figé : {pins.BaselineCommit}\r\n{paths.Count} différences à examiner.");
     }
-    private List<ContentRule> Rules() => ruleRows.Select(r => new ContentRule(r.Path, r.Usage, string.IsNullOrWhiteSpace(r.Reason) ? (r.Usage == "shared" ? "Inclus dans le patch complet" : r.Usage == "exclude" ? "Exclusion choisie" : "") : r.Reason, r.BaselineSha256, r.CandidateSha256, r.Bound)).ToList();
+    private List<ContentRule> Rules() => ruleRows.Select(r => new ContentRule(r.Path, r.Usage, string.IsNullOrWhiteSpace(r.Reason) ? r.OriginalReason ?? (r.Usage == "review" ? "" : "Décision antérieure") : r.Reason, r.BaselineSha256, r.CandidateSha256, r.Bound, r.OriginalReason)).ToList();
     private void SetRules(List<ContentRule> rules)
     {
         SafePaths.Unique(rules.Select(r => r.Path));

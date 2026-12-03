@@ -41,7 +41,9 @@ public sealed partial class PublisherForm
         rulesGrid.MultiSelect = false; rulesGrid.AllowUserToResizeRows = false; rulesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; rulesGrid.EditMode = DataGridViewEditMode.EditOnEnter;
         rulesGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = "Checked", ReadOnly = true, HeaderText = "", Width = 32, Resizable = DataGridViewTriState.False, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "Cocher pour sélectionner ; la décision reste inchangée" });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Path", HeaderText = "Fichier", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 70 });
-        rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "DecisionLabel", HeaderText = "Décision", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells });
+        rulesGrid.Columns.Add(new DataGridViewComboBoxColumn { DataPropertyName = "Decision", HeaderText = "Décision", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+            DataSource = new[] { new { Value = "review", Label = "À examiner" }, new { Value = "shared", Label = "Inclus" }, new { Value = "exclude", Label = "Exclu" } },
+            ValueMember = "Value", DisplayMember = "Label", DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif (facultatif)", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
         rulesGrid.DataSource = visibleRules; body.Controls.Add(rulesGrid, 0, 2);
         rulesGrid.Controls.Add(checkAllContent); checkAllContent.Click += (_, _) => ToggleVisibleChecked();
@@ -52,10 +54,25 @@ public sealed partial class PublisherForm
         rulesGrid.CellMouseDown += (_, e) => { if (e.Button == MouseButtons.Left && e.ColumnIndex == 0 && e.RowIndex >= 0) ToggleContentRow(e.RowIndex); };
         rulesGrid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Space && rulesGrid.CurrentCell?.ColumnIndex == 0) { ToggleContentRow(rulesGrid.CurrentCell.RowIndex); e.Handled = true; e.SuppressKeyPress = true; } };
         rulesGrid.CellValueChanged += (_, _) => UpdateDecisionCount();
+        rulesGrid.DataBindingComplete += (_, _) => StyleContentRows();
+        rulesGrid.CellClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex == 2 && ContentSourcesReady && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow { CanCheck: true })
+            {
+                rulesGrid.BeginEdit(true);
+                if (rulesGrid.EditingControl is DataGridViewComboBoxEditingControl editor) editor.DroppedDown = true;
+            }
+        };
         rulesGrid.CellFormatting += (_, e) =>
         {
             if (e.RowIndex < 0 || rulesGrid.Rows[e.RowIndex].DataBoundItem is not RuleRow row) return;
-            if (rulesGrid.Columns[e.ColumnIndex].DataPropertyName == "DecisionLabel" && !row.Protected)
+            if (row.Protected)
+            {
+                e.CellStyle!.ForeColor = e.CellStyle.SelectionForeColor = SystemColors.GrayText;
+                e.CellStyle.SelectionBackColor = SystemColors.Control;
+                if (e.ColumnIndex == 2) { e.Value = row.DecisionLabel; e.FormattingApplied = true; }
+            }
+            else if (e.ColumnIndex == 2)
                 e.CellStyle!.ForeColor = row.Usage == "review" ? Color.DarkOrange : row.Usage == "shared" ? Color.DarkGreen : SystemColors.ControlText;
         };
         rulesGrid.CellPainting += (_, e) =>
@@ -69,6 +86,17 @@ public sealed partial class PublisherForm
         };
         rulesGrid.FontChanged += (_, _) => SizeSelectionControls(); Shown += (_, _) => SizeSelectionControls();
         return panel;
+    }
+    private void StyleContentRows()
+    {
+        foreach (DataGridViewRow gridRow in rulesGrid.Rows)
+            if (gridRow.DataBoundItem is RuleRow row)
+            {
+                gridRow.ReadOnly = !row.CanCheck || !ContentSourcesReady;
+                if (row.Protected && gridRow.Cells[2] is not DataGridViewTextBoxCell)
+                    gridRow.Cells[2] = new DataGridViewTextBoxCell();
+                if (row.Protected) gridRow.DefaultCellStyle.ForeColor = SystemColors.GrayText;
+            }
     }
     private void ToggleContentRow(int rowIndex)
     {
@@ -177,7 +205,13 @@ public sealed partial class PublisherForm
         var temporary = DecisionMemoryPath + ".pending"; SafePaths.RejectLinks(temporary);
         File.WriteAllBytes(temporary, Json.Bytes(rules)); File.Move(temporary, DecisionMemoryPath, true);
     }
-    private void ReconcileRules(Snapshot original, Snapshot candidate) { baselineForPlanning = new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256); planningReady = false; SetRules(ContentDecisions.Reconcile(original, candidate, RememberedDecisions())); }
+    private void ReconcileRules(Snapshot original, Snapshot candidate)
+    {
+        baselineForPlanning = new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256); planningReady = false;
+        var current = Rules().ToDictionary(r => r.Path, StringComparer.Ordinal);
+        var reconciled = ContentDecisions.Reconcile(original, candidate, RememberedDecisions());
+        SetRules(reconciled.Select(r => SafePaths.Excluded(r.Path) == null && current.TryGetValue(r.Path, out var previous) && ContentDecisions.Matches(previous, r.BaselineSha256, r.CandidateSha256) ? previous : r).ToList());
+    }
 
 }
 
@@ -194,9 +228,10 @@ public sealed class RuleRow(ContentRule rule) : INotifyPropertyChanged
     public bool Checked { get => checkedValue; set { if (!CanCheck || checkedValue == value) return; checkedValue = value; PropertyChanged?.Invoke(this, new(nameof(Checked))); } }
     public string DecisionLabel => Protected ? "Exclu — protégé" : Usage == "review" ? "À examiner" : Usage == "shared" ? "Inclus" : Usage == "preserve" ? "Exclu — personnel" : "Exclu";
     private string usageValue = SafePaths.Excluded(rule.Path) != null ? "exclude" : rule.Usage is "solo" or "multiplayer" ? "shared" : rule.Usage;
-    private string reasonValue = rule.Reason;
+    private string reasonValue = rule.Reason is "Inclus dans le patch complet" or "Exclusion choisie" || string.IsNullOrWhiteSpace(rule.Reason) ? ContentDecisions.FirstReason(rule) : rule.Reason;
+    public string? OriginalReason { get; private set; } = rule.OriginalReason;
     public string Usage { get => usageValue; set { if (Protected || usageValue == value) return; usageValue = value; PropertyChanged?.Invoke(this, new(nameof(Usage))); PropertyChanged?.Invoke(this, new(nameof(Decision))); PropertyChanged?.Invoke(this, new(nameof(DecisionLabel))); } }
-    public string Decision { get => Usage == "preserve" ? "exclude" : Usage; set => Usage = value == "exclude" && Usage == "preserve" ? "preserve" : value; }
-    public string Reason { get => reasonValue; set { if (Protected || reasonValue == value) return; reasonValue = value; PropertyChanged?.Invoke(this, new(nameof(Reason))); } }
+    public string Decision { get => Usage == "preserve" ? "exclude" : Usage; set { if (Protected) return; Usage = value == "exclude" && Usage == "preserve" ? "preserve" : value; Reason = "Choix manuel"; } }
+    public string Reason { get => reasonValue; set { if (Protected || reasonValue == value) return; reasonValue = value; if (!string.IsNullOrWhiteSpace(value)) OriginalReason = value; PropertyChanged?.Invoke(this, new(nameof(Reason))); } }
     public event PropertyChangedEventHandler? PropertyChanged;
 }

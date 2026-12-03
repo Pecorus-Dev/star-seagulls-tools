@@ -16,9 +16,20 @@ public sealed partial class PublisherForm
         void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
         var saved = Rules();
         var hash = new string('a', 64); var other = new string('b', 64);
+        var remembered = new ContentRule("data/a.pak", "shared", "Décision antérieure", hash, other, true, "Choix manuel");
+        Check(new RuleRow(remembered).Reason == "Décision antérieure" && new RuleRow(ContentDecisions.Restored(remembered)).Reason == "Restauré (\"Choix manuel\")",
+            "L'affichage doit distinguer une décision antérieure et un brouillon restauré, sans perdre le motif initial.");
         SetRules([new("data/a.pak", "review", "", hash, other, true), new("cloud/server.xml", "review", "", null, other, true), new("data/old.lua", "review", "", hash, null, true), new("accounts/private.db", "exclude", "Protégé", null, other, true)]);
         Check(rulesGrid.Columns.Count == 4 && rulesGrid.Columns[1].Width > rulesGrid.Columns[2].Width && rulesGrid.Columns[1].Width >= rulesGrid.Columns[3].Width, "Le fichier doit avoir la priorité de largeur, même avec la lecture agrandie.");
-        Check(rulesGrid.Columns[2].ReadOnly && rulesGrid.Columns[2] is DataGridViewTextBoxColumn, "La décision doit être un état lisible.");
+        Check(!rulesGrid.Columns[2].ReadOnly && rulesGrid.Columns[2] is DataGridViewComboBoxColumn, "La décision individuelle doit proposer un menu déroulant.");
+        rulesGrid.CurrentCell = rulesGrid.Rows[0].Cells[2]; rulesGrid.BeginEdit(true);
+        var decisionEditor = rulesGrid.EditingControl as DataGridViewComboBoxEditingControl;
+        Check(decisionEditor != null, "Le menu individuel doit être éditable.");
+        decisionEditor!.SelectedValue = "shared"; rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); rulesGrid.EndEdit();
+        Check(ruleRows[0].Usage == "shared" && ruleRows[0].Reason == "Choix manuel", "Le menu individuel doit appliquer la décision et son motif sans redondance.");
+        ruleRows[0].Reason = "";
+        Check(Rules()[0].Reason == "Choix manuel", "Effacer le motif facultatif doit conserver son origine lors de la sauvegarde.");
+        ruleRows[0].Decision = "review";
         Check(decisionActions.All(b => !b.Enabled), "Aucune action sans case cochée.");
         var glyph = SelectionGlyph.Bounds(new Rectangle(0, 0, 120, 120), SelectionGlyph.Side(rulesGrid));
         Check(glyph.Width == glyph.Height && glyph.Width >= 16 * InterfaceScale.CurrentPercent / 100 && rulesGrid.RowTemplate.MinimumHeight >= glyph.Height + 8, "Les cases carrées doivent suivre la taille de lecture.");
@@ -50,6 +61,9 @@ public sealed partial class PublisherForm
         var protectedRow = ruleRows.Single(r => r.Protected); protectedRow.Checked = true; protectedRow.Usage = "shared"; protectedRow.Reason = "unsafe";
         Check(!protectedRow.Checked && protectedRow.Usage == "exclude" && protectedRow.Reason == "Protégé" && ruleRows.Count(r => r.Checked) == 3, "Une exclusion protégée ne doit pas être cochable.");
         ToggleVisibleChecked(); Check(!ruleRows.Any(r => r.Checked) && checkAllContent.CheckState == CheckState.Unchecked, "L'en-tête doit aussi tout décocher.");
+        var protectedGridRow = rulesGrid.Rows.Cast<DataGridViewRow>().Single(r => r.DataBoundItem is RuleRow { Protected: true });
+        Check(protectedGridRow.ReadOnly && protectedGridRow.Cells[2] is DataGridViewTextBoxCell && protectedGridRow.DefaultCellStyle.ForeColor == SystemColors.GrayText,
+            "Les exclusions protégées doivent rester grisées et sans menu après rafraîchissement.");
         SetVisibleChecked(true); DecideSelection("review").GetAwaiter().GetResult();
         Check(ruleRows.Count(r => r.Usage == "review") == 3 && !ruleRows.Any(r => r.Checked), "L'action doit terminer en décochant les fichiers traités.");
         ChangeDecisions(() => ApplyDecision(ruleRows, "shared")); SaveDecisionMemory();
