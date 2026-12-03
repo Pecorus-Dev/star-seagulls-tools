@@ -10,7 +10,7 @@ public sealed partial class PublisherForm
         if (refreshed != null) sourceRefreshDate.Text = "Dernière actualisation : " + refreshed.At.LocalDateTime.ToString("g");
         sourceRefreshDate.Visible = NeedsRepository;
         var count = releaseList.Items.Count; var suffix = count == 1 ? "" : "s";
-        if (modifiedSourceGroup != null) modifiedSourceGroup.Text = "Version modifiée à distribuer" +
+        if (modifiedSourceGroup != null) modifiedSourceGroup.Text = "Version à distribuer" +
             (!CandidateFromRepository ? "" : RepositoryChoicesAvailable ? $" — {count} publication{suffix} trouvée{suffix}" : " — références à actualiser");
     }
     private string DescribeOperation(Func<Task> action) => action.Method.Name switch

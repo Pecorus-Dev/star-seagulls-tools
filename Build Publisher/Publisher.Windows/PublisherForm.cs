@@ -164,10 +164,10 @@ public sealed partial class PublisherForm : PublisherWindow
         AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
     }
     private void DismissWelcome() { if (welcome != null) { content.Controls.Remove(welcome); welcome.Dispose(); welcome = null; } ready = true; Render(); }
-    private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); sourceStage = 0; originsAccepted = false; loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
+    private void NewDraft() { repositoryChoiceLocked = false; if (ready) SaveDraft(); store.ArchiveCurrent(); sourceStage = 0; originsAccepted = false; loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
     private void RestoreDraft(DraftData data)
     {
-        choicesRepositoryTarget = data.Release?.Connection;
+        repositoryChoiceLocked = false; choicesRepositoryTarget = data.Release?.Connection;
         baselineForPlanning = null; planningReady = false; ResetPlanningChoice();
         experimentApprovalKey = null;
         loading = true; fields["experimentMode"].Clear(); loading = false;

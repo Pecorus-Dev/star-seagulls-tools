@@ -9,7 +9,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
     private readonly TextBox token = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
     private readonly ComboBox repositories = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Dépôt du jeu", Enabled = false };
     private readonly TextBox owner = new() { Dock = DockStyle.Fill, ReadOnly = true };
-    private readonly CheckBox remember = new() { AutoSize = true, Text = "Mémoriser ce dépôt par défaut" };
+    private readonly CheckBox remember = new() { AutoSize = true, Text = "Mémoriser", AccessibleName = "Mémoriser ce dépôt par défaut" };
     private readonly CheckBox rememberAccess = new() { AutoSize = true, Text = "Mémoriser cet accès sur ce poste" };
     private readonly Label result = new() { AutoSize = true, MaximumSize = new(1000, 0) };
     private readonly string path;
@@ -75,10 +75,12 @@ internal sealed class ForgejoConnectionEditor : UserControl
             catch (Exception ex) { loginResult.ForeColor = Color.Firebrick; loginResult.Text = ex is PublisherException ? ex.Message : "Connexion impossible. Vérifiez le réseau et votre accès."; }
             finally { loginBusy = false; loginPanel.Enabled = true; loginProgress.Visible = false; }
         }; Span(login, connect); Span(login, loginResult); Span(login, loginProgress);
-        var selection = Group("Dépôt du jeu"); RepositoryPanel = selection.Parent!; Row(selection, "Dépôt", repositories);
-        var refresh = new Button { Text = "Actualiser les dépôts", AutoSize = true };
+        var selection = Group("Dépôt cible"); RepositoryPanel = selection.Parent!;
+        selection.ColumnStyles[0] = new(SizeType.Percent, 100); selection.ColumnStyles[1] = new(SizeType.AutoSize);
+        selection.RowCount = 1; selection.Controls.Add(repositories, 0, 0); selection.Controls.Add(remember, 1, 0); remember.Anchor = AnchorStyles.Left;
+        var refresh = new Button { Text = "Actualiser", AutoSize = true, AccessibleName = "Actualiser et déverrouiller le dépôt cible" };
         refresh.Click += async (_, _) => await run(RefreshRequested ?? RefreshRepositories, "Actualisation des dépôts Forgejo");
-        RepositoryActions.Controls.AddRange([refresh, remember]); Span(selection, RepositoryActions); Span(selection, result);
+        RepositoryActions.Controls.Add(refresh); selection.Controls.Add(RepositoryActions, 0, 1); selection.Controls.Add(result, 0, 2); selection.SetColumnSpan(result, 2);
         selection.SizeChanged += (_, _) => result.MaximumSize = new(Math.Max(100, selection.ClientSize.Width - 12), 0);
         foreach (var box in new[] { server, user, password, token }) box.TextChanged += (_, _) => InvalidateSelection(true);
         server.TextChanged += (_, _) => { if (!filling) preferredRepository = null; };
@@ -107,10 +109,14 @@ internal sealed class ForgejoConnectionEditor : UserControl
     internal void PlaceRepositoryValidation(Button button)
     {
         var table = (TableLayoutPanel)RepositoryPanel.Controls[0];
-        table.ColumnCount = 3; table.ColumnStyles.Add(new(SizeType.AutoSize));
-        table.Controls.Add(button, 2, table.GetRow(repositories)); button.Anchor = AnchorStyles.Left;
-        table.SetColumnSpan(RepositoryActions, 3); table.SetColumnSpan(result, 3);
+        table.Controls.Add(button, 1, 1); button.Anchor = AnchorStyles.Right;
     }
+    internal void LockRepositoryChoice(bool locked)
+    {
+        repositories.Enabled = !locked && Connected && repositories.Items.Count > 0;
+        remember.Enabled = !locked;
+    }
+    internal bool RepositoryChoiceEnabled => repositories.Enabled;
     internal void CompactRepository()
     {
         result.Visible = false;
@@ -227,6 +233,10 @@ internal sealed class ForgejoConnectionEditor : UserControl
         if (requests.Any(r => !r.StartsWith("/api/v1/user/repos?", StringComparison.Ordinal)) || editor.CanValidate) throw new Exception("La liste seule ne doit pas valider un dépôt non choisi ni lire les publications.");
         editor.repositories.SelectedIndex = 0;
         if (editor.owner.Text != "forgejo" || !editor.CanValidate) throw new Exception("Le propriétaire doit venir du dépôt choisi.");
+        editor.LockRepositoryChoice(true);
+        if (editor.repositories.Enabled || editor.remember.Enabled || !editor.RepositoryActions.Enabled) throw new Exception("Verrouillage incomplet du dépôt cible.");
+        editor.LockRepositoryChoice(false);
+        if (!editor.repositories.Enabled || !editor.remember.Enabled) throw new Exception("Actualiser doit permettre de choisir à nouveau le dépôt.");
         var accepted = await editor.ValidateSelection();
         if (accepted.Connection.Repository != "Star-Seagulls-Game" || File.Exists(path) || editor.password.TextLength != 0 || editor.token.TextLength != 0) throw new Exception("L'accès sans mémorisation doit rester dans la session uniquement.");
         if (!editor.useToken.Visible || editor.useToken.Parent != editor.password.Parent) throw new Exception("Le jeton doit être directement accessible dans la partie identifiants.");

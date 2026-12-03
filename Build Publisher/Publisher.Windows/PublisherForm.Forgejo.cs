@@ -57,6 +57,7 @@ public sealed partial class PublisherForm
     private async Task ConfigureForgejo()
     {
         if (ConnectionLocked) throw new PublisherException("Revenez à la sélection des sources pour modifier les paramètres Forgejo.");
+        if (repositoryChoiceLocked) throw new PublisherException("Cliquez sur Actualiser dans Dépôt cible pour déverrouiller ce choix avant de modifier la connexion.");
         if (!connectionEditor.ShowLogin(this)) return;
         if (connectionEditor.CanAutoValidate) await ValidateGameRepository();
         else status.Text = "Connexion réussie. Choisissez le dépôt du jeu puis validez-le.";

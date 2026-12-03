@@ -21,7 +21,7 @@ public sealed partial class PublisherForm
     private void AddOriginChoices(Control parent)
     {
         var original = SourceGroup("Original de référence — baseline", baselineModeChoice); original.MinimumSize = new(850, 0);
-        var modified = SourceGroup("Version modifiée à distribuer", candidateModeChoice); modified.MinimumSize = new(850, 0);
+        var modified = SourceGroup("Version à distribuer", candidateModeChoice); modified.MinimumSize = new(850, 0);
         parent.Controls.Add(original); parent.Controls.Add(modified);
     }
     private void AddSourceChoices(Control parent)
@@ -34,7 +34,7 @@ public sealed partial class PublisherForm
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineRemotePanel, baselineLocalPanel));
-        modifiedSourceGroup = SourceGroup("Version modifiée à distribuer", candidateRemotePanel, candidateLocalPanel); parent.Controls.Add(modifiedSourceGroup);
+        modifiedSourceGroup = SourceGroup("Version à distribuer", candidateRemotePanel, candidateLocalPanel); parent.Controls.Add(modifiedSourceGroup);
         parent.Controls.Add(localApproval);
         void Change(bool original)
         {

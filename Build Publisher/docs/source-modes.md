@@ -76,3 +76,5 @@ Ce volet reste fermé par défaut. Dans le parcours Forgejo normal, aucun de ces
 | Revoir un tag déplacé | Réexaminer explicitement une publication dont le tag a changé ; aucune acceptation silencieuse du nouveau commit. |
 
 Un champ vide avant vérification ne signifie pas qu'il faut le saisir manuellement. Si une preuve obligatoire manque, le contrôle bloque la suite et l'indique.
+
+Le bloc **Dépôt cible** présente la liste et **Mémoriser** sur la première ligne, **Actualiser** en bas à gauche et **Valider** en bas à droite. Après validation, la liste, la mémorisation et Valider sont grisés. **Actualiser** déverrouille le choix, invalide les versions chargées puis relit les dépôts ; cette action manuelle ne revalide pas automatiquement le dépôt par défaut. La validation automatique du défaut reste réservée au chargement initial.

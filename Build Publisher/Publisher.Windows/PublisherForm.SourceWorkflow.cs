@@ -14,6 +14,7 @@ public sealed partial class PublisherForm
     private ForgejoConnection? choicesRepositoryTarget;
     private Control repositorySection = null!;
     private Button validateRepository = null!;
+    private bool repositoryChoiceLocked;
     private Panel OriginsPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
@@ -29,12 +30,12 @@ public sealed partial class PublisherForm
     {
         var section = Vertical(); section.AutoSizeMode = AutoSizeMode.GrowAndShrink; repositorySection = section;
         var access = new FlowLayoutPanel { AutoSize = true }; access.Controls.Add(connectionStatus);
-        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(1110, 0); repositoryPanel.Width = 1170;
+        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(800, 0); repositoryPanel.Width = 850;
         section.Controls.Add(repositoryPanel);
         validateRepository = new Button { Text = "Valider", AutoSize = true, AccessibleName = "Valider le dépôt du jeu" };
         validateRepository.Click += async (_, _) => await Run(ValidateGameRepository, "Validation du dépôt et chargement des versions");
         connectionEditor.PlaceRepositoryValidation(validateRepository); section.Controls.Add(access);
-        connectionEditor.RefreshRequested = InitializeRepositorySelection; connectionEditor.CompactRepository();
+        connectionEditor.RefreshRequested = RefreshRepositorySelection; connectionEditor.CompactRepository();
         body.Controls.Add(section);
     }
     private void InvalidateRepositorySelection()
@@ -63,8 +64,17 @@ public sealed partial class PublisherForm
         var accepted = await connectionEditor.ValidateSelection();
         sessionConnection = accepted.Connection; sessionAuthorization = accepted.Authorization; choicesRepositoryTarget = accepted.Connection;
         await RefreshForgejo();
+        repositoryChoiceLocked = true;
     }
-    private async Task InitializeRepositorySelection()
+    private Task InitializeRepositorySelection() => LoadRepositorySelection(true);
+    private Task RefreshRepositorySelection() => RefreshRepositorySelection(null);
+    private async Task RefreshRepositorySelection(Func<Task>? refresh)
+    {
+        repositoryChoiceLocked = false; InvalidateRepositorySelection();
+        if (refresh != null) await refresh(); else await LoadRepositorySelection(false);
+        Render();
+    }
+    private async Task LoadRepositorySelection(bool autoValidate)
     {
         if (!NeedsRepository || smokeTest) return;
         try
@@ -84,8 +94,8 @@ public sealed partial class PublisherForm
                     if (!connectionEditor.ShowLogin(this)) { status.Text = "Connexion annulée. Aucun dépôt validé."; return; }
                 }
             }
-            if (connectionEditor.CanAutoValidate) await ValidateGameRepository();
-            else status.Text = "Choisissez le dépôt du jeu, puis cliquez sur Valider le dépôt.";
+            if (autoValidate && connectionEditor.CanAutoValidate) await ValidateGameRepository();
+            else status.Text = "Choisissez le dépôt cible, puis cliquez sur Valider.";
         }
         catch (PublisherException ex) { status.Text = "Connexion ou dépôt indisponible : " + ex.Message + " Réessayez depuis la sélection des sources."; }
     }
@@ -127,10 +137,11 @@ public sealed partial class PublisherForm
     private void RenderConnectionStage()
     {
         connectionEditor.RepositoryPanel.Enabled = !busy && !ConnectionLocked;
+        connectionEditor.LockRepositoryChoice(repositoryChoiceLocked);
         repositorySection.Visible = NeedsRepository;
-        forgejoSettingsItem.Enabled = cacheSettingsItem.Enabled = !busy && !ConnectionLocked;
-        forgejoSettingsItem.ToolTipText = cacheSettingsItem.ToolTipText = ConnectionLocked ? "Revenez à la sélection des sources pour modifier les réglages." : "Configurer l'accès Forgejo";
-        validateRepository.Enabled = !busy && !ConnectionLocked && NeedsRepository && connectionEditor.CanValidate;
+        forgejoSettingsItem.Enabled = cacheSettingsItem.Enabled = !busy && !ConnectionLocked && !repositoryChoiceLocked;
+        forgejoSettingsItem.ToolTipText = cacheSettingsItem.ToolTipText = repositoryChoiceLocked ? "Actualiser le dépôt cible pour déverrouiller les réglages." : ConnectionLocked ? "Revenez à la sélection des sources pour modifier les réglages." : "Configurer l'accès Forgejo";
+        validateRepository.Enabled = !busy && !ConnectionLocked && !repositoryChoiceLocked && NeedsRepository && connectionEditor.CanValidate;
     }
 }
 internal sealed class SourceList : ComboBox

@@ -27,6 +27,12 @@ public sealed partial class PublisherForm
             "Le bloc dépôt doit suivre son contenu réel sans réserver une hauteur calculée pour une largeur nulle.");
         Check(actions.Height <= lowestAction + actions.Padding.Bottom + actions.Font.Height * 2,
             "La barre du dépôt ne doit pas conserver de hauteur vide après déplacement depuis la fenêtre de connexion.");
+        repositoryChoiceLocked = true; Render();
+        Check(!validateRepository.Enabled && !connectionEditor.RepositoryChoiceEnabled && !forgejoSettingsItem.Enabled && connectionEditor.RepositoryPanel.Enabled,
+            "Un dépôt validé doit verrouiller les choix et la connexion tout en conservant Actualiser accessible.");
+        calls = 0; await RefreshRepositorySelection(() => { calls++; return Task.CompletedTask; }); Render();
+        Check(calls == 1 && !repositoryChoiceLocked && !RepositoryChoicesAvailable && forgejoSettingsItem.Enabled,
+            "Actualiser doit déverrouiller et invalider les versions sans revalidation automatique.");
         var savedChoices = draft.Capture(); savedChoices.Fields["sourceStage"] = "1";
         RestoreDraft(savedChoices); Render();
         Check(sourceStage == 2 && originsAccepted && !RepositoryChoicesAvailable && !ConnectionLocked, "Un ancien brouillon Connexion doit migrer vers Sélection sans réutiliser sa validation.");
