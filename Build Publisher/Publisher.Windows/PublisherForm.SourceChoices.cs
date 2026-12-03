@@ -34,7 +34,7 @@ public sealed partial class PublisherForm
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         parent.Controls.Add(SourceGroup("Original de référence — baseline", baselineRemotePanel, baselineLocalPanel));
-        parent.Controls.Add(SourceGroup("Version modifiée à distribuer", candidateRemotePanel, candidateLocalPanel));
+        modifiedSourceGroup = SourceGroup("Version modifiée à distribuer", candidateRemotePanel, candidateLocalPanel); parent.Controls.Add(modifiedSourceGroup);
         parent.Controls.Add(localApproval);
         void Change(bool original)
         {
@@ -104,7 +104,7 @@ public sealed partial class PublisherForm
         var baselineId = remote.Baseline ?? ((FrozenDirectorySource)originalSource).Identity; var candidateId = remote.Candidate ?? ((FrozenDirectorySource)candidateSource).Identity;
         var counts = await Task.Run(() => (Baseline: SourceFileCount(originalSource, baselineId), Candidate: SourceFileCount(candidateSource, candidateId)));
         var totalFiles = counts.Baseline + counts.Candidate;
-        var original = await InspectWithActivity(originalSource, baselineId, "Baseline", 0, totalFiles); var modified = await InspectWithActivity(candidateSource, candidateId, "Version modifiée", counts.Baseline, totalFiles);
+        var original = await InspectWithActivity(originalSource, baselineId, "Baseline", 0, totalFiles); var modified = await InspectWithActivity(candidateSource, candidateId, PatchActivityName, counts.Baseline, totalFiles);
 
         var provenance = new SourceProvenance(new(BaselineFromRepository ? "forgejo" : "local", original.Commit, original.InventorySha256), new(CandidateFromRepository ? "forgejo" : "local", modified.Commit, modified.InventorySha256));
         var previous = loading; loading = true;

@@ -108,6 +108,20 @@ internal static class ForgejoChecks
         var legacy = draft.Capture() with { Schema = "star-seagulls.publisher-preparation/1", Release = null };
         Check(PreparationDraft.Restore(legacy).Release == null && PreparationDraft.Restore(legacy).Fields["notesText"] == "my edited notes", "legacy drafts retain notes and require explicit publication association");
         Check(!Encoding.UTF8.GetString(Json.Bytes(draft.Capture())).Contains("fixture-token"), "draft contains no API authorization");
+        var repoReads = new List<string>();
+        using (var client = new ForgejoClient(c, "fixture-token", new Replies(request =>
+        {
+            repoReads.Add(request.RequestUri!.PathAndQuery);
+            return Ok(request.RequestUri.Query.Contains("page=1&") ? "[{\"owner\":{\"login\":\"fixture\"},\"name\":\"game\",\"full_name\":\"fixture/game\",\"ssh_url\":\"git@fixture.invalid:fixture/game.git\"}]" : "[]");
+        })))
+        {
+            var repositories = await client.Repositories();
+            Check(repositories.Single().Owner == "fixture" && repositories.Single().Name == "game", "repository list fills owner and name from API");
+            Check(repoReads.Count == 2 && repoReads.All(p => p.StartsWith("/api/v1/user/repos?", StringComparison.Ordinal)), "repository refresh never loads publications or Git content");
+        }
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[{\"name\":\"bad\"}]")))) await Reject(async () => await client.Repositories(), "incomplete repository metadata rejected");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => new(HttpStatusCode.Unauthorized)))) await Reject(async () => await client.Repositories(), "repository browsing rejects invalid login");
+        using (var client = new ForgejoClient(c, "", new Replies(_ => Ok("[{\"owner\":{\"login\":\"fixture\"},\"name\":\"game\",\"full_name\":\"fixture/game\",\"ssh_url\":\"git@fixture.invalid:fixture/game.git\"}]")))) await Reject(async () => await client.Repositories(), "repeated repository pages cannot become a valid partial list");
         return checks;
     }
 }

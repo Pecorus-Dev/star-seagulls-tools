@@ -5,7 +5,7 @@ public sealed partial class PublisherForm
     private Panel SourcesPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
-        SetStepHelp(2, "Choisissez votre référence originale et la publication modifiée. La baseline est considérée valide en amont ; aucune attestation Steam ne sera demandée ici.");
+        SetStepHelp(2, "Choisissez votre référence originale et la publication modifiée.");
         AddSourceChoices(body);
         AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
@@ -15,7 +15,7 @@ public sealed partial class PublisherForm
         foreach (var name in new[] { "repository", "baseline", "candidate", "qualification", "input", "proofMode", "snapshotStore" }) InternalField(name);
         fields["qualification"].TextChanged += (_, _) => UpdateBaselineDetails();
         fields["snapshotStore"].TextChanged += (_, _) => { if (!loading) localApproval.Checked = false; };
-        var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); body.Controls.Add(actions);
+        var actions = new FlowLayoutPanel { AutoSize = true }; refreshPublications = AddButton(actions, "Actualiser les choix Forgejo", RefreshForgejo); actions.Controls.Add(sourceRefreshDate); body.Controls.Add(actions);
         var details = new LinkLabel { Text = "Détails des références…", AutoSize = true };
         sourceSummary.Dock = DockStyle.None; sourceSummary.Size = new(1110, 150); sourceSummary.Visible = false;
         details.LinkClicked += (_, _) => sourceSummary.Visible = !sourceSummary.Visible;

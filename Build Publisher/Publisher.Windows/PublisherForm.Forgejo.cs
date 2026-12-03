@@ -33,7 +33,12 @@ public sealed partial class PublisherForm
     }
     private async Task QuickConnect(Func<Task>? configure = null, Func<Task>? refresh = null)
     {
-        if (configure == null && refresh == null) UpdateConnectionStatus();
+        if (configure == null && refresh == null)
+        {
+            var accepted = await connectionEditor.ValidateSelection();
+            sessionConnection = accepted.Connection; sessionAuthorization = accepted.Authorization;
+            await RefreshForgejo(); return;
+        }
         if (!hasStoredAccess)
         {
             await (configure ?? ConfigureForgejo)();
@@ -57,15 +62,13 @@ public sealed partial class PublisherForm
     private Task ConfigureForgejo()
     {
         if (ConnectionLocked) throw new PublisherException("Revenez à l'étape Connexion pour modifier les paramètres Forgejo.");
-        using var dialog = new ForgejoSettingsForm(ConnectionPath, verifiedConnectionTarget);
-        dialog.ShowDialog(this);
-        if (dialog.AccessUpdated || dialog.AccessForgotten) { refreshed = null; Edited(0); verifiedConnectionTarget = dialog.ConnectionVerified ? Json.Read<ForgejoConnection>(ConnectionPath).Validate().CredentialTarget : null; sourceSummary.Text = dialog.ConnectionVerified ? "Connexion réussie. Cliquez sur Suivant pour charger les choix du dépôt." : "Accès modifié ou oublié. Cliquez sur Suivant pour vous connecter avant de poursuivre."; }
-        UpdateConnectionStatus();
-        var previousLoading = loading; loading = true; automaticConnection.Checked = ForgejoPreferences.Load(PreferencesPath); loading = previousLoading;
+        NavigateWorkflow(1);
         return Task.CompletedTask;
     }
     private void UpdateConnectionStatus()
     {
+        if (sessionConnection != null && sessionAuthorization != null)
+        { hasStoredAccess = true; connectionStatus.Text = verifiedConnectionTarget == sessionConnection.CredentialTarget ? "Forgejo connecté" : "Accès disponible pour cette session"; connectionStatus.ForeColor = verifiedConnectionTarget != null ? Color.DarkGreen : SystemColors.ControlText; return; }
         hasStoredAccess = false;
         connectionStatus.Text = "Connexion à configurer"; connectionStatus.ForeColor = SystemColors.ControlText; connectionSettingsLink.Text = "Configurer…";
         try
@@ -83,6 +86,7 @@ public sealed partial class PublisherForm
     }
     private ForgejoClient ConnectForgejo(out ForgejoConnection connection)
     {
+        if (sessionConnection != null && sessionAuthorization != null) { connection = sessionConnection; return new(connection, sessionAuthorization); }
         if (!File.Exists(ConnectionPath)) throw new PublisherException("Ouvrez Paramètres → Connexions → Forgejo pour configurer l'accès aux publications du jeu.");
         connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
         var token = WindowsCredentials.Read(connection.CredentialTarget) ?? throw new PublisherException("L'accès mémorisé est absent. Configurez de nouveau la connexion Forgejo.");

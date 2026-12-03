@@ -1,0 +1,24 @@
+namespace StarSeagulls.Publisher.Windows;
+
+public sealed partial class PublisherForm
+{
+    private Control? modifiedSourceGroup;
+    private readonly Label sourceRefreshDate = new() { AutoSize = true, Padding = new(8, 6, 0, 0), Text = "Dernière actualisation : aucune dans cette session" };
+    private string PatchActivityName => "Patch " + (draft.Release?.Release.Tag ?? (string.IsNullOrWhiteSpace(fields["version"].Text) ? "local" : fields["version"].Text));
+    private void UpdateSourceMetadata()
+    {
+        if (refreshed != null) sourceRefreshDate.Text = "Dernière actualisation : " + refreshed.At.LocalDateTime.ToString("g");
+        sourceRefreshDate.Visible = NeedsRepository;
+        var count = releaseList.Items.Count; var suffix = count == 1 ? "" : "s";
+        if (modifiedSourceGroup != null) modifiedSourceGroup.Text = "Version modifiée à distribuer" +
+            (!CandidateFromRepository ? "" : RepositoryChoicesAvailable ? $" — {count} publication{suffix} trouvée{suffix}" : " — références à actualiser");
+    }
+    private string DescribeOperation(Func<Task> action) => action.Method.Name switch
+    {
+        nameof(Advance) => WorkflowStep switch { 0 => "Validation de l'origine des sources", 1 => "Connexion et chargement des références Forgejo", 2 => "Contrôle des sources sélectionnées", 3 => "Validation du contenu du patch", 4 => "Validation de la version et des notes", _ => "Préparation du paquet" },
+        nameof(RefreshForgejo) => "Actualisation des publications et références Forgejo",
+        nameof(Analyze) => "Vérification du contenu du patch",
+        nameof(Prepare) => "Préparation du paquet",
+        _ => "Traitement demandé"
+    };
+}

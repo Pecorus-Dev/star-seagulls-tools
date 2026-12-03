@@ -91,6 +91,10 @@ public sealed record ForgejoRelease(long Id, string Title, string Tag, string No
 }
 public sealed record ReleaseSelection(ForgejoConnection Connection, ForgejoRelease Release, string? Commit, DateTimeOffset SelectedAt);
 public sealed record ForgejoIdentity(string Version, string FullName, string SshUrl);
+public sealed record ForgejoRepository(string Owner, string Name, string FullName, string SshUrl)
+{
+    public override string ToString() => FullName;
+}
 
 public sealed class ForgejoClient : IDisposable
 {
@@ -113,7 +117,7 @@ public sealed class ForgejoClient : IDisposable
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new PublisherException("Connexion refusée. Vérifiez l'identifiant et le mot de passe ou le jeton. Si la double authentification est activée, utilisez un jeton dans les options avancées.");
+                throw new PublisherException("Connexion refusée. Vérifiez l'identifiant et le mot de passe ou le jeton. Si la double authentification est activée, activez Utiliser un jeton dans la partie connexion.");
             if (response.StatusCode == HttpStatusCode.NotFound) throw new PublisherException("Dépôt ou publication introuvable, ou accès non autorisé.");
             if (!response.IsSuccessStatusCode) throw new PublisherException($"Lecture Forgejo impossible (HTTP {(int)response.StatusCode}). Aucune actualisation n'est validée.");
             using var bytes = new MemoryStream(); using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -131,6 +135,25 @@ public sealed class ForgejoClient : IDisposable
     }
     private static string Text(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : throw new PublisherException("Réponse Forgejo incompatible : champ texte manquant.");
     private static bool Flag(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : throw new PublisherException("Réponse Forgejo incompatible : indicateur manquant.");
+    public async Task<List<ForgejoRepository>> Repositories(CancellationToken ct = default)
+    {
+        var result = new List<ForgejoRepository>();
+        for (var page = 1; page <= 100; page++)
+        {
+            using var document = await Get($"user/repos?page={page}&limit=50", ct);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) throw new PublisherException("Liste des dépôts Forgejo incompatible.");
+            if (document.RootElement.GetArrayLength() == 0) return result.OrderBy(r => r.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (!item.TryGetProperty("owner", out var ownerData) || ownerData.ValueKind != JsonValueKind.Object) throw new PublisherException("Propriétaire absent dans la liste des dépôts.");
+                var name = Text(item, "name"); var owner = Text(ownerData, "login"); var full = Text(item, "full_name");
+                _ = new ForgejoConnection(connection.Server, owner, name).Validate();
+                if (full != owner + "/" + name || result.Any(r => r.FullName == full)) throw new PublisherException("Liste des dépôts incohérente ou pagination répétée.");
+                result.Add(new(owner, name, full, Text(item, "ssh_url")));
+            }
+        }
+        throw new PublisherException("Trop de dépôts : aucune liste partielle n'est validée.");
+    }
     public async Task<ForgejoIdentity> TestConnection(string expectedSshOrigin, CancellationToken ct = default)
     {
         using var version = await Get("version", ct); using var repo = await Get(connection.RepoPath, ct);

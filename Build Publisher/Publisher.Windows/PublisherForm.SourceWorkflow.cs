@@ -19,17 +19,22 @@ public sealed partial class PublisherForm
         AddOriginChoices(body);
         return panel;
     }
+    private ForgejoConnectionEditor connectionEditor = null!;
+    private ForgejoConnection? sessionConnection;
+    private ForgejoAuthorization? sessionAuthorization;
     private Panel ConnectionPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
-        SetStepHelp(1, "Connectez-vous au dépôt du jeu. Cette connexion sert aux deux sources Forgejo.");
-        body.Controls.Add(connectionDestination);
-        var line = new FlowLayoutPanel { AutoSize = true }; line.Controls.Add(connectionStatus); line.Controls.Add(connectionSettingsLink); body.Controls.Add(line);
-        connectionSettingsLink.LinkClicked += async (_, _) => await Run(ConfigureForgejo);
+        SetStepHelp(1, "Connectez-vous puis choisissez le dépôt du jeu. Suivant vérifie le dépôt et charge ses références.");
+        connectionEditor = new(ConnectionPath, (action, name) => Run(action, name), () =>
+        {
+            sessionConnection = null; sessionAuthorization = null; refreshed = null; verifiedConnectionTarget = null;
+            if (ready && !loading) { UpdateConnectionStatus(); Edited(0); }
+        }, Activity, cancellation.Token);
+        body.Controls.Add(connectionEditor);
         automaticConnection.Checked = ForgejoPreferences.Load(PreferencesPath);
         automaticConnection.CheckedChanged += (_, _) => { if (!loading) ForgejoPreferences.Save(PreferencesPath, automaticConnection.Checked); };
-        body.Controls.Add(WithHelp(automaticConnection, "Si cette option est cochée, la connexion démarre à l'ouverture de cette étape. Après réussite, cliquez sur Suivant."));
-        quickConnection.Click += async (_, _) => await Run(() => ConnectSourceStage()); body.Controls.Add(quickConnection);
+        body.Controls.Add(automaticConnection);
         return panel;
     }
     private async Task ConnectSourceStage(Func<Task>? connect = null)
@@ -56,7 +61,8 @@ public sealed partial class PublisherForm
         }
         if (sourceStage == 1)
         {
-            if (!RepositoryChoicesAvailable) { await ConnectSourceStage(); return false; }
+            if (!RepositoryChoicesAvailable) await ConnectSourceStage();
+            if (!RepositoryChoicesAvailable) return false;
             sourceStage = 2;
             return false;
         }
@@ -93,7 +99,7 @@ public sealed partial class PublisherForm
     }
     private void RenderConnectionStage()
     {
-        var text = "Aucun accès mémorisé. Ouvrez Paramètres pour renseigner votre connexion.";
+        var text = "Renseignez votre accès dans cette étape.";
         try
         {
             if (File.Exists(ConnectionPath))
@@ -106,6 +112,7 @@ public sealed partial class PublisherForm
         }
         catch { text = "Paramètres mémorisés à vérifier avant connexion."; }
         connectionDestination.Text = text;
+        connectionEditor.Enabled = !busy && !ConnectionLocked;
         forgejoSettingsItem.Enabled = cacheSettingsItem.Enabled = !busy && !ConnectionLocked;
         forgejoSettingsItem.ToolTipText = cacheSettingsItem.ToolTipText = ConnectionLocked ? "Revenez à l'étape Connexion pour modifier les sources." : "Configurer l'accès avant validation";
         automaticConnection.Enabled = !busy && !ConnectionLocked;

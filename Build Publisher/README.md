@@ -1,5 +1,7 @@
 # Build Publisher — Windows local
 
+La [connexion Forgejo](docs/forgejo-connection-step.md) est intégrée au fil d'Ariane, avec choix du dépôt par liste API, propriétaire automatique, jeton visible et mémorisation facultative. Les sources affichent le nombre de publications et la date du dernier rafraîchissement ; les journaux identifient le patch par son tag.
+
 La [baseline sélectionnée est considérée valide en amont](docs/publisher-reference-contract.md) : aucune attestation Steam ne sera obligatoire et son absence ne force plus un essai privé. Publisher conserve les contrôles Git/LFS et les empreintes de provenance. Les journaux restent redimensionnables entre les commandes et la navigation.
 
 La [version et le paquet précédent](docs/package-planning.md) sont désormais proposés automatiquement : nom du tag Forgejo, itération `-test.x` en essai privé et historique compatible, avec choix explicite si plusieurs chaînes existent.

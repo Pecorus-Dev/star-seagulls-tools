@@ -55,7 +55,7 @@ public sealed partial class PublisherForm : PublisherWindow
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new(16) };
         foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize }) layout.RowStyles.Add(new(style, style == SizeType.Percent ? 100 : 0));
         var parameters = new ToolStripMenuItem("⚙ &Paramètres ▾") { BackColor = SystemColors.ControlLight, Padding = new(10, 5, 10, 5), ToolTipText = "Ouvrir les réglages de l'application" }; var connections = new ToolStripMenuItem("&Connexions");
-        connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); settingsMenu.Items.Add(parameters);
+        settingsMenu.Items.Add(parameters);
         cacheSettingsItem.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cacheSettingsItem);
         var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
         forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
@@ -103,7 +103,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private static TableLayoutPanel PageLayout() { var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 }; t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.AutoSize)); t.RowStyles.Add(new(SizeType.Percent, 100)); return t; }
     private Button AddButton(Control parent, string text, Func<Task> action)
     {
-        var b = new Button { Text = text, AutoSize = true }; b.Click += async (_, _) => await Run(action); parent.Controls.Add(b); return b;
+        var b = new Button { Text = text, AutoSize = true }; b.Click += async (_, _) => await Run(action, text.TrimEnd('…')); parent.Controls.Add(b); return b;
     }
     private TextBox Field(TableLayoutPanel table, string name, string label, int earliest, string? picker = null)
     {
@@ -244,17 +244,19 @@ public sealed partial class PublisherForm : PublisherWindow
         beta.Enabled = stable.Enabled = !busy && packageDirectory != null && !packageRequiresSourceAdoption;
         RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage(); RenderExperiment();
         prepareAction.Enabled = !busy && draft.Step == 3 && draft.ReportVerified;
-        UpdateDecisionCount();
+        UpdateDecisionCount(); UpdateSourceMetadata();
+        if (!smokeTest && WorkflowStep == 1) next.Enabled = !busy && connectionEditor.CanValidate;
     }
-    private async Task Run(Func<Task> action)
+    private async Task Run(Func<Task> action, string? operation = null)
     {
+        operation ??= DescribeOperation(action);
         if (busy) return; busy = true; content.Enabled = false; UseWaitCursor = true; Render(); status.Text = "Opération en cours…";
         Volatile.Write(ref measuredPercent, -1);
-        operationWatch.Restart(); FlushActivity(); activityTimer.Start(); Activity("Opération en cours…");
+        operationWatch.Restart(); FlushActivity(); activityTimer.Start(); Activity(operation + "…");
         await Task.Yield();
         try { await action(); if (status.Text == "Opération en cours…") status.Text = "Opération terminée. Consultez le résultat de cette étape."; }
         catch (Exception ex) { status.Text = "Bloqué : " + ex.Message; if (!smokeTest) MessageBox.Show(this, ex.Message, "Publisher — étape à compléter", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { activityTimer.Stop(); operationWatch.Stop(); busy = false; Volatile.Write(ref measuredPercent, -1); FlushActivity(); Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : "Opération terminée."); content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
+        finally { activityTimer.Stop(); operationWatch.Stop(); busy = false; Volatile.Write(ref measuredPercent, -1); FlushActivity(); Activity(status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : operation + " : terminé."); content.Enabled = true; UseWaitCursor = false; SaveDraft(); Render(); }
     }
     private async Task Advance()
     {
@@ -294,8 +296,8 @@ public sealed partial class PublisherForm : PublisherWindow
                     releaseList.SelectedItem = releases.SingleOrDefault(r => r.Id == saved.Release.Id && r.Fingerprint == saved.Release.Fingerprint);
             }
             finally { loading = false; }
-            refreshed = references; TrySelectInput();
-            sourceSummary.Text = $"Actualisation complète : {releases.Count} publications, {references.At.LocalDateTime:g}.\r\n" +
+            refreshed = references; sourceRefreshDate.Text = "Dernière actualisation : " + references.At.LocalDateTime.ToString("g"); TrySelectInput();
+            sourceSummary.Text = "Références Forgejo actualisées.\r\n" +
                 (releaseList.SelectedItem == null ? "Choisissez explicitement une publication. La sélection sauvegardée éventuelle reste consultable ; une publication absente ou modifiée n'est pas revalidée." : "Sélection conservée. Vérifiez les sources pour continuer.");
         }
         catch { refreshed = null; verifiedConnectionTarget = null; UpdateConnectionStatus(); sourceSummary.Text = "Actualisation échouée : travail conservé, sources non vérifiées. Recommencez après avoir rétabli l'accès."; throw; }
@@ -340,7 +342,7 @@ public sealed partial class PublisherForm : PublisherWindow
             qualificationStamp = File.Exists(fields["qualification"].Text) ? QualificationStamp() : null;
         }
         if (draft.Sources is { } existingPins && existingPins.Repository == pins.Repository && existingPins.BaselineCommit == pins.BaselineCommit && existingPins.CandidateCommit == pins.CandidateCommit && draft.AvailableThrough >= 1 && ruleRows.All(r => r.Bound)) { Volatile.Write(ref measuredPercent, 100); return; }
-        var candidateSnapshot = await InspectWithActivity(source, pins.CandidateCommit, "Version modifiée", counts.Baseline, totalFiles);
+        var candidateSnapshot = await InspectWithActivity(source, pins.CandidateCommit, PatchActivityName, counts.Baseline, totalFiles);
         Activity("Comparaison des empreintes et reprise des décisions…"); ReconcileRules(baselineSnapshot, candidateSnapshot); Volatile.Write(ref measuredPercent, 100);
         var paths = Rules();
         loading = true; fields["baseline"].Text = pins.BaselineCommit; fields["candidate"].Text = pins.CandidateCommit; loading = false;
@@ -429,6 +431,7 @@ public sealed partial class PublisherForm : PublisherWindow
     internal async Task VerifyFixtureSession(string session)
     {
         if (releaseList.Enabled || baselineList.Enabled || !next.Enabled || refreshPublications!.Enabled || !quickConnection.Enabled) throw new Exception("Les choix du dépôt doivent être grisés avant connexion, mais Suivant doit permettre de se connecter.");
+        await ForgejoConnectionEditor.VerifyFixture(this, store.Directory);
         await VerifySourcePreflight();
         await VerifyActivityFeedback();
         await VerifyInitialRepositoryChoices();

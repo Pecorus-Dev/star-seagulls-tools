@@ -31,7 +31,7 @@ public sealed partial class PublisherForm
         decisionActions.Add(AddButton(actions, "Inclure", () => DecideSelection("shared")));
         decisionActions.Add(AddButton(actions, "Exclure", () => DecideSelection("exclude")));
         decisionActions.Add(AddButton(actions, "Remettre à examiner", () => DecideSelection("review")));
-        decisionActions.Add(AddButton(actions, "Tout décocher", () => { SetVisibleChecked(false); return Task.CompletedTask; }));
+
         var recovery = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         recovery.Controls.Add(contentSourceWarning);
         recoverContentSources = AddButton(recovery, "Revérifier les sources…", () => { ReturnToSourceValidation(); SaveDraft(); Render(); return Task.CompletedTask; }); recoverContentSources.Visible = false;

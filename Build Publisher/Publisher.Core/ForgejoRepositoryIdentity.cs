@@ -29,7 +29,7 @@ public sealed record SshRepositoryIdentity(string Host, int Port, string User, s
     {
         var expected = Parse(expectedSsh);
         if (!string.Equals(fullName, connection.Owner + "/" + connection.Repository, StringComparison.OrdinalIgnoreCase) || !string.Equals(fullName, expected.Repository, StringComparison.OrdinalIgnoreCase))
-            throw new PublisherException("Le dépôt sélectionné dans Forgejo n'est pas celui du jeu. Vérifiez le propriétaire et le dépôt dans les options avancées.");
+            throw new PublisherException("Le dépôt sélectionné dans Forgejo n'est pas celui du jeu. Choisissez le dépôt du jeu dans la liste des dépôts.");
         var advertised = Parse(advertisedSsh);
         if (!string.Equals(advertised.Repository, expected.Repository, StringComparison.OrdinalIgnoreCase) || advertised.User != expected.User)
             throw new PublisherException("L'adresse SSH annoncée par Forgejo désigne un autre dépôt ou utilisateur SSH. Vérifiez la configuration du dépôt.");
