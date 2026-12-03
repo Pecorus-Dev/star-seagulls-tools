@@ -122,6 +122,9 @@ public sealed partial class PublisherForm
             return Task.CompletedTask;
         }) || calls != 2 || !RepositoryChoicesAvailable || draft.Sources != null)
             throw new Exception("Le premier chargement doit attendre la sélection explicite.");
+        await Run(async () => { if (await EnsureInitialRepositoryChoices()) throw new Exception("Sélection vide acceptée."); }, "Validation des sources de fixture");
+        if (!status.Text.StartsWith("À compléter :", StringComparison.Ordinal) || !operationLog.Text.Contains("Validation incomplète") || incompleteSourceFocus != null)
+            throw new Exception("Un choix manquant doit expliquer le blocage, sans faux succès, puis rétablir le focus après le traitement.");
         // Loaded lists are not fetched again just because no selection has been made yet.
         if (await EnsureInitialRepositoryChoices(() => throw new Exception("Actualisation initiale répétée.")))
             throw new Exception("Les listes vides ne doivent pas permettre de continuer.");

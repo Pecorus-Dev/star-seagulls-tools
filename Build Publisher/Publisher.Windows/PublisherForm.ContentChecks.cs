@@ -20,6 +20,8 @@ public sealed partial class PublisherForm
         Check(new RuleRow(remembered).Reason == "Décision antérieure" && new RuleRow(ContentDecisions.Restored(remembered)).Reason == "Restauré (\"Choix manuel\")",
             "L'affichage doit distinguer une décision antérieure et un brouillon restauré, sans perdre le motif initial.");
         SetRules([new("data/a.pak", "review", "", hash, other, true), new("cloud/server.xml", "review", "", null, other, true), new("data/old.lua", "review", "", hash, null, true), new("accounts/private.db", "exclude", "Protégé", null, other, true)]);
+        decisionFilter.SelectedIndex = 5;
+        Check(visibleRules.Count == 3 && visibleRules.All(r => !r.Protected), "La vue de travail doit placer les fichiers utiles avant les exclusions, qui restent accessibles via la vue complète.");
         Check(rulesGrid.Columns.Count == 4 && rulesGrid.Columns[1].Width > rulesGrid.Columns[2].Width && rulesGrid.Columns[1].Width >= rulesGrid.Columns[3].Width, "Le fichier doit avoir la priorité de largeur, même avec la lecture agrandie.");
         Check(!rulesGrid.Columns[2].ReadOnly && rulesGrid.Columns[2] is DataGridViewComboBoxColumn, "La décision individuelle doit proposer un menu déroulant.");
         rulesGrid.CurrentCell = rulesGrid.Rows[0].Cells[2]; rulesGrid.BeginEdit(true);

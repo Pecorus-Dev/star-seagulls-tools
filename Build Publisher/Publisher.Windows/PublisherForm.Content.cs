@@ -23,7 +23,7 @@ public sealed partial class PublisherForm
         SetStepHelp(3, "Cochez les fichiers, puis choisissez Inclure ou Exclure. Cocher ne change pas la décision. Tous les fichiers à examiner doivent être traités avant la suite.");
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Top };
-        decisionFilter.Items.AddRange(["Toutes les décisions", "À examiner", "Inclus", "Exclus", "Exclusions protégées"]); decisionFilter.SelectedIndex = 0;
+        decisionFilter.Items.AddRange(["Toutes les décisions", "À examiner", "Inclus", "Exclus", "Exclusions protégées", "À examiner et inclus"]); decisionFilter.SelectedIndex = 5;
         filters.Controls.AddRange([pathFilter, decisionFilter]);
         AddButton(filters, "Effacer les filtres", () => { pathFilter.Clear(); decisionFilter.SelectedIndex = 0; return Task.CompletedTask; }); tools.Controls.Add(filters);
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
@@ -140,7 +140,7 @@ public sealed partial class PublisherForm
         {
         rulesGrid.EndEdit(); visibleRules.RaiseListChangedEvents = false; visibleRules.Clear();
         var matches = ruleRows.Where(r => r.Path.Contains(pathFilter.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
-            (decisionFilter.SelectedIndex <= 0 || decisionFilter.SelectedIndex == 1 && r.Usage == "review" || decisionFilter.SelectedIndex == 2 && r.Usage == "shared" || decisionFilter.SelectedIndex == 3 && r.Decision == "exclude" || decisionFilter.SelectedIndex == 4 && r.Protected)).ToList();
+            (decisionFilter.SelectedIndex <= 0 || decisionFilter.SelectedIndex == 1 && r.Usage == "review" || decisionFilter.SelectedIndex == 2 && r.Usage == "shared" || decisionFilter.SelectedIndex == 3 && r.Decision == "exclude" || decisionFilter.SelectedIndex == 4 && r.Protected || decisionFilter.SelectedIndex == 5 && r.Usage is "review" or "shared")).ToList();
         // A hidden row must never remain selected for a later bulk action.
         foreach (var row in ruleRows.Except(matches).Where(r => r.Checked)) row.Checked = false;
         foreach (var row in matches) visibleRules.Add(row);
@@ -156,7 +156,7 @@ public sealed partial class PublisherForm
     {
         if (filteringRules) return;
         var candidates = visibleRules.Where(r => r.CanCheck && ContentSourcesReady).ToList(); var count = candidates.Count(r => r.Checked);
-        decisionCount.Text = $"{count} fichiers cochés · {visibleRules.Count}/{ruleRows.Count} affichés · {ruleRows.Count(r => r.Usage == "review")} à examiner au total";
+        decisionCount.Text = ContentCountText(count, visibleRules.Count, ruleRows.Count, ruleRows.Count(r => r.Usage == "review"), ruleRows.Count(r => r.Protected));
         checkAllContent.Enabled = candidates.Count > 0;
         checkAllContent.CheckState = count == 0 ? CheckState.Unchecked : count == candidates.Count ? CheckState.Checked : CheckState.Indeterminate;
         foreach (var button in decisionActions) button.Enabled = count > 0;
@@ -166,6 +166,8 @@ public sealed partial class PublisherForm
         foreach (DataGridViewRow gridRow in rulesGrid.Rows)
             if (gridRow.DataBoundItem is RuleRow row) gridRow.ReadOnly = !row.CanCheck || !ContentSourcesReady;
     }
+    private static string ContentCountText(int count, int visible, int total, int review, int protectedCount) =>
+        $"{count} fichier{(count > 1 ? "s cochés" : " coché")} · {visible}/{total} affiché{(visible > 1 ? "s" : "")} · {review} à examiner · {protectedCount} exclusion{(protectedCount > 1 ? "s protégées" : " protégée")}";
     private void ReturnToSourceValidation()
     {
         draft.Go(0); sourceStage = 2;

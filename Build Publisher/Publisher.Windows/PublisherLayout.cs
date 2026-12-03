@@ -1,5 +1,40 @@
 namespace StarSeagulls.Publisher.Windows;
 
+internal sealed class PublisherScrollPage : Panel
+{
+    public PublisherScrollPage() { AutoScroll = true; AutoScrollMargin = new(0, 12); }
+    protected override void OnControlAdded(ControlEventArgs e)
+    {
+        base.OnControlAdded(e);
+        if (e.Control != null) Track(e.Control);
+    }
+    private void Track(Control control)
+    {
+        control.Enter += (_, _) =>
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            // ContainerControl can reset scrolling while it activates a child. Follow the settled focus.
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || control.IsDisposed || !control.Visible || !control.ContainsFocus && FindForm()?.ActiveControl != control) return;
+                RevealControl(control);
+            });
+        };
+        control.ControlAdded += (_, e) => { if (e.Control != null) Track(e.Control); };
+        foreach (Control child in control.Controls) Track(child);
+    }
+    internal void RevealControl(Control control)
+    {
+        var target = control;
+        if (control.Parent is TableLayoutPanel table)
+        {
+            var row = table.GetRow(control);
+            target = table.Controls.Cast<Control>().Where(c => table.GetRow(c) == row).OrderByDescending(c => c.Height).FirstOrDefault() ?? control;
+        }
+        ScrollControlIntoView(target.Height <= ClientSize.Height ? target : control);
+    }
+}
+
 // Native combo boxes enforce their font-dependent height after the table measures them.
 // Recenter the actual height, rather than retaining the table's stale preferred-height offset.
 internal sealed class CenteredControlRow : TableLayoutPanel

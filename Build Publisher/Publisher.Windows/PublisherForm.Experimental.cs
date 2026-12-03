@@ -78,7 +78,7 @@ public sealed partial class PublisherForm
         if (beta.Enabled || stable.Enabled || !packageIsExperiment || !packageSummary.Text.Contains("non vérifiée")) throw new Exception("Un essai rouvert doit rester bloqué à la publication.");
         try { await Publish("beta"); throw new Exception("Une action de publication d'essai doit être refusée avant le choix des accès."); } catch (PublisherException) { }
         using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, "private-experiment-package.png"));
-        NavigateWorkflow(0); candidateModeChoice.SelectedIndex = 1;
+        ReturnToDraft(); NavigateWorkflow(0); candidateModeChoice.SelectedIndex = 1;
         if (ExperimentSelected || ExperimentActive) throw new Exception("Changer pour une source locale doit désactiver le choix expérimental Forgejo.");
     }
 }

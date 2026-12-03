@@ -6,6 +6,9 @@ public sealed partial class PublisherForm
     private readonly SourceModeSelector candidateModeChoice = new() { AccessibleName = "Origine de la version modifiée" };
     private readonly CheckBox localApproval = new() { AutoSize = true, MaximumSize = new(1150, 0), Text = "Je confirme la capture de ces dossiers locaux prêts à être utilisés, y compris leurs modifications non committées s'il s'agit de dossiers de travail." };
     private Panel baselineRemotePanel = null!, baselineLocalPanel = null!, candidateRemotePanel = null!, candidateLocalPanel = null!;
+    private readonly Label originalChoicePrompt = new() { AutoSize = true, Dock = DockStyle.Top, ForeColor = Color.DarkOrange };
+    private readonly Label modifiedChoicePrompt = new() { AutoSize = true, Dock = DockStyle.Top, ForeColor = Color.DarkOrange };
+    private Control? incompleteSourceFocus;
     private PreparedSourcePair? preparedPair;
     private bool BaselineFromRepository => !fields.TryGetValue("baselineMode", out var mode) || mode.Text != "local";
     private bool CandidateFromRepository => !fields.TryGetValue("candidateMode", out var mode) || mode.Text != "local";
@@ -29,8 +32,8 @@ public sealed partial class PublisherForm
     private void AddSourceChoices(Control parent)
     {
         InternalField("baselineMode"); InternalField("candidateMode");
-        baselineRemotePanel = Vertical(); baselineRemotePanel.Controls.Add(baselineList);
-        candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
+        baselineRemotePanel = Vertical(); baselineRemotePanel.Controls.Add(baselineList); baselineRemotePanel.Controls.Add(originalChoicePrompt);
+        candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); candidateRemotePanel.Controls.Add(modifiedChoicePrompt); releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
         baselineLocalPanel = Vertical(); var originalTable = Table(); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); InternalField("localQualification"); baselineLocalPanel.Controls.Add(originalTable);
         baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Choisissez votre référence originale. Sa validation relève de votre gestion des baselines ; Publisher fige les contenus sans demander une attestation Steam."));
         candidateLocalPanel = Vertical(); var candidateTable = Table(); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
@@ -62,6 +65,12 @@ public sealed partial class PublisherForm
         baselineRemotePanel.Visible = BaselineFromRepository; baselineLocalPanel.Visible = !BaselineFromRepository; candidateRemotePanel.Visible = CandidateFromRepository; candidateLocalPanel.Visible = !CandidateFromRepository; localApproval.Visible = HasLocalSource;
         baselineModeChoice.Enabled = candidateModeChoice.Enabled = !busy && draft.Step == 0 && sourceStage == 0;
         if (fields.TryGetValue("snapshotStore", out var field)) field.ReadOnly = busy || draft.Step != 0 || sourceStage != 2;
+    }
+    private void UpdateSourceSelectionPrompt()
+    {
+        originalChoicePrompt.Text = RepositoryChoicesAvailable && BaselineFromRepository && baselineList.SelectedItem == null ? "Sélectionnez une référence originale pour continuer." : "";
+        modifiedChoicePrompt.Text = RepositoryChoicesAvailable && CandidateFromRepository && releaseList.SelectedItem == null ? "Sélectionnez une publication pour continuer." : "";
+        originalChoicePrompt.Visible = originalChoicePrompt.Text.Length > 0; modifiedChoicePrompt.Visible = modifiedChoicePrompt.Text.Length > 0;
     }
     private async Task ExportLocalInventory()
     {

@@ -123,7 +123,7 @@ public sealed partial class PublisherForm
     }
     private void NavigateWorkflow(int screen)
     {
-        if (busy || welcome != null || screen == 1) return;
+        if (busy || welcome != null || viewingSavedPackage || screen == 1) return;
         if (screen == 0)
         {
             draft.Go(0); sourceStage = 0; originsAccepted = false; viewingSavedPackage = false;
@@ -139,7 +139,7 @@ public sealed partial class PublisherForm
     }
     private void PreviousWorkflow()
     {
-        if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); return; }
+        if (viewingSavedPackage) { ReturnToDraft(); return; }
         var target = WorkflowStep - 1; if (target == 1) target = 0;
         NavigateWorkflow(Math.Max(0, target));
     }

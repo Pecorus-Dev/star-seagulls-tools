@@ -18,7 +18,7 @@ public sealed partial class PublisherForm
             if (connect != null) await connect();
             if (!RepositoryChoicesAvailable)
             {
-                status.Text = "Validez le dépôt du jeu pour charger les baselines et les publications.";
+                status.Text = "À compléter : validez le dépôt du jeu pour charger les baselines et les publications.";
                 return false;
             }
         }
@@ -27,6 +27,10 @@ public sealed partial class PublisherForm
             sourceSummary.Text = "Choix Forgejo chargés. Sélectionnez " +
                 (BaselineFromRepository && CandidateFromRepository ? "la baseline et la publication" : BaselineFromRepository ? "la baseline" : "la publication") +
                 ", puis cliquez sur Suivant. Aucun choix n'est fait automatiquement.";
+            UpdateSourceSelectionPrompt();
+            var missing = BaselineFromRepository && baselineList.SelectedItem == null ? (Control)baselineList : releaseList;
+            status.Text = "À compléter : " + (missing == baselineList ? originalChoicePrompt.Text : modifiedChoicePrompt.Text);
+            if (busy) incompleteSourceFocus = missing; else missing.Select();
             return false;
         }
         return true;
