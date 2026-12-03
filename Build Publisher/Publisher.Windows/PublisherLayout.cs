@@ -1,5 +1,43 @@
 namespace StarSeagulls.Publisher.Windows;
 
+// Native combo boxes enforce their font-dependent height after the table measures them.
+// Recenter the actual height, rather than retaining the table's stale preferred-height offset.
+internal sealed class CenteredControlRow : TableLayoutPanel
+{
+    private bool centering;
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (centering) return;
+        centering = true;
+        try
+        {
+            foreach (Control child in Controls)
+                child.Top = Padding.Top + Math.Max(0, (ClientSize.Height - Padding.Vertical - child.Height) / 2);
+        }
+        finally { centering = false; }
+    }
+}
+
+// Explicit rows preserve insertion order even when docking changes the native control order.
+internal sealed class PublisherStack : TableLayoutPanel
+{
+    private int nextRow;
+    public PublisherStack()
+    {
+        Dock = DockStyle.Top; AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; ColumnCount = 1; RowCount = 0;
+        ColumnStyles.Add(new(SizeType.Percent, 100));
+    }
+    protected override void OnControlAdded(ControlEventArgs e)
+    {
+        base.OnControlAdded(e);
+        if (e.Control == null) return;
+        var row = nextRow++; RowCount = nextRow; RowStyles.Add(new(SizeType.AutoSize));
+        SetCellPosition(e.Control, new(0, row));
+        if (e.Control is not SourceModeSelector) e.Control.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+    }
+}
+
 // Keep readable page widths on wide monitors; tables still use the available page area.
 internal sealed class PublisherWorkspace : Panel
 {
@@ -9,7 +47,6 @@ internal sealed class PublisherWorkspace : Panel
         base.OnControlAdded(e);
         if (e.Control is not Panel page) return;
         page.Dock = DockStyle.None;
-        page.Layout += (_, _) => CenterStack(page);
     }
     protected override void OnLayout(LayoutEventArgs e)
     {
@@ -20,16 +57,8 @@ internal sealed class PublisherWorkspace : Panel
         {
             var maximum = (int)Math.Round(1240 * DeviceDpi / 96d * InterfaceScale.CurrentPercent / 100d);
             var width = Math.Min(ClientSize.Width, maximum);
-            foreach (Control page in Controls) { page.Bounds = new((ClientSize.Width - width) / 2, 0, width, ClientSize.Height); if (page is Panel panel) CenterStack(panel); }
+            foreach (Control page in Controls) page.Bounds = new((ClientSize.Width - width) / 2, 0, width, ClientSize.Height);
         }
         finally { arranging = false; }
-    }
-    private static void CenterStack(Panel page)
-    {
-        if (page.Controls.Count != 1 || page.Controls[0] is not FlowLayoutPanel { AutoSize: true } stack) return;
-        stack.Dock = DockStyle.None;
-        var horizontalOffset = stack.Width > page.ClientSize.Width ? page.AutoScrollPosition.X : 0;
-        var target = new Point(Math.Max(0, (page.ClientSize.Width - stack.Width) / 2) + horizontalOffset, page.AutoScrollPosition.Y);
-        if (stack.Location != target) stack.Location = target;
     }
 }

@@ -29,6 +29,7 @@ public sealed partial class PublisherForm
     {
         // Keep the activity commands above the resizable journal and navigation below it.
         var upper = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+        upper.ColumnStyles.Add(new(SizeType.Percent, 100));
         upper.RowStyles.Add(new(SizeType.Percent, 100));
         upper.RowStyles.Add(new(SizeType.AutoSize)); upper.RowStyles.Add(new(SizeType.AutoSize)); upper.RowStyles.Add(new(SizeType.AutoSize));
         upper.Controls.Add(content, 0, 0); upper.Controls.Add(status, 0, 1); upper.Controls.Add(saveStatus, 0, 2); upper.Controls.Add(ActivityPanel(), 0, 3);

@@ -25,6 +25,21 @@ public sealed partial class PublisherForm
         rulesGrid.CurrentCell = rulesGrid.Rows[0].Cells[2]; rulesGrid.BeginEdit(true);
         var decisionEditor = rulesGrid.EditingControl as DataGridViewComboBoxEditingControl;
         Check(decisionEditor != null, "Le menu individuel doit être éditable.");
+        Check(decisionEditor!.DrawMode == DrawMode.OwnerDrawFixed, "Les couleurs doivent être propres à chaque option du menu.");
+        foreach (var selected in new[] { false, true })
+        {
+            using var picture = new Bitmap(400, 40);
+            using var graphics = Graphics.FromImage(picture);
+            var expected = new[] { Color.DarkOrange, Color.DarkGreen, Color.Firebrick };
+            for (var option = 0; option < 3; option++)
+            {
+                DrawDecisionOption(decisionEditor, new DrawItemEventArgs(graphics, decisionEditor.Font, new(0, 0, 400, 40), option, selected ? DrawItemState.Selected : DrawItemState.None));
+                var found = false;
+                for (var y = 0; y < picture.Height && !found; y++)
+                    for (var x = 0; x < picture.Width && !found; x++) found = picture.GetPixel(x, y).ToArgb() == expected[option].ToArgb();
+                Check(found, "Chaque option doit garder sa couleur propre, même sélectionnée : " + option);
+            }
+        }
         decisionEditor!.SelectedValue = "shared"; rulesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); rulesGrid.EndEdit();
         Check(ruleRows[0].Usage == "shared" && ruleRows[0].Reason == "Choix manuel", "Le menu individuel doit appliquer la décision et son motif sans redondance.");
         ruleRows[0].Reason = "";

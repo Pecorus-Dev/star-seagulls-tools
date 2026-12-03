@@ -31,7 +31,7 @@ public sealed partial class PublisherForm
     private void AddRepositorySelection(Control body)
     {
         var section = Vertical(); section.AutoSizeMode = AutoSizeMode.GrowAndShrink; section.Margin = Padding.Empty; repositorySection = section;
-        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(1170, 0); repositoryPanel.Width = 1170;
+        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = Size.Empty;
         section.Controls.Add(repositoryPanel);
         validateRepository = new Button { Text = "Valider", AutoSize = true, AccessibleName = "Valider le dépôt du jeu" };
         validateRepository.Click += async (_, _) => await Run(ValidateGameRepository, "Validation du dépôt et chargement des versions");

@@ -12,10 +12,10 @@ public sealed partial class PublisherForm
     private bool NeedsRepository => BaselineFromRepository || CandidateFromRepository;
     private bool HasLocalSource => !BaselineFromRepository || !CandidateFromRepository;
     private sealed record PreparedSourcePair(IContentSource Baseline, IContentSource Candidate, Snapshot Original, Snapshot Modified, SteamQualification? Qualification, SourceProvenance Provenance);
-    private static FlowLayoutPanel Vertical() => new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+    private static TableLayoutPanel Vertical() => new PublisherStack();
     private static Control SourceGroup(string title, params Control[] children)
     {
-        var box = new GroupBox { Text = title, Width = 1170, MinimumSize = new(1170, 0), Padding = new(12), Margin = new(0, 0, 0, 12) };
+        var box = new GroupBox { Text = title, Dock = DockStyle.Top, Padding = new(12), Margin = new(0, 0, 0, 12) };
         var body = Vertical(); box.Controls.Add(body); body.Controls.AddRange(children);
         void Fit() { var height = body.Bottom + box.Padding.Bottom; if (box.Height != height) box.Height = height; }
         body.SizeChanged += (_, _) => Fit(); body.LocationChanged += (_, _) => Fit(); box.Layout += (_, _) => Fit(); Fit(); return box;
@@ -29,11 +29,11 @@ public sealed partial class PublisherForm
     private void AddSourceChoices(Control parent)
     {
         InternalField("baselineMode"); InternalField("candidateMode");
-        baselineRemotePanel = Vertical(); baselineRemotePanel.Controls.Add(baselineList); baselineList.MinimumSize = new(1110, 0);
-        candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); releaseList.MinimumSize = new(1110, 0); releasePreview.Width = 1110; releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
-        baselineLocalPanel = Vertical(); var originalTable = Table(); originalTable.MinimumSize = new(1110, 0); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); InternalField("localQualification"); baselineLocalPanel.Controls.Add(originalTable);
+        baselineRemotePanel = Vertical(); baselineRemotePanel.Controls.Add(baselineList);
+        candidateRemotePanel = Vertical(); candidateRemotePanel.Controls.Add(releaseList); releasePreview.Height = 90; candidateRemotePanel.Controls.Add(releasePreview);
+        baselineLocalPanel = Vertical(); var originalTable = Table(); Field(originalTable, "baselineLocal", "Dossier original local", 0, "folder"); InternalField("localQualification"); baselineLocalPanel.Controls.Add(originalTable);
         baselineLocalPanel.Controls.Add(HelpCaption("Original local", "Choisissez votre référence originale. Sa validation relève de votre gestion des baselines ; Publisher fige les contenus sans demander une attestation Steam."));
-        candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
+        candidateLocalPanel = Vertical(); var candidateTable = Table(); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         originalSourceGroup = SourceGroup("Original de référence", baselineRemotePanel, baselineLocalPanel); parent.Controls.Add(originalSourceGroup);
         modifiedSourceGroup = SourceGroup("Version à distribuer", candidateRemotePanel, candidateLocalPanel); parent.Controls.Add(modifiedSourceGroup);

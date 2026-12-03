@@ -55,6 +55,13 @@ public sealed partial class PublisherForm
         rulesGrid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Space && rulesGrid.CurrentCell?.ColumnIndex == 0) { ToggleContentRow(rulesGrid.CurrentCell.RowIndex); e.Handled = true; e.SuppressKeyPress = true; } };
         rulesGrid.CellValueChanged += (_, _) => UpdateDecisionCount();
         rulesGrid.DataBindingComplete += (_, _) => StyleContentRows();
+        rulesGrid.EditingControlShowing += (_, e) =>
+        {
+            if (e.Control is not DataGridViewComboBoxEditingControl editor) return;
+            editor.DrawMode = DrawMode.OwnerDrawFixed;
+            editor.DrawItem -= DrawDecisionOption;
+            editor.DrawItem += DrawDecisionOption;
+        };
         rulesGrid.CellClick += (_, e) =>
         {
             if (e.RowIndex >= 0 && e.ColumnIndex == 2 && ContentSourcesReady && rulesGrid.Rows[e.RowIndex].DataBoundItem is RuleRow { CanCheck: true })
@@ -73,7 +80,11 @@ public sealed partial class PublisherForm
                 if (e.ColumnIndex == 2) { e.Value = row.DecisionLabel; e.FormattingApplied = true; }
             }
             else if (e.ColumnIndex == 2)
-                e.CellStyle!.ForeColor = row.Usage == "review" ? Color.DarkOrange : row.Usage == "shared" ? Color.DarkGreen : SystemColors.ControlText;
+            {
+                e.CellStyle!.ForeColor = DecisionColor(row.Decision);
+                e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
+                e.CellStyle.SelectionBackColor = SystemColors.ControlLight;
+            }
         };
         rulesGrid.CellPainting += (_, e) =>
         {
@@ -86,6 +97,25 @@ public sealed partial class PublisherForm
         };
         rulesGrid.FontChanged += (_, _) => SizeSelectionControls(); Shown += (_, _) => SizeSelectionControls();
         return panel;
+    }
+    private static Color DecisionColor(string decision) => decision switch
+    {
+        "review" => Color.DarkOrange,
+        "shared" => Color.DarkGreen,
+        "exclude" => Color.Firebrick,
+        _ => SystemColors.ControlText
+    };
+    private static void DrawDecisionOption(object? sender, DrawItemEventArgs e)
+    {
+        if (sender is not ComboBox editor || e.Index < 0 || e.Index >= editor.Items.Count) return;
+        var label = editor.GetItemText(editor.Items[e.Index]);
+        var color = DecisionColor(label switch { "À examiner" => "review", "Inclus" => "shared", "Exclu" => "exclude", _ => "" });
+        // A neutral highlight keeps each semantic color readable, including the selected option.
+        using var background = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? SystemColors.ControlLight : SystemColors.Window);
+        e.Graphics.FillRectangle(background, e.Bounds);
+        TextRenderer.DrawText(e.Graphics, label, e.Font, e.Bounds, SystemInformation.HighContrast ? SystemColors.WindowText : color,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        e.DrawFocusRectangle();
     }
     private void StyleContentRows()
     {

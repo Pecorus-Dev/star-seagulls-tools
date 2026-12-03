@@ -79,10 +79,11 @@ internal sealed class ForgejoConnectionEditor : UserControl
         var selection = Group("Dépôt cible"); RepositoryPanel = selection.Parent!;
         selection.ColumnCount = 3; selection.ColumnStyles.Clear();
         selection.ColumnStyles.Add(new(SizeType.AutoSize)); selection.ColumnStyles.Add(new(SizeType.Percent, 100)); selection.ColumnStyles.Add(new(SizeType.AutoSize));
-        var targetLine = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
-        repositories.Dock = DockStyle.None; repositories.Width = 650;
-        targetLine.Controls.AddRange([repositories, remember]); targetLine.Anchor = AnchorStyles.Left; selection.Controls.Add(targetLine, 1, 0);
-        targetLine.Layout += (_, _) => remember.Margin = new(6, Math.Max(3, (repositories.Height - remember.Height) / 2 + repositories.Margin.Top), 3, 3);
+        var targetLine = new CenteredControlRow { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Padding.Empty };
+        targetLine.ColumnStyles.Add(new(SizeType.Percent, 100)); targetLine.ColumnStyles.Add(new(SizeType.AutoSize));
+        repositories.Dock = DockStyle.None; repositories.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        remember.Anchor = AnchorStyles.Left; remember.Margin = new(6, 3, 3, 3);
+        targetLine.Controls.Add(repositories, 0, 0); targetLine.Controls.Add(remember, 1, 0); selection.Controls.Add(targetLine, 1, 0);
         var refresh = new Button { Text = "Changer de cible", AutoSize = true, AccessibleName = "Changer et déverrouiller le dépôt cible" };
         refresh.Click += async (_, _) => await run(RefreshRequested ?? RefreshRepositories, "Actualisation des dépôts Forgejo");
         RepositoryActions.Margin = Padding.Empty; RepositoryActions.Anchor = AnchorStyles.Left;
@@ -121,7 +122,9 @@ internal sealed class ForgejoConnectionEditor : UserControl
     {
         int Center(Control control) => control.PointToScreen(new(0, control.Height / 2)).Y;
         var refresh = RepositoryActions.Controls[0];
-        return Math.Abs(Center(refresh) - Center(repositories)) <= 2 && Math.Abs(Center(validate) - Center(repositories)) <= 2 && Math.Abs(Center(remember) - Center(repositories)) <= 2;
+        // Native checkbox and combo heights round independently at fractional reading scales.
+        var tolerance = (int)Math.Ceiling(2 * repositories.DeviceDpi / 96d * InterfaceScale.CurrentPercent / 100d);
+        return Math.Abs(Center(refresh) - Center(repositories)) <= tolerance && Math.Abs(Center(validate) - Center(repositories)) <= tolerance && Math.Abs(Center(remember) - Center(repositories)) <= tolerance;
     }
     internal void LockRepositoryChoice(bool locked)
     {

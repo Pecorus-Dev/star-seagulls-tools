@@ -47,15 +47,31 @@ public sealed partial class PublisherForm
         Check(Math.Abs(originalTop - candidateTop) <= 1, "Les champs des deux sources doivent commencer au même décalage sous leur titre.");
         Check(Math.Abs(pages[2].Left - (content.ClientSize.Width - pages[2].Width) / 2) <= 1,
             "La page doit être centrée dans la zone de travail.");
-        var initialWidth = Width;
+        var initialSize = Size;
         try
         {
             Width = Math.Max(Width, 2800); PerformLayout(); content.PerformLayout();
             var maximum = (int)Math.Round(1240 * content.DeviceDpi / 96d * InterfaceScale.CurrentPercent / 100d);
             Check(pages.All(p => p.Width <= maximum && Math.Abs(p.Left - (content.ClientSize.Width - p.Width) / 2) <= 1),
                 "Toutes les étapes doivent conserver une largeur de lecture centrée sur un écran large.");
+            Size = MinimumSize; PerformLayout(); content.PerformLayout(); pages[2].PerformLayout();
+            Check(originalSourceGroup.Right <= pages[2].ClientSize.Width && modifiedSourceGroup.Right <= pages[2].ClientSize.Width && connectionEditor.RepositoryPanel.Right <= repositorySection.ClientSize.Width,
+                "Une réduction de fenêtre doit rétrécir les blocs sans les couper à droite.");
+            Check(baselineList.Right <= baselineRemotePanel.ClientSize.Width && releaseList.Right <= candidateRemotePanel.ClientSize.Width,
+                "Les listes doivent suivre la largeur réelle de leur bloc.");
+            foreach (var button in crumbs.Where(c => c.Visible).Concat(new[] { previous, next, activityToggle }))
+            {
+                var location = PointToClient(button.PointToScreen(Point.Empty));
+                Check(ClientRectangle.Contains(new Rectangle(location, button.Size)), "Une réduction de fenêtre ne doit masquer aucune action : " + button.Text);
+            }
+            Capture("workflow-source-selection-narrow");
+            Check(connectionEditor.RepositoryControlsShareRow(validateRepository), "Le dépôt doit conserver une ligne alignée quand la fenêtre rétrécit.");
+            ToggleJournal(); PerformLayout();
+            var nextLocation = PointToClient(next.PointToScreen(Point.Empty));
+            Check(ClientRectangle.Contains(new Rectangle(nextLocation, next.Size)), "Le journal ouvert ne doit pas masquer Suivant.");
+            Capture("workflow-source-selection-narrow-journal"); ToggleJournal();
         }
-        finally { Width = initialWidth; PerformLayout(); }
+        finally { Size = initialSize; PerformLayout(); }
         Check(CanReplaceReleaseNotes("identiques", null, "identiques") && CanReplaceReleaseNotes("ligne 1\r\nligne 2", null, "ligne 1\nligne 2") && CanReplaceReleaseNotes("anciennes", "anciennes", "nouvelles") && !CanReplaceReleaseNotes("personnalisées", "anciennes", "nouvelles"),
             "Seules des notes différentes doivent demander un arbitrage ; les notes identiques ou préremplies ne doivent pas déclencher de fausse alerte.");
         var actions = connectionEditor.RepositoryActions;
