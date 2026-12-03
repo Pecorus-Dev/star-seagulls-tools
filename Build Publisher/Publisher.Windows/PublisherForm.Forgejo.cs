@@ -175,6 +175,8 @@ public sealed partial class PublisherForm
         if (fields["notesText"].Text != "Mes corrections" || draft.Release?.Release != second || !notesOrigin.Text.Contains("personnalisées")) throw new Exception("Notes locales écrasées ou provenance absente.");
         SaveDraft(); var saved = store.Load(); RestoreDraft(saved);
         if (draft.Release?.Release != second || fields["notesText"].Text != "Mes corrections" || draft.AvailableThrough != 0 || !releasePreview.Text.Contains("revérifier")) throw new Exception("Reprise Forgejo non sûre.");
+        RestoreDraft(saved with { Release = null });
+        if (releasePreview.Text.Contains("Ancienne préparation") || !releasePreview.Text.Contains("Sélectionnez une publication")) throw new Exception("Une préparation récente incomplète ne doit pas évoquer une migration.");
         RestoreDraft(saved with { Schema = "star-seagulls.publisher-preparation/1", Release = null });
         if (fields["notesText"].Text != "Mes corrections" || !releasePreview.Text.Contains("Ancienne préparation")) throw new Exception("Migration de l'ancien brouillon incorrecte.");
     }

@@ -12,11 +12,11 @@ internal sealed class PublisherScrollPage : Panel
     {
         control.Enter += (_, _) =>
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (!IsHandleCreated || IsDisposed || MouseButtons != MouseButtons.None) return;
             // ContainerControl can reset scrolling while it activates a child. Follow the settled focus.
             BeginInvoke(() =>
             {
-                if (IsDisposed || control.IsDisposed || !control.Visible || !control.ContainsFocus && FindForm()?.ActiveControl != control) return;
+                if (IsDisposed || control.IsDisposed || MouseButtons != MouseButtons.None || !control.Visible || !control.ContainsFocus && FindForm()?.ActiveControl != control) return;
                 RevealControl(control);
             });
         };
@@ -25,6 +25,8 @@ internal sealed class PublisherScrollPage : Panel
     }
     internal void RevealControl(Control control)
     {
+        var bounds = new Rectangle(PointToClient(control.PointToScreen(Point.Empty)), control.Size);
+        if (ClientRectangle.Contains(bounds)) return;
         var target = control;
         if (control.Parent is TableLayoutPanel table)
         {

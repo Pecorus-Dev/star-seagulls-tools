@@ -10,6 +10,9 @@ public sealed partial class PublisherForm
     private readonly Label contentSourceWarning = new() { AutoSize = true, ForeColor = Color.DarkOrange, MaximumSize = new(1150, 0), Visible = false };
     private readonly CheckBox checkAllContent = new ScaledSquareCheckBox { ThreeState = true, AutoCheck = false, CheckAlign = ContentAlignment.MiddleCenter, AccessibleName = "Cocher ou décocher tous les fichiers modifiables affichés", TabStop = true, BackColor = SystemColors.Control };
     private readonly List<Button> decisionActions = [];
+    private readonly FlowLayoutPanel contentEmptyState = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new(8), Visible = false };
+    private readonly Label contentEmptyMessage = new() { AutoSize = true, Padding = new(0, 3, 8, 0) };
+    private readonly Button clearEmptyFilters = new() { AutoSize = true, Text = "Effacer les filtres" };
     private FlowLayoutPanel? contentActionBar;
     private Button? recoverContentSources;
     private bool filteringRules;
@@ -45,7 +48,12 @@ public sealed partial class PublisherForm
             DataSource = new[] { new { Value = "review", Label = "À examiner" }, new { Value = "shared", Label = "Inclus" }, new { Value = "exclude", Label = "Exclu" } },
             ValueMember = "Value", DisplayMember = "Label", DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton });
         rulesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Motif (facultatif)", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
-        rulesGrid.DataSource = visibleRules; body.Controls.Add(rulesGrid, 0, 2);
+        rulesGrid.DataSource = visibleRules;
+        var gridHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        gridHost.ColumnStyles.Add(new(SizeType.Percent, 100)); gridHost.RowStyles.Add(new(SizeType.AutoSize)); gridHost.RowStyles.Add(new(SizeType.Percent, 100));
+        contentEmptyState.Controls.AddRange([contentEmptyMessage, clearEmptyFilters]);
+        clearEmptyFilters.Click += (_, _) => { pathFilter.Clear(); decisionFilter.SelectedIndex = 0; };
+        gridHost.Controls.Add(contentEmptyState, 0, 0); gridHost.Controls.Add(rulesGrid, 0, 1); body.Controls.Add(gridHost, 0, 2);
         rulesGrid.Controls.Add(checkAllContent); checkAllContent.Click += (_, _) => ToggleVisibleChecked();
         rulesGrid.ColumnHeaderMouseClick += (_, e) => { if (e.ColumnIndex == 0) ToggleVisibleChecked(); };
         rulesGrid.Layout += (_, _) => PositionContentHeader(); rulesGrid.ColumnWidthChanged += (_, _) => PositionContentHeader(); rulesGrid.Scroll += (_, _) => PositionContentHeader();
@@ -157,6 +165,9 @@ public sealed partial class PublisherForm
         if (filteringRules) return;
         var candidates = visibleRules.Where(r => r.CanCheck && ContentSourcesReady).ToList(); var count = candidates.Count(r => r.Checked);
         decisionCount.Text = ContentCountText(count, visibleRules.Count, ruleRows.Count, ruleRows.Count(r => r.Usage == "review"), ruleRows.Count(r => r.Protected));
+        contentEmptyState.Visible = visibleRules.Count == 0;
+        contentEmptyMessage.Text = ruleRows.Count > 0 ? "Aucun fichier ne correspond aux filtres." : ContentSourcesReady ? "Aucune différence à examiner." : "Aucun contenu chargé. Vérifiez les sources pour continuer.";
+        clearEmptyFilters.Visible = ruleRows.Count > 0;
         checkAllContent.Enabled = candidates.Count > 0;
         checkAllContent.CheckState = count == 0 ? CheckState.Unchecked : count == candidates.Count ? CheckState.Checked : CheckState.Indeterminate;
         foreach (var button in decisionActions) button.Enabled = count > 0;
@@ -211,9 +222,10 @@ public sealed partial class PublisherForm
         var rows = visibleRules.Where(r => r.Checked && r.CanCheck && ContentSourcesReady).ToList();
         if (rows.Count == 0) { status.Text = "Sélectionnez des lignes modifiables dans les résultats affichés."; return Task.CompletedTask; }
         ChangeDecisions(() => { ApplyDecision(rows, usage); foreach (var row in rows) row.Checked = false; });
-        status.Text = $"{rows.Count} fichiers : {(usage == "shared" ? "inclus" : usage == "exclude" ? "exclus" : "à examiner")}. Le paquet complet reste à vérifier et à approuver.";
+        status.Text = DecisionNotice(rows.Count, usage);
         return Task.CompletedTask;
     }
+    private static string DecisionNotice(int count, string usage) => $"{count} fichier{(count > 1 ? "s" : "")} : {(usage == "shared" ? "inclus" : usage == "exclude" ? count > 1 ? "exclus" : "exclu" : "à examiner")}. Le paquet complet reste à vérifier et à approuver.";
     private static void ApplyDecision(IEnumerable<RuleRow> rows, string usage)
     {
         foreach (var row in rows.Where(r => !r.Protected)) row.Decision = usage;

@@ -149,6 +149,7 @@ public sealed partial class PublisherForm : PublisherWindow
     private void Defaults()
     {
         loading = true;
+        draftPackageView = null; ClearPackageView();
         var values = new Dictionary<string, string> { ["experimentMode"] = "", ["repository"] = @"W:\Codex_StarSeagulls_Game_Writable", ["candidate"] = "", ["baseline"] = "", ["qualification"] = "", ["input"] = "", ["proofMode"] = "repository", ["baselineMode"] = "forgejo", ["candidateMode"] = "forgejo", ["baselineLocal"] = "", ["candidateLocal"] = "", ["localQualification"] = "", ["snapshotStore"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "source-snapshots"), ["version"] = "", ["previous"] = "", ["notesText"] = "", ["build"] = "1", ["launcher"] = "1", ["output"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages") };
         if (File.Exists(SourceSettingsFile)) { try { values["repository"] = Json.Read<SourceCacheSettings>(SourceSettingsFile).Repository; } catch (Exception) { } }
         ResetPlanningChoice(); LoadHistorySettings(); foreach (var field in values) fields[field.Key].Text = field.Value; qualificationStamp = null; preparedPair = null; localApproval.Checked = false; loading = false;
@@ -173,7 +174,7 @@ public sealed partial class PublisherForm : PublisherWindow
         loading = true; fields["experimentMode"].Clear(); loading = false;
         sourceStage = 0; originsAccepted = false;
         var restored = PreparationDraft.Restore(data);
-        loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null;
+        loading = true; draft = restored; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; draftPackageView = null; ClearPackageView();
         preparedPair = null; localApproval.Checked = false; fields["baselineMode"].Text = fields["candidateMode"].Text = "forgejo";
         repositoryProof = null; fields["input"].Clear(); fields["proofMode"].Text = data.Fields.ContainsKey("proofMode") ? data.Fields["proofMode"] : data.Fields.TryGetValue("qualification", out var oldProof) && !string.IsNullOrWhiteSpace(oldProof) ? "external" : "repository"; foreach (var field in data.Fields) if (fields.TryGetValue(field.Key, out var box)) box.Text = field.Value;
         if (!data.Fields.ContainsKey("historyMode") && !string.IsNullOrWhiteSpace(fields["previous"].Text)) fields["historyMode"].Text = "manual";
@@ -182,7 +183,7 @@ public sealed partial class PublisherForm : PublisherWindow
         {
             originsAccepted = true; sourceStage = 2;
         }
-        SetRules(data.Rules.Select(ContentDecisions.Restored).ToList()); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
+        SetRules(data.Rules.Select(ContentDecisions.Restored).ToList()); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? MissingReleaseMessage(data.Schema, CandidateFromRepository) : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
         // A saved content screen must not become a dead end with disabled controls.
         if (draft.Step is >= 1 and <= 3) ReturnToSourceValidation();
         baselineList.Items.Clear(); UpdateBaselineDetails();
@@ -193,7 +194,7 @@ public sealed partial class PublisherForm : PublisherWindow
     {
         if (loading) return;
         if (earliest == 0) { baselineApprovalMissing = false; baselineForPlanning = null; planningReady = false; qualificationStamp = null; repositoryProof = null; preparedPair = null; }
-        draft.Changed(earliest); analysis = null; analysisStamp = null; packageDirectory = null; reportFailure = null; reportRows.DataSource = null;
+        draft.Changed(earliest); analysis = null; analysisStamp = null; draftPackageView = null; ClearPackageView(); reportFailure = null; reportRows.DataSource = null;
         status.Text = "Choix modifiés : les vérifications concernées sont à refaire."; summary.Text = status.Text;
         if (draft.PackageDirectory != null) packageSummary.Text = $"Ancien paquet conservé : {draft.PackageDirectory}\r\nLe brouillon courant a changé. Aucune publication de cet ancien paquet n'est sélectionnée.";
         if (ready) { autosave.Stop(); autosave.Start(); saveStatus.Text = "Enregistrement des modifications…"; } Render();
@@ -402,8 +403,8 @@ public sealed partial class PublisherForm : PublisherWindow
         if (!draft.ReportVerified || analysisStamp != InputStamp()) { draft.Changed(2); throw new PublisherException("Les données ont changé. Relancez les vérifications avant préparation."); }
         Activity("Préparation et vérification du paquet…"); var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
         if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = File.Exists(fields["qualification"].Text) ? Json.FileHash(fields["qualification"].Text) : null, experiment = package.Manifest.Experiment, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
-        packageIsExperiment = package.Manifest.Experiment != null; packageRequiresSourceAdoption = !PackageVerifier.PublicationFormat(package.Manifest); packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
-        PresentPackage(package.Manifest, package.Directory, package.ManifestSha256, false);
+        draft.Prepared(package.Directory, package.ManifestSha256);
+        draftPackageView = new(package.Manifest, package.Directory, package.ManifestSha256); SelectPackageView(draftPackageView, false);
     }
     private Task ExportReport()
     {
@@ -416,8 +417,7 @@ public sealed partial class PublisherForm : PublisherWindow
     }
     private void ShowSavedPackage(PatchManifest m, string directory)
     {
-        packageIsExperiment = m.Experiment != null; packageRequiresSourceAdoption = !PackageVerifier.PublicationFormat(m); packageDirectory = directory; viewingSavedPackage = true;
-        PresentPackage(m, directory, Json.FileHash(Path.Combine(directory, "manifest.json")), true);
+        SelectPackageView(new(m, directory, Json.FileHash(Path.Combine(directory, "manifest.json"))), true);
     }
     private string? SelectFile(string title) { using var d = new OpenFileDialog { Title = title, Filter = "Tous les fichiers|*.*" }; return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null; }
     private Task ImportSession()
@@ -497,6 +497,7 @@ public sealed partial class PublisherForm : PublisherWindow
         verifiedConnectionTarget = draft.Release.Connection.CredentialTarget; sourceStage = 2; originsAccepted = true;
         await Advance(); await Advance(); await Advance(); await Analyze(); await Advance(); Render();
         if (draft.Step != 4 || packageDirectory == null || !beta.Enabled || !stable.Enabled || next.Visible || !previous.Visible) throw new Exception("État paquet ou navigation finale invalide."); PackageVerifier.Verify(packageDirectory);
+        VerifyPairedPackageContexts(PackageVerifier.Verify(packageDirectory));
         Navigate(1); fields["notesText"].Text += "\r\nChanged draft"; Render();
         if (draft.ReportVerified || packageDirectory != null || beta.Enabled || draft.PackageDirectory == null) throw new Exception("Ancien paquet encore sélectionné après modification.");
         if (reportRows.Count != 0 || !reportState.Text.StartsWith("À vérifier")) throw new Exception("Une modification doit effacer le rapport obsolète et bloquer la préparation.");

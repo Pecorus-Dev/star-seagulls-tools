@@ -105,22 +105,31 @@ internal sealed class InterfaceSettingsForm : PublisherWindow
 {
     private readonly ComboBox scale = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly Label preview = new() { AutoSize = true, Text = "Aperçu : préparation de la version et lecture des résultats", MaximumSize = new(700, 0), Padding = new(8) };
+    private readonly Label feedback = new() { AutoSize = true, MaximumSize = new(700, 0) };
+    private Button save = null!;
     private Font? previewFont;
     internal InterfaceSettingsForm()
     {
         Text = "Affichage et lisibilité"; Width = 900; Height = 510; MinimumSize = new(780, 460); StartPosition = FormStartPosition.CenterParent;
-        var root = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(20) };
+        var viewport = new PublisherScrollPage { Dock = DockStyle.Fill }; var root = new PublisherStack { Padding = new(20) }; viewport.Controls.Add(root);
         root.Controls.Add(new Label { AutoSize = true, MaximumSize = new(700, 0), Text = "Taille du texte et des contrôles de Publisher. Ce réglage s'ajoute à la mise à l'échelle Windows et concerne aussi les fenêtres Forgejo et SteamCMD." });
         scale.Items.AddRange(InterfaceScale.Choices.Select(p => (object)$"{p} %").ToArray()); scale.SelectedIndex = Array.IndexOf(InterfaceScale.Choices, InterfaceScale.Load(InterfaceScale.SettingsFile).ScalePercent);
         root.Controls.Add(scale); root.Controls.Add(preview);
         root.Controls.Add(new Label { AutoSize = true, MaximumSize = new(700, 0), Text = "Le choix est mémorisé sur ce poste et s'applique à la prochaine ouverture de Publisher. Fermez normalement l'application pour conserver votre préparation. Vous pouvez revenir à 100 % à tout moment." });
-        var status = new Label { AutoSize = true, MaximumSize = new(700, 0) };
-        var buttons = new FlowLayoutPanel { AutoSize = true };
-        var save = new Button { Text = "Enregistrer pour la prochaine ouverture", AutoSize = true }; save.Click += (_, _) => { try { InterfaceScale.Save(InterfaceScale.Choices[scale.SelectedIndex]); status.Text = "Taille enregistrée. Fermez puis rouvrez Publisher pour l'appliquer."; } catch (Exception ex) when (ex is IOException or PublisherException or UnauthorizedAccessException) { status.Text = "Réglage non enregistré : " + ex.Message; } };
+        var footer = new PublisherStack { Dock = DockStyle.Bottom, Padding = new(12) };
+        var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        save = new Button { Text = "Enregistrer pour la prochaine ouverture", AutoSize = true }; save.Click += (_, _) => { try { InterfaceScale.Save(InterfaceScale.Choices[scale.SelectedIndex]); feedback.Text = "Taille enregistrée. Fermez puis rouvrez Publisher pour l'appliquer."; } catch (Exception ex) when (ex is IOException or PublisherException or UnauthorizedAccessException) { feedback.Text = "Réglage non enregistré : " + ex.Message; } };
         var reset = new Button { Text = "Rétablir 100 %", AutoSize = true }; reset.Click += (_, _) => scale.SelectedIndex = 0;
-        var close = new Button { Text = "Fermer", AutoSize = true }; close.Click += (_, _) => Close(); buttons.Controls.Add(save); buttons.Controls.Add(reset); buttons.Controls.Add(close); root.Controls.Add(buttons); root.Controls.Add(status); Controls.Add(root);
+        var close = new Button { Text = "Fermer", AutoSize = true }; close.Click += (_, _) => Close(); buttons.Controls.Add(save); buttons.Controls.Add(reset); buttons.Controls.Add(close); footer.Controls.Add(buttons); footer.Controls.Add(feedback); Controls.Add(viewport); Controls.Add(footer);
+        footer.SizeChanged += (_, _) => feedback.MaximumSize = new(Math.Max(100, footer.ClientSize.Width - footer.Padding.Horizontal), 0);
         scale.SelectedIndexChanged += (_, _) => UpdatePreview(); Shown += (_, _) => UpdatePreview();
         FormClosed += (_, _) => previewFont?.Dispose();
     }
     private void UpdatePreview() { var old = previewFont; previewFont = new Font(SystemFonts.MessageBoxFont!.FontFamily, SystemFonts.MessageBoxFont.SizeInPoints * InterfaceScale.Choices[scale.SelectedIndex] / 100f); preview.Font = previewFont; old?.Dispose(); }
+    internal void VerifyLargePreviewFeedback()
+    {
+        scale.SelectedIndex = Array.IndexOf(InterfaceScale.Choices, 250); save.PerformClick(); PerformLayout();
+        var point = PointToClient(feedback.PointToScreen(Point.Empty));
+        if (!feedback.Text.StartsWith("Taille enregistrée") || !ClientRectangle.Contains(new Rectangle(point, feedback.Size))) throw new Exception("Le retour d'enregistrement doit rester visible avec un grand aperçu.");
+    }
 }

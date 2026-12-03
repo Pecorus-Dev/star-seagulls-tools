@@ -15,6 +15,7 @@ internal static class InterfaceScaleChecks
         if (owner.Font.SizeInPoints < 8 * current / 100f) throw new Exception("Texte principal non agrandi.");
         if (current != 100 && owner.ReadingViewport == null) throw new Exception("Défilement absent pour interface agrandie.");
         using var display = new InterfaceSettingsForm(); display.Show(owner); display.PerformLayout();
+        try { display.VerifyLargePreviewFeedback(); } finally { InterfaceScale.Save(current); }
         Capture(display, Path.Combine(directory, "interface-settings.fixture.png")); display.Close();
         using var connection = new ForgejoSettingsForm(Path.Combine(directory, "synthetic-forgejo.json")); connection.Show(owner); connection.PerformLayout();
         if (connection.Font.SizeInPoints < 8 * current / 100f) throw new Exception("Fenêtre de connexion non agrandie.");

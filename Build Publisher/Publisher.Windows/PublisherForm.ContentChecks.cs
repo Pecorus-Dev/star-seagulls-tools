@@ -97,6 +97,11 @@ public sealed partial class PublisherForm
         SetVisibleChecked(true); if (rulesGrid.FirstDisplayedScrollingRowIndex != 80) throw new Exception("Tout cocher a déplacé le tableau.");
         SetVisibleChecked(false); if (rulesGrid.FirstDisplayedScrollingRowIndex != 80) throw new Exception("Tout décocher a déplacé le tableau.");
         SetRules(saved); ApplyDecision(ruleRows, "shared"); RefreshRuleFilter();
+        pathFilter.Text = "no-match-for-counter-audit";
+        Check(visibleRules.Count == 0 && contentEmptyState.Visible && contentEmptyMessage.Text == "Aucun fichier ne correspond aux filtres." && clearEmptyFilters.Visible, "Un résultat vide doit être explicite et permettre d'effacer les filtres.");
+        clearEmptyFilters.PerformClick();
+        Check(pathFilter.Text.Length == 0 && decisionFilter.SelectedIndex == 0 && visibleRules.Count == ruleRows.Count && !contentEmptyState.Visible, "Effacer les filtres doit rétablir les fichiers chargés.");
+        Check(DecisionNotice(1, "review").StartsWith("1 fichier : à examiner") && DecisionNotice(1, "shared").StartsWith("1 fichier : inclus") && DecisionNotice(1, "exclude").StartsWith("1 fichier : exclu.") && DecisionNotice(2, "exclude").StartsWith("2 fichiers : exclus"), "Les notifications d'action doivent aussi s'accorder.");
     }
     private async Task VerifyLegacyContentRecovery(BuildRequest request)
     {

@@ -64,4 +64,41 @@ public sealed partial class PublisherForm
         returnToDraft.PerformClick();
         if (viewingSavedPackage || draft.Step != snapshot.Step || fields["notesText"].Text != notes || draft.Sources != snapshot.Sources || Json.Hash(Json.Bytes(Rules())) != rules) throw new Exception("Le retour doit conserver exactement le contexte du brouillon.");
     }
+    private void VerifyPairedPackageContexts(PatchManifest manifest)
+    {
+        var originalDraft = draft; var originalView = draftPackageView;
+        if (originalView == null || originalDraft.Sources == null) throw new Exception("Paquet de préparation nécessaire à la recette de contexte.");
+        var hashA = new string('a', 64); var hashB = new string('b', 64);
+        var normal = manifest with { Version = "context-normal", Experiment = null };
+        var experiment = manifest with { Version = "context-private", Experiment = new("unverified", new("fixture", "base", hashA), new("fixture", "candidate", hashB), "Essai synthétique non publiable") };
+        try
+        {
+            foreach (var privateDraft in new[] { false, true })
+            {
+                draft = new(); draft.Pin(originalDraft.Sources); draft.ContentReady(); draft.VersionReady(); draft.Verified();
+                var a = new PackageView(privateDraft ? experiment : normal, Path.Combine(store.Directory, "context-A"), hashA);
+                var b = new PackageView(privateDraft ? normal : experiment, Path.Combine(store.Directory, "context-B"), hashB);
+                draft.Prepared(a.Directory, a.ManifestSha256); draftPackageView = a; SelectPackageView(a, false); Render();
+                var expectedSummary = packageSummary.Text; var expectedTitle = packageHeadline.Text;
+                var expectedBeta = beta.Enabled; var expectedStable = stable.Enabled; var expectedAdoption = packageRequiresSourceAdoption;
+                SelectPackageView(b, true); Render(); ReturnToDraft(); NavigateWorkflow(5); NavigateWorkflow(6);
+                if (packageDirectory != a.Directory || packageSummary.Text != expectedSummary || packageHeadline.Text != expectedTitle || packageIsExperiment != privateDraft || packageRequiresSourceAdoption != expectedAdoption || beta.Enabled != expectedBeta || stable.Enabled != expectedStable)
+                    throw new Exception("Le retour doit restaurer ensemble identité, résumé, statut et actions du paquet A dans les deux sens normal/privé.");
+                draft.Changed(2); SelectPackageView(b, true); ReturnToDraft();
+                if (packageDirectory != null || beta.Enabled || stable.Enabled || packageSummary.Text.Contains(b.Manifest.Version) || !packageHeadline.Text.StartsWith("Aucun paquet"))
+                    throw new Exception("Un brouillon sans paquet correspondant ne doit conserver aucune identité du paquet consulté.");
+            }
+        }
+        finally { draft = originalDraft; draftPackageView = originalView; SelectPackageView(originalView, false); Render(); }
+    }
+    internal void PrepareInteractionReview(string session)
+    {
+        if (!smokeTest) throw new PublisherException("Recette d'interaction réservée aux fixtures.");
+        Defaults(); var request = Json.Read<BuildRequest>(session); LoadRequest(request); var source = new GitSource(request.Repository);
+        draft.Pin(new(request.Repository, source.Resolve(request.BaselineRef), source.Resolve(request.CandidateRef), DateTimeOffset.UtcNow));
+        draft.ContentReady(); draft.VersionReady(); draft.Go(2); sourceStage = 2; originsAccepted = true; Render();
+        fields["output"].Parent!.Visible = true;
+        Text = "Publisher — Recette IHM isolée";
+        PerformLayout(); Hide(); Show();
+    }
 }

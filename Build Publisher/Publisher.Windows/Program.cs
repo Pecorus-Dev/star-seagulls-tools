@@ -7,6 +7,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // The Windows review launcher accepts only an executable path, without command-line arguments.
+        // A separately named, private apphost uses its adjacent fixture request; the normal app never reads it.
+        if (args.Length == 0 && string.Equals(Path.GetFileName(Environment.ProcessPath), "Publisher.InteractionReview.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var request = Json.Read<InteractionReviewRequest>(Path.Combine(AppContext.BaseDirectory, "interaction-review.json"));
+            args = ["--smoke-test", "--interaction-review", "--session", request.Session, "--ui-scale", request.ReadingScale.ToString()];
+        }
         if (args.Length == 2 && args[0] == "--prepare-private-test")
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -41,10 +48,14 @@ internal static class Program
                 {
                     form.PerformLayout(); if (form.Controls.Count == 0) throw new Exception("Interface vide.");
                     var session = Array.IndexOf(args, "--session");
-                    if (session >= 0) await form.VerifyFixtureSession(args[session + 1]);
+                    if (session >= 0)
+                    {
+                        if (args.Contains("--interaction-review")) form.PrepareInteractionReview(args[session + 1]);
+                        else await form.VerifyFixtureSession(args[session + 1]);
+                    }
                 }
                 catch (Exception ex) { exitCode = 1; if (smokeStore != null) { Directory.CreateDirectory(smokeStore); File.WriteAllText(Path.Combine(smokeStore, "smoke-failure.txt"), ex.ToString()); } }
-                finally { form.Close(); }
+                finally { if (exitCode != 0 || !args.Contains("--interaction-review")) form.Close(); }
             };
         }
         try { Application.Run(form); }
@@ -58,3 +69,4 @@ internal static class Program
         return exitCode;
     }
 }
+internal sealed record InteractionReviewRequest(string Session, int ReadingScale);

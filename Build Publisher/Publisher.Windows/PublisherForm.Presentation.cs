@@ -4,6 +4,25 @@ public sealed partial class PublisherForm
 {
     private readonly Label packageHeadline = new() { AutoSize = true, Dock = DockStyle.Top, Padding = new(0, 6, 0, 8) };
     private bool compactingSteps;
+    private static string MissingReleaseMessage(string schema, bool fromRepository = true) => !fromRepository ? "Source locale conservée. Confirmez à nouveau sa capture pour poursuivre." :
+        schema == "star-seagulls.publisher-preparation/3" ? "Sélectionnez une publication Forgejo pour poursuivre cette préparation. Notes et décisions conservées." :
+        "Ancienne préparation : associez explicitement une publication Forgejo. Notes et décisions conservées.";
+    private sealed record PackageView(PatchManifest Manifest, string Directory, string ManifestSha256);
+    private PackageView? draftPackageView;
+    private void SelectPackageView(PackageView view, bool retained)
+    {
+        packageDirectory = view.Directory;
+        packageIsExperiment = view.Manifest.Experiment != null;
+        packageRequiresSourceAdoption = !PackageVerifier.PublicationFormat(view.Manifest);
+        viewingSavedPackage = retained;
+        PresentPackage(view.Manifest, view.Directory, view.ManifestSha256, retained);
+    }
+    private void ClearPackageView()
+    {
+        packageDirectory = null; packageIsExperiment = false; packageRequiresSourceAdoption = true;
+        packageHeadline.Text = "Aucun paquet associé à cette préparation"; packageHeadline.ForeColor = SystemColors.ControlText;
+        packageSummary.Text = "Vérifiez la préparation, puis préparez son paquet. Les paquets conservés restent consultables séparément.";
+    }
     private string OperationCompletion(string operation) => status.Text.StartsWith("À compléter :", StringComparison.Ordinal) ? "Validation incomplète — " + status.Text["À compléter :".Length..].Trim() : status.Text.StartsWith("Bloqué :", StringComparison.Ordinal) ? "Opération interrompue : consultez le message d'erreur." : operation + " : terminé.";
     private async Task DialogAction(Func<Task> action)
     {
@@ -20,7 +39,9 @@ public sealed partial class PublisherForm
     private void ReturnToDraft()
     {
         viewingSavedPackage = false;
-        packageDirectory = draft.PackageMatchesDraft ? draft.PackageDirectory : null;
+        if (draft.PackageMatchesDraft && draftPackageView is { } view && view.Directory == draft.PackageDirectory && view.ManifestSha256 == draft.PackageManifestSha256)
+            SelectPackageView(view, false);
+        else ClearPackageView();
         Render();
     }
     private void UpdateStepStrip()
