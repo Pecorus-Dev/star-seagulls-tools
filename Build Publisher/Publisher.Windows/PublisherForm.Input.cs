@@ -6,6 +6,7 @@ public sealed partial class PublisherForm
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(0, 0, 16, 0); panel.Controls.Add(body);
         SetStepHelp(2, "Choisissez votre référence originale et la publication modifiée.");
+        AddRepositorySelection(body);
         AddSourceChoices(body);
         AddExperimentalChoice(body);
         releaseList.SelectedIndexChanged += (_, _) => { try { SelectRelease(); } catch (Exception ex) { refreshed = null; Edited(0); status.Text = "Sélection à vérifier : " + ex.Message; } };
@@ -33,7 +34,7 @@ public sealed partial class PublisherForm
     private string SourceSettingsFile => Path.Combine(store.Directory, "source-settings.json");
     private Task ConfigureSourceCache()
     {
-        if (ConnectionLocked) throw new PublisherException("Revenez à la connexion avant de modifier le cache Git.");
+        if (ConnectionLocked) throw new PublisherException("Revenez à la sélection des sources avant de modifier le cache Git.");
         using var dialog = new SourceCacheForm(fields["repository"].Text);
         if (dialog.ShowDialog(this) != DialogResult.OK) return Task.CompletedTask;
         fields["repository"].Text = dialog.Repository;

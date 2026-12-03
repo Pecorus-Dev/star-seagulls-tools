@@ -17,6 +17,9 @@ public sealed partial class PublisherForm
     {
         nameof(Advance) => WorkflowStep switch { 0 => "Validation de l'origine des sources", 1 => "Connexion et chargement des références Forgejo", 2 => "Contrôle des sources sélectionnées", 3 => "Validation du contenu du patch", 4 => "Validation de la version et des notes", _ => "Préparation du paquet" },
         nameof(RefreshForgejo) => "Actualisation des publications et références Forgejo",
+        nameof(InitializeRepositorySelection) => "Connexion Forgejo et lecture des dépôts accessibles",
+        nameof(ValidateGameRepository) => "Validation du dépôt et chargement des versions",
+        nameof(ConfigureForgejo) => "Configuration de la connexion Forgejo",
         nameof(Analyze) => "Vérification du contenu du patch",
         nameof(Prepare) => "Préparation du paquet",
         _ => "Traitement demandé"

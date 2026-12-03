@@ -2,90 +2,120 @@ namespace StarSeagulls.Publisher.Windows;
 
 public sealed partial class PublisherForm
 {
-    // The first three screens feed the existing source-validation state in PreparationDraft.
-    // Only ValidateSources can unlock content; connection never counts as source validation.
+    // Keep persisted logical screen ids for old drafts; connection (id 1) is now a dialog.
     private int sourceStage;
     private bool originsAccepted;
-    private readonly CheckBox automaticConnection = new() { Text = "Connexion automatique", AutoSize = true };
-    private readonly Label connectionDestination = new() { AutoSize = true, MaximumSize = new(1050, 0), Padding = new(0, 12, 0, 12) };
     private readonly ToolStripMenuItem cacheSettingsItem = new("Cache Git…");
-    private bool ConnectionLocked => draft.Step > 0 || sourceStage == 2;
-    private int WorkflowStep => draft.Step == 0 ? sourceStage : draft.Step + 2;
-    private string PreferencesPath => Path.Combine(store.Directory, "forgejo-preferences.json");
-    private Panel OriginsPage()
-    {
-        var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
-        SetStepHelp(0, "Choisissez l'origine de chaque source.");
-        AddOriginChoices(body);
-        return panel;
-    }
+    private bool ConnectionLocked => draft.Step > 0;
+    private int WorkflowStep => draft.Step == 0 ? sourceStage == 0 ? 0 : 2 : draft.Step + 2;
     private ForgejoConnectionEditor connectionEditor = null!;
     private ForgejoConnection? sessionConnection;
     private ForgejoAuthorization? sessionAuthorization;
-    private Panel ConnectionPage()
+    private ForgejoConnection? choicesRepositoryTarget;
+    private Control repositorySection = null!;
+    private Button validateRepository = null!;
+    private Panel OriginsPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
-        SetStepHelp(1, "Connectez-vous puis choisissez le dépôt du jeu. Suivant vérifie le dépôt et charge ses références.");
-        connectionEditor = new(ConnectionPath, (action, name) => Run(action, name), () =>
+        SetStepHelp(0, "Choisissez l'origine de chaque source."); AddOriginChoices(body); return panel;
+    }
+    private Panel ConnectionPage()
+    {
+        connectionEditor = new(ConnectionPath, (action, name) => Run(action, name), InvalidateRepositorySelection, Activity, cancellation.Token);
+        // Its login panel is reparented only while the modal connection window is open.
+        return new Panel();
+    }
+    private void AddRepositorySelection(Control body)
+    {
+        var section = Vertical(); section.AutoSizeMode = AutoSizeMode.GrowAndShrink; repositorySection = section;
+        var access = new FlowLayoutPanel { AutoSize = true }; access.Controls.Add(connectionStatus);
+        quickConnection.Text = "Connexion Forgejo…";
+        quickConnection.Click += async (_, _) => await Run(ConfigureForgejo, "Connexion Forgejo");
+        var repositoryPanel = connectionEditor.RepositoryPanel; repositoryPanel.MinimumSize = new(1110, 0); repositoryPanel.Width = 1170;
+        section.Controls.Add(repositoryPanel);
+        var actions = connectionEditor.RepositoryActions;
+        validateRepository = AddButton(actions, "Valider le dépôt", ValidateGameRepository);
+        actions.Controls.Add(quickConnection); section.Controls.Add(access);
+        connectionEditor.RefreshRequested = InitializeRepositorySelection; connectionEditor.CompactRepository();
+        body.Controls.Add(section);
+    }
+    private void InvalidateRepositorySelection()
+    {
+        sessionConnection = null; sessionAuthorization = null; refreshed = null; verifiedConnectionTarget = null;
+        if (!ready || loading) return;
+        var previousTarget = choicesRepositoryTarget ?? draft.Release?.Connection;
+        if (connectionEditor.SelectedConnection is { } selected && previousTarget != null && selected != previousTarget)
         {
-            sessionConnection = null; sessionAuthorization = null; refreshed = null; verifiedConnectionTarget = null;
-            if (ready && !loading) { UpdateConnectionStatus(); Edited(0); }
-        }, Activity, cancellation.Token);
-        body.Controls.Add(connectionEditor);
-        automaticConnection.Checked = ForgejoPreferences.Load(PreferencesPath);
-        automaticConnection.CheckedChanged += (_, _) => { if (!loading) ForgejoPreferences.Save(PreferencesPath, automaticConnection.Checked); };
-        body.Controls.Add(automaticConnection);
-        return panel;
+            var before = loading; loading = true;
+            try
+            {
+                baselineList.Items.Clear(); releaseList.Items.Clear(); draft.Baseline = null; draft.Release = null;
+                fields["baseline"].Clear(); fields["candidate"].Clear();
+                releasePreview.Text = "Validez le dépôt du jeu pour charger ses publications.";
+            }
+            finally { loading = before; }
+        }
+        UpdateConnectionStatus(); Edited(0);
     }
-    private async Task ConnectSourceStage(Func<Task>? connect = null)
+    private async Task ValidateGameRepository()
     {
-        if (ConnectionLocked) throw new PublisherException("Revenez à l'étape Connexion pour modifier ou revérifier l'accès.");
-        await (connect ?? (() => QuickConnect()))();
-        RenderConnectionStage();
-        if (RepositoryChoicesAvailable) status.Text = "Connexion réussie et choix chargés. Cliquez sur Suivant pour sélectionner les sources.";
-        else status.Text = "Bloqué : connexion non validée. Complétez les paramètres ou réessayez avant de poursuivre.";
+        if (ConnectionLocked) throw new PublisherException("Revenez à la sélection des sources pour modifier le dépôt.");
+        refreshed = null; verifiedConnectionTarget = null;
+        Edited(0);
+        var accepted = await connectionEditor.ValidateSelection();
+        sessionConnection = accepted.Connection; sessionAuthorization = accepted.Authorization; choicesRepositoryTarget = accepted.Connection;
+        await RefreshForgejo();
     }
-    private async Task EnterConnectionStage(Func<Task>? connect = null)
+    private async Task InitializeRepositorySelection()
     {
-        sourceStage = 1;
-        Render();
-        if (automaticConnection.Checked) await ConnectSourceStage(connect);
+        if (!NeedsRepository || smokeTest) return;
+        try
+        {
+            if (!connectionEditor.HasAccess)
+            {
+                Activity("Informations de connexion Forgejo requises…");
+                if (!connectionEditor.ShowLogin(this)) { status.Text = "Connexion annulée. Les sources locales restent utilisables."; return; }
+            }
+            else
+            {
+                Activity("Connexion Forgejo et lecture des dépôts accessibles…");
+                try { await connectionEditor.RefreshRepositories(); }
+                catch (PublisherException ex) when (ex.Message.StartsWith("Connexion refusée", StringComparison.Ordinal))
+                {
+                    Activity("Accès Forgejo refusé : informations à corriger.");
+                    if (!connectionEditor.ShowLogin(this)) { status.Text = "Connexion annulée. Aucun dépôt validé."; return; }
+                }
+            }
+            if (connectionEditor.CanAutoValidate) await ValidateGameRepository();
+            else status.Text = "Choisissez le dépôt du jeu, puis cliquez sur Valider le dépôt.";
+        }
+        catch (PublisherException ex) { status.Text = "Connexion ou dépôt indisponible : " + ex.Message + " Réessayez depuis la sélection des sources."; }
     }
     private async Task<bool> AdvanceSourceStage()
     {
         if (sourceStage == 0)
         {
-            originsAccepted = true;
-            if (NeedsRepository) await EnterConnectionStage(); else sourceStage = 2;
-            return false;
+            await EnterSourceSelection(InitializeRepositorySelection); return false;
         }
-        if (sourceStage == 1)
-        {
-            if (!RepositoryChoicesAvailable) await ConnectSourceStage();
-            if (!RepositoryChoicesAvailable) return false;
-            sourceStage = 2;
-            return false;
-        }
-        if (NeedsRepository && !RepositoryChoicesAvailable)
-            throw new PublisherException("La connexion n'est plus validée. Revenez à l'étape Connexion pour la rétablir.");
         return true;
+    }
+    private async Task EnterSourceSelection(Func<Task> initialize)
+    {
+        originsAccepted = true; sourceStage = 2; Render();
+        if (NeedsRepository) await initialize();
     }
     private void NavigateWorkflow(int screen)
     {
-        if (busy || welcome != null) return;
-        if (screen <= 1)
+        if (busy || welcome != null || screen == 1) return;
+        if (screen == 0)
         {
-            if (screen == 1 && (!NeedsRepository || !originsAccepted)) return;
-            draft.Go(0); sourceStage = screen; viewingSavedPackage = false;
+            draft.Go(0); sourceStage = 0; originsAccepted = false; viewingSavedPackage = false;
             Edited(0); localApproval.Checked = false; refreshed = null; verifiedConnectionTarget = null;
-            if (screen == 0) originsAccepted = false;
-            UpdateConnectionStatus(); SaveDraft(); Render();
-            // Going back never initiates a network request. Suivant / Se connecter remains explicit.
-            return;
+            UpdateConnectionStatus(); SaveDraft(); Render(); return;
         }
         if (screen == 2)
         {
-            if (draft.AvailableThrough < 1 && (!originsAccepted || NeedsRepository && !RepositoryChoicesAvailable)) return;
+            if (!originsAccepted && draft.AvailableThrough < 1) return;
             draft.Go(0); sourceStage = 2; viewingSavedPackage = false; SaveDraft(); Render(); return;
         }
         Navigate(screen - 2);
@@ -93,33 +123,18 @@ public sealed partial class PublisherForm
     private void PreviousWorkflow()
     {
         if (viewingSavedPackage) { viewingSavedPackage = false; packageDirectory = null; Render(); return; }
-        var target = WorkflowStep - 1;
-        if (target == 1 && !NeedsRepository) target = 0;
+        var target = WorkflowStep - 1; if (target == 1) target = 0;
         NavigateWorkflow(Math.Max(0, target));
     }
     private void RenderConnectionStage()
     {
-        var text = "Renseignez votre accès dans cette étape.";
-        try
-        {
-            if (File.Exists(ConnectionPath))
-            {
-                var c = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
-                var saved = WindowsCredentials.Read(c.CredentialTarget);
-                var auth = saved == null ? null : ForgejoAuthorization.FromWindows(saved);
-                text = $"Serveur : {c.Server}\r\nDépôt : {c.Owner}/{c.Repository}\r\n" + (auth == null ? "Accès à renseigner" : auth.IsPassword ? "Identifiant : " + auth.User + " — mot de passe mémorisé" : "Jeton mémorisé sur ce poste");
-            }
-        }
-        catch { text = "Paramètres mémorisés à vérifier avant connexion."; }
-        connectionDestination.Text = text;
-        connectionEditor.Enabled = !busy && !ConnectionLocked;
+        connectionEditor.RepositoryPanel.Enabled = !busy && !ConnectionLocked;
+        repositorySection.Visible = NeedsRepository;
         forgejoSettingsItem.Enabled = cacheSettingsItem.Enabled = !busy && !ConnectionLocked;
-        forgejoSettingsItem.ToolTipText = cacheSettingsItem.ToolTipText = ConnectionLocked ? "Revenez à l'étape Connexion pour modifier les sources." : "Configurer l'accès avant validation";
-        automaticConnection.Enabled = !busy && !ConnectionLocked;
-        connectionSettingsLink.Enabled = !busy && !ConnectionLocked;
+        forgejoSettingsItem.ToolTipText = cacheSettingsItem.ToolTipText = ConnectionLocked ? "Revenez à la sélection des sources pour modifier les réglages." : "Configurer l'accès Forgejo";
+        validateRepository.Enabled = !busy && !ConnectionLocked && NeedsRepository && connectionEditor.CanValidate;
     }
 }
-
 internal sealed class SourceList : ComboBox
 {
     public SourceList() { Dock = DockStyle.Top; DropDownStyle = ComboBoxStyle.DropDownList; }

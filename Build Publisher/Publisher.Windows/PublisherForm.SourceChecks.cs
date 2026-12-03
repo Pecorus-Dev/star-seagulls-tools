@@ -6,39 +6,36 @@ public sealed partial class PublisherForm
     {
         void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
         void Capture(string name) { Render(); PerformLayout(); using var picture = new Bitmap(Width, Height); DrawToBitmap(picture, new(0, 0, Width, Height)); picture.Save(Path.Combine(store.Directory, name + ".png")); }
-        var preferences = Path.Combine(store.Directory, "preference-test.json");
-        ForgejoPreferences.Save(preferences, true); Check(ForgejoPreferences.Load(preferences), "Connexion automatique non mémorisée.");
-        ForgejoPreferences.Save(preferences, false); Check(!ForgejoPreferences.Load(preferences), "Désactivation non mémorisée.");
-        File.WriteAllText(preferences, "interrupted"); Check(!ForgejoPreferences.Load(preferences), "Préférence corrompue doit rester désactivée.");
-        automaticConnection.Checked = false; sourceStage = 0; originsAccepted = false; Render();
+        sourceStage = 0; originsAccepted = false; Render();
         Check(WorkflowStep == 0 && !ConnectionLocked && pages[0].Visible && !pages[2].Visible, "L'origine doit être séparée des listes et des chemins."); Capture("workflow-origins");
-        await Advance(); Render();
-        Check(sourceStage == 1 && draft.Sources == null && !ConnectionLocked && automaticConnection.Enabled, "Suivant doit ouvrir la connexion sans valider les sources."); Capture("workflow-connection");
-        await ConnectSourceStage(() => Task.CompletedTask);
-        Check(sourceStage == 1 && !RepositoryChoicesAvailable && draft.Sources == null, "Une connexion annulée ne doit pas avancer.");
-        try { await ConnectSourceStage(() => throw new PublisherException("fixture indisponible")); throw new Exception("Erreur ignorée."); }
+        await EnterSourceSelection(() => Task.CompletedTask); Render();
+        Check(sourceStage == 2 && !crumbs[1].Visible && !pages[1].Visible && pages[2].Visible && draft.Sources == null && !ConnectionLocked,
+            "La sélection doit suivre directement les origines, sans étape Connexion.");
+        Check(!baselineList.Enabled && !releaseList.Enabled && !next.Enabled && !RepositoryChoicesAvailable && forgejoSettingsItem.Enabled,
+            "Sans dépôt validé, les versions doivent rester grisées et les paramètres accessibles.");
+        try { await EnterSourceSelection(() => throw new PublisherException("fixture indisponible")); throw new Exception("Erreur ignorée."); }
         catch (PublisherException ex) when (ex.Message == "fixture indisponible") { }
+        Check(sourceStage == 2 && !RepositoryChoicesAvailable && draft.Sources == null, "Une connexion annulée ou échouée conserve la sélection sans validation.");
         var calls = 0;
-        Task Connected() { calls++; refreshed = new("fixture", DateTimeOffset.UtcNow, []); verifiedConnectionTarget = "fixture"; return Task.CompletedTask; }
-        automaticConnection.Checked = true;
-        await EnterConnectionStage(Connected); Render();
-        Check(calls == 1 && sourceStage == 1 && draft.Sources == null && !ConnectionLocked, "La connexion automatique doit attendre Suivant après réussite.");
-        await Advance(); Render();
-        Check(sourceStage == 2 && ConnectionLocked && !forgejoSettingsItem.Enabled && !cacheSettingsItem.Enabled && !automaticConnection.Enabled && draft.Sources == null, "Les paramètres doivent être verrouillés après connexion."); Capture("workflow-source-selection");
-        try { await ConfigureForgejo(); throw new Exception("Paramètres modifiables après validation."); } catch (PublisherException) { }
-        try { await ConfigureSourceCache(); throw new Exception("Cache modifiable après validation."); } catch (PublisherException) { }
-        var savedChoices = draft.Capture(); savedChoices.Fields["sourceStage"] = "2";
+        await EnterSourceSelection(() => { calls++; refreshed = new("fixture", DateTimeOffset.UtcNow, []); verifiedConnectionTarget = "fixture"; return Task.CompletedTask; }); Render();
+        Check(calls == 1 && sourceStage == 2 && draft.Sources == null && !ConnectionLocked && heading.Text.Contains("sur 6"),
+            "Le chargement automatique doit rester sur la sélection sans figer les sources."); Capture("workflow-source-selection");
+        var actions = connectionEditor.RepositoryActions;
+        var lowestAction = actions.Controls.Cast<Control>().Max(c => c.Bottom + c.Margin.Bottom);
+        var group = connectionEditor.RepositoryPanel;
+        Check(group.Height <= group.Controls[0].Bottom + group.Padding.Bottom + group.Font.Height,
+            "Le bloc dépôt doit suivre son contenu réel sans réserver une hauteur calculée pour une largeur nulle.");
+        Check(actions.Height <= lowestAction + actions.Padding.Bottom + actions.Font.Height * 2,
+            "La barre du dépôt ne doit pas conserver de hauteur vide après déplacement depuis la fenêtre de connexion.");
+        var savedChoices = draft.Capture(); savedChoices.Fields["sourceStage"] = "1";
         RestoreDraft(savedChoices); Render();
-        Check(sourceStage == 1 && originsAccepted && !RepositoryChoicesAvailable && !ConnectionLocked, "La reprise doit revenir à la connexion sans réutiliser sa validation.");
-        automaticConnection.Checked = false;
-        NavigateWorkflow(1); Render();
-        Check(sourceStage == 1 && !ConnectionLocked && draft.Sources == null && refreshed == null && forgejoSettingsItem.Enabled, "Le retour à la connexion doit déverrouiller et invalider les sources.");
+        Check(sourceStage == 2 && originsAccepted && !RepositoryChoicesAvailable && !ConnectionLocked, "Un ancien brouillon Connexion doit migrer vers Sélection sans réutiliser sa validation.");
         foreach (var modes in new[] { (1, 1), (0, 1), (1, 0) })
         {
             NavigateWorkflow(0); baselineModeChoice.SelectedIndex = modes.Item1; candidateModeChoice.SelectedIndex = modes.Item2;
-            await Advance(); Render();
-            Check(sourceStage == (modes == (1, 1) ? 2 : 1), "Connexion conditionnelle incorrecte.");
-            Check(crumbs[1].Visible == NeedsRepository, "L'étape Connexion doit être ignorée en local/local.");
+            calls = 0; await EnterSourceSelection(() => { calls++; return Task.CompletedTask; }); Render();
+            Check(sourceStage == 2 && calls == (modes == (1, 1) ? 0 : 1), "Connexion conditionnelle incorrecte.");
+            Check(!crumbs[1].Visible && repositorySection.Visible == NeedsRepository, "Le dépôt doit être absent en local/local ; aucune étape Connexion.");
         }
         NavigateWorkflow(0); baselineModeChoice.SelectedIndex = candidateModeChoice.SelectedIndex = 0; Render();
     }

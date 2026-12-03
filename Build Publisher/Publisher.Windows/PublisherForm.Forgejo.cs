@@ -15,10 +15,10 @@ public sealed partial class PublisherForm
         if (!NeedsRepository) return true;
         if (!RepositoryChoicesAvailable)
         {
-            await (connect ?? (() => QuickConnect()))();
+            if (connect != null) await connect();
             if (!RepositoryChoicesAvailable)
             {
-                status.Text = "Bloqué : connexion non validée. Vos choix sont conservés ; cliquez sur Suivant pour réessayer.";
+                status.Text = "Validez le dépôt du jeu pour charger les baselines et les publications.";
                 return false;
             }
         }
@@ -35,9 +35,7 @@ public sealed partial class PublisherForm
     {
         if (configure == null && refresh == null)
         {
-            var accepted = await connectionEditor.ValidateSelection();
-            sessionConnection = accepted.Connection; sessionAuthorization = accepted.Authorization;
-            await RefreshForgejo(); return;
+            await InitializeRepositorySelection(); return;
         }
         if (!hasStoredAccess)
         {
@@ -52,18 +50,19 @@ public sealed partial class PublisherForm
         releaseList.Enabled = !busy && CandidateFromRepository && available && releaseList.Items.Count > 0;
         baselineList.Enabled = !busy && BaselineFromRepository && available && baselineList.Items.Count > 0;
         quickConnection.Enabled = !busy && NeedsRepository && !ConnectionLocked;
-        quickConnection.Text = !NeedsRepository ? "Connexion non requise (local)" : available ? "Reconnecter / actualiser Forgejo" : hasStoredAccess ? "Se connecter à Forgejo" : "Configurer la connexion…";
+        quickConnection.Text = "Connexion Forgejo…";
         if (refreshPublications != null) refreshPublications.Enabled = !busy && NeedsRepository && verifiedConnectionTarget != null;
     }
     private readonly SourceList releaseList = new() { AccessibleName = "Publication Forgejo du jeu" };
     private readonly TextBox releasePreview = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Top, Height = 130, ScrollBars = ScrollBars.Vertical, Text = "Configurez la connexion Forgejo puis actualisez les publications du jeu." };
     private readonly Label notesOrigin = new() { AutoSize = true, MaximumSize = new(900, 0) };
     private string ConnectionPath => Path.Combine(store.Directory, "forgejo-connection.json");
-    private Task ConfigureForgejo()
+    private async Task ConfigureForgejo()
     {
-        if (ConnectionLocked) throw new PublisherException("Revenez à l'étape Connexion pour modifier les paramètres Forgejo.");
-        NavigateWorkflow(1);
-        return Task.CompletedTask;
+        if (ConnectionLocked) throw new PublisherException("Revenez à la sélection des sources pour modifier les paramètres Forgejo.");
+        if (!connectionEditor.ShowLogin(this)) return;
+        if (connectionEditor.CanAutoValidate) await ValidateGameRepository();
+        else status.Text = "Connexion réussie. Choisissez le dépôt du jeu puis validez-le.";
     }
     private void UpdateConnectionStatus()
     {
@@ -71,6 +70,7 @@ public sealed partial class PublisherForm
         { hasStoredAccess = true; connectionStatus.Text = verifiedConnectionTarget == sessionConnection.CredentialTarget ? "Forgejo connecté" : "Accès disponible pour cette session"; connectionStatus.ForeColor = verifiedConnectionTarget != null ? Color.DarkGreen : SystemColors.ControlText; return; }
         hasStoredAccess = false;
         connectionStatus.Text = "Connexion à configurer"; connectionStatus.ForeColor = SystemColors.ControlText; connectionSettingsLink.Text = "Configurer…";
+        if (connectionEditor.Connected) { hasStoredAccess = true; connectionStatus.Text = "Forgejo connecté — dépôt à valider"; connectionStatus.ForeColor = Color.DarkGreen; return; }
         try
         {
             if (!File.Exists(ConnectionPath)) { verifiedConnectionTarget = null; return; }
@@ -99,7 +99,7 @@ public sealed partial class PublisherForm
         if (releaseList.SelectedItem is not ForgejoRelease release) return;
         releasePreview.Text = ReleaseDescription(release);
         if (loading) return;
-        var connection = Json.Read<ForgejoConnection>(ConnectionPath).Validate();
+        var connection = sessionConnection ?? Json.Read<ForgejoConnection>(ConnectionPath).Validate();
         if (draft.Release is { } same && same.Connection == connection && same.Release.Fingerprint == release.Fingerprint) return;
         var notes = fields["notesText"].Text; var replace = string.IsNullOrWhiteSpace(notes) || notes == draft.Release?.Release.Notes;
         if (!replace)

@@ -10,7 +10,7 @@ public sealed partial class PublisherForm
         var storage = new ToolStripMenuItem("Stockage des sources locales…");
         storage.Click += async (_, _) => await Run(() =>
         {
-            if (ConnectionLocked) throw new PublisherException("Revenez à l'origine des sources ou à la connexion avant de modifier le stockage local.");
+            if (ConnectionLocked) throw new PublisherException("Revenez à la sélection des sources avant de modifier le stockage local.");
             using var dialog = new FolderBrowserDialog { Description = "Espace privé des instantanés locaux", SelectedPath = fields["snapshotStore"].Text };
             if (dialog.ShowDialog(this) == DialogResult.OK) fields["snapshotStore"].Text = dialog.SelectedPath;
             return Task.CompletedTask;

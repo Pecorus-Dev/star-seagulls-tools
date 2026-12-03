@@ -90,13 +90,13 @@ public sealed partial class PublisherForm
         draft.Pin(pins); draft.Go(1); SaveDraft();
         var legacy = draft.Capture() with { Rules = Rules().Select(r => r with { Bound = false, BaselineSha256 = null, CandidateSha256 = null }).ToList() };
         RestoreDraft(legacy); Render();
-        Check(draft.Step == 0 && sourceStage == 1 && originsAccepted && draft.Sources == null, "Une ancienne préparation Contenu doit reprendre à la connexion, sans écran bloqué.");
+        Check(draft.Step == 0 && sourceStage == 2 && originsAccepted && draft.Sources == null, "Une ancienne préparation Contenu doit reprendre à la sélection des sources, sans écran bloqué.");
         Check(ruleRows.All(r => !r.Bound) && fields["notesText"].Text == legacy.Fields["notesText"], "La migration doit conserver notes et choix sans fabriquer d'empreintes.");
         // Also recover an already-open legacy screen without restarting the application.
         draft.Pin(pins); draft.Go(1); Render();
         Check(recoverContentSources is { Visible: true, Enabled: true }, "Une action de récupération doit accompagner le blocage.");
         await Click(recoverContentSources!);
-        Check(draft.Step == 0 && sourceStage == 1 && draft.Sources == null && !busy, "Le bouton de récupération doit être réellement opérationnel.");
+        Check(draft.Step == 0 && sourceStage == 2 && draft.Sources == null && !busy, "Le bouton de récupération doit être réellement opérationnel.");
         ReconcileRules(source.Inspect(pins.BaselineCommit), source.Inspect(pins.CandidateCommit)); draft.Pin(pins); draft.Go(1); Render(); PerformLayout();
         Check(checkAllContent.Enabled && ruleRows.Where(r => !r.Protected).All(r => r.Bound), "La vérification effective doit rétablir les cases et la sélection.");
         checkAllContent.AccessibilityObject.DoDefaultAction();

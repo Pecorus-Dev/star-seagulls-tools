@@ -138,7 +138,7 @@ public sealed partial class PublisherForm
     }
     private void ReturnToSourceValidation()
     {
-        draft.Go(0); sourceStage = NeedsRepository && !RepositoryChoicesAvailable ? 1 : 2;
+        draft.Go(0); sourceStage = 2;
         originsAccepted = true; viewingSavedPackage = false; localApproval.Checked = false;
         draft.Changed(0); preparedPair = null; qualificationStamp = null;
     }

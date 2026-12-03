@@ -58,7 +58,7 @@ public sealed partial class PublisherForm : PublisherWindow
         settingsMenu.Items.Add(parameters);
         cacheSettingsItem.Click += async (_, _) => await Run(ConfigureSourceCache); parameters.DropDownItems.Add(cacheSettingsItem);
         var display = new ToolStripMenuItem("Affichage et lisibilité…"); display.Click += async (_, _) => await Run(() => { using var dialog = new InterfaceSettingsForm(); dialog.ShowDialog(this); return Task.CompletedTask; }); parameters.DropDownItems.Add(display);
-        forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
+        forgejoSettingsItem.Click += async (_, _) => await Run(ConfigureForgejo); connections.DropDownItems.Add(forgejoSettingsItem); parameters.DropDownItems.Add(connections); MainMenuStrip = settingsMenu; layout.Controls.Add(settingsMenu, 0, 0);
         for (var i = 0; i < 7; i++)
         {
             var step = i; var button = new Button { Text = $"{i + 1}. {StepNames[i]}", AutoSize = true, Padding = new(4) };
@@ -92,7 +92,7 @@ public sealed partial class PublisherForm : PublisherWindow
             if (busy) { cancellation.Cancel(); status.Text = "Arrêt demandé. Attendez la fin de l'opération en cours avant de fermer."; e.Cancel = true; return; }
             rulesGrid.EndEdit(); autosave.Stop(); if (ready) SaveDraft(); cancellation.Cancel();
         };
-        FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); profileLease?.Dispose(); foreach (var field in fields.Values.Where(f => f.Parent == null)) field.Dispose(); };
+        FormClosed += (_, _) => { autosave.Dispose(); cancellation.Dispose(); reportRows.Dispose(); connectionEditor.Dispose(); profileLease?.Dispose(); foreach (var field in fields.Values.Where(f => f.Parent == null)) field.Dispose(); };
         saveStatus.Visible = false;
         saveStatus.TextChanged += (_, _) => saveStatus.Visible = saveStatus.Text.StartsWith("Sauvegarde impossible", StringComparison.Ordinal);
         status.TextChanged += (_, _) => status.Visible = status.Text.Length > 0 && status.Text != "Opération en cours…" && !status.Text.StartsWith("Opération terminée", StringComparison.Ordinal);
@@ -160,13 +160,14 @@ public sealed partial class PublisherForm : PublisherWindow
         if (smokeTest) return;
         if (!store.Exists) { ready = true; return; }
         welcome = new Panel { Dock = DockStyle.Fill }; var box = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new(16) };
-        AddButton(box, "Reprendre ma préparation", async () => { RestoreDraft(store.Load()); DismissWelcome(); if (draft.Step == 0 && sourceStage == 1 && automaticConnection.Checked) await ConnectSourceStage(); });
+        AddButton(box, "Reprendre ma préparation", async () => { RestoreDraft(store.Load()); DismissWelcome(); if (draft.Step == 0 && sourceStage == 2) await InitializeRepositorySelection(); });
         AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
     }
     private void DismissWelcome() { if (welcome != null) { content.Controls.Remove(welcome); welcome.Dispose(); welcome = null; } ready = true; Render(); }
     private void NewDraft() { if (ready) SaveDraft(); store.ArchiveCurrent(); sourceStage = 0; originsAccepted = false; loading = true; draft = new(); baselineList.Items.Clear(); releaseList.Items.Clear(); releasePreview.Text = "Actualisez les publications pour choisir une version du jeu."; viewingSavedPackage = false; refreshed = null; qualificationStamp = null; analysis = null; packageDirectory = null; analysisStamp = null; ruleRows.Clear(); Defaults(); UpdateBaselineDetails(); loading = false; ready = true; reportRows.DataSource = null; summary.Clear(); sourceSummary.Clear(); packageSummary.Clear(); SaveDraft(); Render(); }
     private void RestoreDraft(DraftData data)
     {
+        choicesRepositoryTarget = data.Release?.Connection;
         baselineForPlanning = null; planningReady = false; ResetPlanningChoice();
         experimentApprovalKey = null;
         loading = true; fields["experimentMode"].Clear(); loading = false;
@@ -179,7 +180,7 @@ public sealed partial class PublisherForm : PublisherWindow
         if (data.Sources != null) { if (NeedsRepository) fields["repository"].Text = data.Sources.Repository; fields["baseline"].Text = data.Sources.BaselineCommit; fields["candidate"].Text = data.Sources.CandidateCommit; }
         if (draft.Step == 0 && data.Fields.TryGetValue("sourceStage", out var savedStage) && int.TryParse(savedStage, out var visited) && visited is > 0 and <= 2)
         {
-            originsAccepted = true; sourceStage = NeedsRepository ? 1 : visited;
+            originsAccepted = true; sourceStage = 2;
         }
         SetRules(data.Rules.Select(ContentDecisions.Restored).ToList()); releaseList.Items.Clear(); releasePreview.Text = restored.Release == null ? "Ancienne préparation : associez explicitement une publication Forgejo. Notes et classement conservés." : ReleaseDescription(restored.Release.Release) + "\r\nSélection sauvegardée, à revérifier.";
         // A saved content screen must not become a dead end with disabled controls.
@@ -226,12 +227,12 @@ public sealed partial class PublisherForm : PublisherWindow
         settingsMenu.Items[0].Enabled = welcome == null;
         footer.Enabled = !busy && welcome == null;
         var current = viewingSavedPackage ? 6 : WorkflowStep;
-        var visibleSteps = Enumerable.Range(0, 7).Where(i => i != 1 || NeedsRepository).ToArray();
+        var visibleSteps = Enumerable.Range(0, 7).Where(i => i != 1).ToArray();
         foreach (var i in Enumerable.Range(0, 7))
         {
             pages[i].Visible = welcome == null && i == current;
-            crumbs[i].Visible = i != 1 || NeedsRepository;
-            crumbs[i].Enabled = !busy && welcome == null && (i == 0 || i == current || i == 1 && originsAccepted || i == 2 && originsAccepted && (!NeedsRepository || RepositoryChoicesAvailable) || i >= 3 && i - 2 <= draft.AvailableThrough);
+            crumbs[i].Visible = i != 1;
+            crumbs[i].Enabled = !busy && welcome == null && (i == 0 || i == current || i == 2 && originsAccepted || i >= 3 && i - 2 <= draft.AvailableThrough);
             crumbs[i].Text = $"{Array.IndexOf(visibleSteps, i) + 1}. {StepNames[i]}" + (i == current ? " ●" : "");
         }
         heading.Text = viewingSavedPackage ? "Paquet conservé — indépendant de la préparation en cours" : $"Étape {Array.IndexOf(visibleSteps, current) + 1} sur {visibleSteps.Length} — {StepNames[current]}";
@@ -244,7 +245,7 @@ public sealed partial class PublisherForm : PublisherWindow
         RenderSourceModes(); RenderRepositoryChoices(); RenderConnectionStage(); RenderExperiment();
         prepareAction.Enabled = !busy && draft.Step == 3 && draft.ReportVerified;
         UpdateDecisionCount(); UpdateSourceMetadata();
-        if (!smokeTest && WorkflowStep == 1) next.Enabled = !busy && connectionEditor.CanValidate;
+        if (WorkflowStep == 2 && NeedsRepository && !RepositoryChoicesAvailable) next.Enabled = false;
     }
     private async Task Run(Func<Task> action, string? operation = null)
     {
@@ -453,7 +454,7 @@ public sealed partial class PublisherForm : PublisherWindow
         verifiedConnectionTarget = draft.Release!.Connection.CredentialTarget; Render();
         if (!releaseList.Enabled || !baselineList.Enabled || !next.Enabled) throw new Exception("Les choix chargés après connexion doivent être utilisables.");
         var loadedReferences = refreshed; refreshed = null; Render();
-        if (releaseList.Enabled || baselineList.Enabled || !next.Enabled) throw new Exception("La perte d'accès doit griser les choix et laisser Suivant disponible pour se reconnecter.");
+        if (releaseList.Enabled || baselineList.Enabled || next.Enabled) throw new Exception("La perte d'accès doit griser les choix et Suivant jusqu'à validation du dépôt.");
         refreshed = loadedReferences; Render();
         if (draft.Baseline?.Commit != baselineCommit || fields.ContainsKey("steamRoot") || string.IsNullOrWhiteSpace(fields["input"].Text)) throw new Exception("La référence n'a pas sélectionné la baseline sans dossier Steam.");
         if (typeof(PublisherForm).Assembly.GetType("StarSeagulls.Publisher.Windows.SteamMaintenanceForm") != null) throw new Exception("L'ancien assistant de maintenance est encore livré.");
