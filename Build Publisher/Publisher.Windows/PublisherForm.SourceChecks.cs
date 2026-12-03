@@ -16,6 +16,15 @@ public sealed partial class PublisherForm
         sourceStage = 0; originsAccepted = false; Render();
         status.Text = "Choix modifiés : les vérifications concernées sont à refaire.";
         Check(!status.Visible, "Le message technique de modification ne doit pas encombrer les origines.");
+        Check(!headingHelp.Visible, "L'ouverture des origines ne doit afficher aucune aide automatique.");
+        foreach (var selector in new[] { baselineModeChoice, candidateModeChoice })
+        {
+            var choices = selector.Controls.OfType<RadioButton>().ToArray();
+            Check(choices.Length == 2 && choices[0].Size == choices[1].Size && choices[0].Right < choices[1].Left,
+                "Les deux choix de source doivent avoir la même taille et rester espacés.");
+            Check(choices.All(choice => choice.Height >= choice.Font.Height && choice.Width >= TextRenderer.MeasureText(choice.Text, choice.Font).Width),
+                "Les choix de source doivent rester lisibles à chaque taille d'interface.");
+        }
         Check(WorkflowStep == 0 && !ConnectionLocked && pages[0].Visible && !pages[2].Visible, "L'origine doit être séparée des listes et des chemins."); Capture("workflow-origins");
         await EnterSourceSelection(() => Task.CompletedTask); Render();
         Check(sourceStage == 2 && !crumbs[1].Visible && !pages[1].Visible && pages[2].Visible && draft.Sources == null && !ConnectionLocked,

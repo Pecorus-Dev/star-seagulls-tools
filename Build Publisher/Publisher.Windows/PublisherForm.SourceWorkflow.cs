@@ -20,7 +20,7 @@ public sealed partial class PublisherForm
     private Panel OriginsPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); panel.Controls.Add(body);
-        SetStepHelp(0, "Choisissez l'origine de chaque source."); AddOriginChoices(body); return panel;
+        SetStepHelp(0, ""); AddOriginChoices(body); return panel;
     }
     private Panel ConnectionPage()
     {
@@ -176,8 +176,8 @@ internal static class ForgejoPreferences
 // Mutually exclusive, keyboard-accessible native radio buttons presented as visible choice buttons.
 internal sealed class SourceModeSelector : FlowLayoutPanel
 {
-    private readonly RadioButton forgejo = new() { Text = "Dépôt Forgejo", Appearance = Appearance.Button, AutoSize = true, Padding = new(16, 8, 16, 8) };
-    private readonly RadioButton local = new() { Text = "Dossier local", Appearance = Appearance.Button, AutoSize = true, Padding = new(16, 8, 16, 8) };
+    private readonly RadioButton forgejo = new() { Text = "Dépôt Forgejo", Appearance = Appearance.Button, TextAlign = ContentAlignment.MiddleCenter, Padding = new(12, 4, 12, 4), Margin = new(0, 0, 8, 0) };
+    private readonly RadioButton local = new() { Text = "Dossier local", Appearance = Appearance.Button, TextAlign = ContentAlignment.MiddleCenter, Padding = new(12, 4, 12, 4), Margin = Padding.Empty };
     public event EventHandler? SelectedIndexChanged;
     public int SelectedIndex { get => local.Checked ? 1 : 0; set { if (value == 1) local.Checked = true; else forgejo.Checked = true; } }
     public new string Text { get => SelectedIndex == 1 ? local.Text : forgejo.Text; set => base.Text = value; }
@@ -191,5 +191,19 @@ internal sealed class SourceModeSelector : FlowLayoutPanel
             if (choice.Checked) SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
         };
         forgejo.BackColor = SystemColors.Highlight; forgejo.ForeColor = SystemColors.HighlightText;
+    }
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        // Measure the current font and scaled padding, rather than multiplying the reading scale twice.
+        // Both choices share a compact size; extra window width remains available to the page.
+        if (forgejo != null && local != null)
+        {
+            var forgejoSize = forgejo.GetPreferredSize(Size.Empty);
+            var localSize = local.GetPreferredSize(Size.Empty);
+            var size = new Size(Math.Max(forgejoSize.Width, localSize.Width), Math.Max(forgejoSize.Height, localSize.Height));
+            if (forgejo.Size != size) forgejo.Size = size;
+            if (local.Size != size) local.Size = size;
+        }
+        base.OnLayout(e);
     }
 }
