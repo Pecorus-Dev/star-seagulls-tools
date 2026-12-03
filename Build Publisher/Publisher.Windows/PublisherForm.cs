@@ -287,7 +287,7 @@ public sealed partial class PublisherForm : PublisherWindow
         {
             if (choicesRepositoryTarget != connection) throw new PublisherException("Validez le dépôt cible avant d'actualiser ses versions.");
             Activity("Actualisation des publications et baselines de la cible…");
-            var lists = await LoadReferenceLists(client, () => new GitSource(fields["repository"].Text).Refresh(cancellation.Token), cancellation.Token);
+            var lists = await LoadReferenceLists(client, () => new GitSource(fields["repository"].Text).Refresh(cancellation.Token, ExpectedGitOrigin), cancellation.Token);
             var releases = lists.Releases; var references = lists.References;
             verifiedConnectionTarget = connection.CredentialTarget; forgejoUnavailable = false; UpdateConnectionStatus();
             loading = true;
@@ -319,16 +319,16 @@ public sealed partial class PublisherForm : PublisherWindow
             if (releaseList.SelectedItem is not ForgejoRelease chosen || chosen.Fingerprint != selection.Release.Fingerprint) throw new PublisherException("Sélection sauvegardée absente ou modifiée : choisissez explicitement une publication actualisée.");
             using var client = ConnectForgejo(out var connection);
             if (connection != selection.Connection) throw new PublisherException("La connexion a changé. Actualisez les publications de cette cible.");
-            Activity("Vérification de la connexion Forgejo…"); await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
-            Activity("Contrôle des références distantes…"); refreshed = await source.Refresh(cancellation.Token);
+            Activity("Vérification de la connexion Forgejo…"); await client.TestConnection(ExpectedGitOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
+            Activity("Contrôle des références distantes…"); refreshed = await source.Refresh(cancellation.Token, ExpectedGitOrigin);
             baseline = BaselineChoices.Verify(refreshed, draft.Baseline);
             if (baselineList.SelectedItem is not BaselineSelection selectedBaseline || selectedBaseline != draft.Baseline) throw new PublisherException("Choisissez une référence originale dans la liste actualisée.");
-            pins = await Task.Run(() => ReleaseBinding.Pin(source, refreshed, baseline, selection));
+            pins = await Task.Run(() => ReleaseBinding.Pin(source, refreshed, baseline, selection, ExpectedGitOrigin));
             await client.EnsureTagCommit(selection.Release, pins.CandidateCommit, cancellation.Token);
             draft.Release = selection with { Commit = pins.CandidateCommit };
         }
         await ValidateDistributionPrerequisites(source, pins);
-        if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); Activity("Récupération des contenus LFS…"); await Task.Run(() => source.FetchLfs(pins, cancellation.Token)); }
+        if (!smokeTest) { sourceSummary.AppendText("\r\nRécupération des contenus LFS des deux commits…"); Activity("Récupération des contenus LFS…"); await Task.Run(() => source.FetchLfs(pins, cancellation.Token, ExpectedGitOrigin)); }
         VerifyInputBinding(refreshed, pins);
         var counts = await Task.Run(() => (Baseline: source.FileCount(pins.BaselineCommit), Candidate: source.FileCount(pins.CandidateCommit)));
         var totalFiles = counts.Baseline + counts.Candidate;
@@ -395,7 +395,7 @@ public sealed partial class PublisherForm : PublisherWindow
         Activity("Préparation et vérification du paquet…"); var output = fields["output"].Text; var package = await Task.Run(() => builder.Prepare(current, output));
         if (draft.Release != null) store.Materialize("source-receipt-" + package.Manifest.Version + ".json", Json.Bytes(new { selection = draft.Release, baseline = draft.Baseline, repositoryProof, inputSha256 = string.IsNullOrWhiteSpace(fields["input"].Text) ? null : Json.FileHash(fields["input"].Text), qualificationSha256 = File.Exists(fields["qualification"].Text) ? Json.FileHash(fields["qualification"].Text) : null, experiment = package.Manifest.Experiment, manifestSha256 = package.ManifestSha256, notesSha256 = Json.Hash(Encoding.UTF8.GetBytes(fields["notesText"].Text)) }));
         packageIsExperiment = package.Manifest.Experiment != null; packageRequiresSourceAdoption = !PackageVerifier.PublicationFormat(package.Manifest); packageDirectory = package.Directory; draft.Prepared(package.Directory, package.ManifestSha256);
-        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason); else if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte : format de provenance à adopter et tester avec Launcher/Web avant publication.");
+        packageSummary.Text = $"Paquet prêt : {package.Manifest.Version} / build {package.Manifest.Build}\r\n{package.Manifest.Files.Count} fichiers client/Solo, {package.Report.DownloadBytes:N0} octets\r\nDossier : {package.Directory}\r\nManifeste SHA-256 : {package.ManifestSha256}\r\nAucune publication effectuée. La publication beta exige une validation de ce paquet précis."; if (packageIsExperiment) packageSummary.AppendText("\r\n" + ExperimentReason); else if (packageRequiresSourceAdoption) packageSummary.AppendText("\r\nPaquet local/mixte ou cible hors profil Star Seagulls : distribution à adopter et tester avec ses consommateurs avant publication.");
     }
     private Task ExportReport()
     {

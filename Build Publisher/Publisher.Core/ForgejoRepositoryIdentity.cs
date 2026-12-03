@@ -5,6 +5,28 @@ namespace StarSeagulls.Publisher;
 // An advertised SSH clone URL is metadata, not necessarily the reachable NAT/container route.
 public sealed record SshRepositoryIdentity(string Host, int Port, string User, string Repository)
 {
+    public static void VerifySelection(ForgejoConnection connection, string fullName, string advertisedSsh)
+    {
+        var selected = connection.Validate().Owner + "/" + connection.Repository;
+        if (!string.Equals(selected, fullName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Parse(advertisedSsh).Repository, selected, StringComparison.OrdinalIgnoreCase))
+            throw new PublisherException("Les informations retournées par Forgejo ne correspondent pas au dépôt sélectionné. Actualisez les dépôts.");
+    }
+    public static string Transport(ForgejoConnection connection, ForgejoIdentity identity, string? knownOrigin)
+    {
+        VerifySelection(connection, identity.FullName, identity.SshUrl);
+        var advertised = Parse(identity.SshUrl); var route = advertised;
+        if (knownOrigin != null)
+        {
+            try
+            {
+                var known = Parse(knownOrigin);
+                if (known.User == advertised.User && (known.Host == new Uri(connection.Server).IdnHost || known.Host == advertised.Host && known.Port == advertised.Port)) route = known;
+            }
+            catch (PublisherException) { }
+        }
+        return new UriBuilder("ssh", route.Host, route.Port, "/" + advertised.Repository + ".git") { UserName = route.User }.Uri.AbsoluteUri;
+    }
     public static SshRepositoryIdentity Parse(string address)
     {
         Uri uri;
@@ -29,7 +51,7 @@ public sealed record SshRepositoryIdentity(string Host, int Port, string User, s
     {
         var expected = Parse(expectedSsh);
         if (!string.Equals(fullName, connection.Owner + "/" + connection.Repository, StringComparison.OrdinalIgnoreCase) || !string.Equals(fullName, expected.Repository, StringComparison.OrdinalIgnoreCase))
-            throw new PublisherException("Le dépôt sélectionné dans Forgejo n'est pas celui du jeu. Choisissez le dépôt du jeu dans la liste des dépôts.");
+            throw new PublisherException("Le dépôt retourné par Forgejo ne correspond pas à la cible ou au cache Git sélectionné. Actualisez et validez la cible.");
         var advertised = Parse(advertisedSsh);
         if (!string.Equals(advertised.Repository, expected.Repository, StringComparison.OrdinalIgnoreCase) || advertised.User != expected.User)
             throw new PublisherException("L'adresse SSH annoncée par Forgejo désigne un autre dépôt ou utilisateur SSH. Vérifiez la configuration du dépôt.");

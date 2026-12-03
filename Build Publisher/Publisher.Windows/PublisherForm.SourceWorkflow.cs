@@ -15,6 +15,8 @@ public sealed partial class PublisherForm
     private Control repositorySection = null!;
     private Button validateRepository = null!;
     private bool repositoryChoiceLocked;
+    private string? targetGitOrigin;
+    private string ExpectedGitOrigin => smokeTest ? GitSource.GameOrigin : targetGitOrigin ?? throw new PublisherException("Validez le dépôt cible pour établir son cache Git.");
     private Panel OriginsPage()
     {
         var panel = new Panel { AutoScroll = true }; var body = Vertical(); body.Padding = new(8); panel.Controls.Add(body);
@@ -64,6 +66,11 @@ public sealed partial class PublisherForm
         refreshed = null; verifiedConnectionTarget = null;
         Edited(0);
         var accepted = await connectionEditor.ValidateSelection();
+        var identity = connectionEditor.VerifiedIdentity ?? throw new PublisherException("Identité du dépôt sélectionné absente.");
+        Activity("Préparation du cache Git correspondant à la cible…");
+        var cache = await Task.Run(() => GitSource.TargetCache(Path.Combine(store.Directory, "repository-caches"), fields["repository"].Text, accepted.Connection, identity));
+        var before = loading; loading = true; fields["repository"].Text = cache; loading = before;
+        targetGitOrigin = await Task.Run(() => new GitSource(cache).Origin);
         sessionConnection = accepted.Connection; sessionAuthorization = accepted.Authorization; choicesRepositoryTarget = accepted.Connection;
         await RefreshForgejo();
         repositoryChoiceLocked = true;

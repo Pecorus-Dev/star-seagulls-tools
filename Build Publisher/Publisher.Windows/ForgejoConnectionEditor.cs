@@ -42,6 +42,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
     private readonly Func<ForgejoConnection, ForgejoAuthorization, ForgejoClient> clientFactory;
     public ForgejoConnection? VerifiedConnection { get; private set; }
     public ForgejoAuthorization? VerifiedAccess { get; private set; }
+    public ForgejoIdentity? VerifiedIdentity { get; private set; }
     public bool CanValidate => repositories.SelectedItem is ForgejoRepository;
 
     internal ForgejoConnectionEditor(string path, Func<Func<Task>, string, Task> run, Action changed, Action<string> log, CancellationToken cancellation,
@@ -147,7 +148,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
     private void InvalidateSelection(bool clearRepositories)
     {
         if (filling) return;
-        VerifiedConnection = null; VerifiedAccess = null;
+        VerifiedConnection = null; VerifiedAccess = null; VerifiedIdentity = null;
         if (clearRepositories) { Connected = false; filling = true; repositories.Items.Clear(); repositories.Enabled = false; owner.Clear(); filling = false; }
         result.ForeColor = SystemColors.ControlText; result.Text = "Dépôt à valider avant de sélectionner les versions."; changed();
     }
@@ -186,7 +187,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
         var selected = repositories.SelectedItem as ForgejoRepository ?? throw new PublisherException("Choisissez le dépôt du jeu dans la liste des dépôts accessibles.");
         var host = Host(); var authorization = Access(host); var connection = new ForgejoConnection(host.Server, selected.Owner, selected.Name).Validate();
         log("Vérification du dépôt sélectionné et de son identité SSH…");
-        using var client = clientFactory(connection, authorization); await client.TestConnection(GitSource.GameOrigin, cancellation);
+        using var client = clientFactory(connection, authorization); var identity = await client.TestSelectedRepository(cancellation);
         preferredRepository = remember.Checked ? selected.FullName : null;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllBytes(RepositoryPreferencePath, Json.Bytes(remember.Checked));
         if (rememberAccess.Checked)
@@ -199,7 +200,7 @@ internal sealed class ForgejoConnectionEditor : UserControl
         }
         if (remember.Checked || rememberAccess.Checked) File.WriteAllBytes(path, Json.Bytes(connection));
         else if (File.Exists(path) && Json.Read<ForgejoConnection>(path).CredentialTarget == connection.CredentialTarget) File.Delete(path);
-        VerifiedConnection = connection; VerifiedAccess = authorization; result.Text = "Dépôt vérifié : " + selected.FullName + (remember.Checked ? " — dépôt par défaut mémorisé." : " — dépôt choisi pour cette préparation.");
+        VerifiedConnection = connection; VerifiedAccess = authorization; VerifiedIdentity = identity; result.Text = "Dépôt vérifié : " + selected.FullName + (remember.Checked ? " — dépôt par défaut mémorisé." : " — dépôt choisi pour cette préparation.");
         return (connection, authorization);
     }
     private sealed class FixtureReplies(List<string> requests) : HttpMessageHandler

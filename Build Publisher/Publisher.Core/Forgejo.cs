@@ -162,6 +162,14 @@ public sealed class ForgejoClient : IDisposable
         SshRepositoryIdentity.Verify(connection, fullName, ssh, expectedSshOrigin);
         return new(Text(version.RootElement, "version"), fullName, ssh);
     }
+    public async Task<ForgejoIdentity> TestSelectedRepository(CancellationToken ct = default)
+    {
+        using var repo = await Get(connection.RepoPath, ct);
+        if (repo.RootElement.ValueKind != JsonValueKind.Object) throw new PublisherException("Identité du dépôt Forgejo incompatible.");
+        var fullName = Text(repo.RootElement, "full_name"); var ssh = Text(repo.RootElement, "ssh_url");
+        SshRepositoryIdentity.VerifySelection(connection, fullName, ssh);
+        return new("", fullName, ssh);
+    }
     private static ForgejoRelease? ParseRelease(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object) throw new PublisherException("Publication Forgejo invalide.");

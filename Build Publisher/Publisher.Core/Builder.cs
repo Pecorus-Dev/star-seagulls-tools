@@ -51,13 +51,14 @@ public sealed class Builder
         }
         var blockers = new List<string>(); var differences = new List<Difference>();
         var origin = source.Origin;
+        var forgejoOrigin = baselineSource is GitSource ? baselineSource.Origin : source is GitSource ? source.Origin : "";
         if (provenance == null && (source is not GitSource || baselineSource is not GitSource || origin != GitSource.GameOrigin || baselineSource.Origin != GitSource.GameOrigin)) blockers.Add("Le dépôt source ne correspond pas au Forgejo privé attendu.");
         if (provenance != null)
         {
             void Endpoint(SourceIdentity endpoint, IContentSource content, Snapshot snapshot)
             {
                 if (endpoint.Identity != snapshot.Commit || endpoint.InventorySha256 != snapshot.InventorySha256 ||
-                    !(endpoint.Kind == "local" && content is FrozenDirectorySource && snapshot.Commit == "local-sha256:" + snapshot.InventorySha256 || endpoint.Kind == "forgejo" && content is GitSource && content.Origin == GitSource.GameOrigin)) blockers.Add("La provenance ne correspond pas aux sources figées.");
+                    !(endpoint.Kind == "local" && content is FrozenDirectorySource && snapshot.Commit == "local-sha256:" + snapshot.InventorySha256 || endpoint.Kind == "forgejo" && content is GitSource && (reference ? PackageVerifier.RepositoryOrigin(content.Origin) && content.Origin == forgejoOrigin : content.Origin == GitSource.GameOrigin))) blockers.Add("La provenance ne correspond pas aux sources figées.");
             }
             Endpoint(provenance.Baseline, baselineSource, baseline); Endpoint(provenance.Candidate, source, candidate);
             if (!reference) PublisherInputs.VerifyInventory(qualification ?? throw new PublisherException("Qualification absente."), baseline, provenance.Baseline.Kind == "local");
@@ -82,6 +83,7 @@ public sealed class Builder
         if (!string.IsNullOrWhiteSpace(request.PreviousManifest))
         {
             previous = PackageVerifier.ReadManifest(request.PreviousManifest);
+            if (reference && previous.ForgejoRepository != forgejoOrigin) blockers.Add("La publication précédente appartient à un autre dépôt cible.");
             if (experimentalReason == null && previous.Experiment != null || PackageVerifier.BaselineIdentity(previous) != baseline.Commit || PackageVerifier.BaselineInventory(previous) != baseline.InventorySha256) blockers.Add("Changement de base Steam : migration/restauration à qualifier séparément.");
             if (request.Build <= previous.Build || request.Version == previous.Version) blockers.Add("Version immuable et build strictement croissant requis.");
         }
@@ -125,7 +127,7 @@ public sealed class Builder
             "Uniquement si empreinte locale connue ; sinon conflit. Original compatible depuis sauvegarde vérifiée."));
         var notes = File.ReadAllBytes(request.NotesFile);
         var manifest = new PatchManifest(reference ? PackageVerifier.ReferenceSchema : experimentalReason != null ? "star-seagulls.publisher-experiment/1" : provenance == null ? "star-seagulls.publisher-draft/1" : "star-seagulls.publisher-local-draft/1", "client", request.Version, request.Build, request.MinLauncherBuild,
-            qualification, provenance == null || provenance.Baseline.Kind == "forgejo" || provenance.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "", candidate.Commit, previous == null ? null : Json.FileHash(request.PreviousManifest!), files,
+            qualification, reference ? forgejoOrigin : provenance == null || provenance.Baseline.Kind == "forgejo" || provenance.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "", candidate.Commit, previous == null ? null : Json.FileHash(request.PreviousManifest!), files,
             history.Values.OrderBy(h => h.Path, StringComparer.Ordinal).ToList(), retirements, Json.Hash(notes), provenance, experimentalReason == null ? null : new ExperimentalReference("unverified", new("forgejo", baseline.Commit, baseline.InventorySha256), new("forgejo", candidate.Commit, candidate.InventorySha256), experimentalReason));
         var report = new BuildReport(baseline.Commit, candidate.Commit, request.Version, files.Sum(f => f.Size), differences, blockers);
         return new(source, baseline, candidate, qualification, manifest, report, notes, baselineSource);
@@ -166,7 +168,8 @@ public static class PackageVerifier
     public const string ReferenceSchema = "star-seagulls.publisher-reference/1";
     public static string? BaselineIdentity(PatchManifest m) => m.Steam?.Commit ?? m.Sources?.Baseline.Identity ?? m.Experiment?.Baseline.Identity;
     public static string? BaselineInventory(PatchManifest m) => m.Steam?.InventorySha256 ?? m.Sources?.Baseline.InventorySha256 ?? m.Experiment?.Baseline.InventorySha256;
-    public static bool PublicationFormat(PatchManifest m) => m.Schema == "star-seagulls.publisher-draft/1" || m.Schema == ReferenceSchema && m.Sources?.Baseline.Kind == "forgejo" && m.Sources.Candidate.Kind == "forgejo";
+    public static bool PublicationFormat(PatchManifest m) => m.Schema == "star-seagulls.publisher-draft/1" || m.Schema == ReferenceSchema && m.ForgejoRepository == GitSource.GameOrigin && m.Sources?.Baseline.Kind == "forgejo" && m.Sources.Candidate.Kind == "forgejo";
+    public static bool RepositoryOrigin(string origin) { try { _ = SshRepositoryIdentity.Parse(origin); return true; } catch (PublisherException) { return false; } }
     public static PatchManifest ReadManifest(string path)
     {
         var m = Json.Read<PatchManifest>(path); Validate(m); return m;
@@ -183,7 +186,7 @@ public static class PackageVerifier
                 Builder.Hash(endpoint.InventorySha256);
                 if (!(endpoint.Kind == "local" && endpoint.Identity == "local-sha256:" + endpoint.InventorySha256 || endpoint.Kind == "forgejo" && System.Text.RegularExpressions.Regex.IsMatch(endpoint.Identity, "^[0-9a-f]{40}([0-9a-f]{24})?$"))) throw new PublisherException("Identité de référence invalide.");
             }
-            if (m.Sources.Candidate.Identity != m.CandidateCommit || m.ForgejoRepository != (m.Sources.Baseline.Kind == "forgejo" || m.Sources.Candidate.Kind == "forgejo" ? GitSource.GameOrigin : "")) throw new PublisherException("Références incompatibles avec le manifeste.");
+            if (m.Sources.Candidate.Identity != m.CandidateCommit || (m.Sources.Baseline.Kind == "forgejo" || m.Sources.Candidate.Kind == "forgejo" ? !RepositoryOrigin(m.ForgejoRepository) : m.ForgejoRepository != "")) throw new PublisherException("Références incompatibles avec le manifeste.");
         }
         else if (m.Schema == "star-seagulls.publisher-experiment/1")
         {

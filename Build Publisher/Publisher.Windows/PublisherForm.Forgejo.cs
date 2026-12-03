@@ -112,10 +112,10 @@ public sealed partial class PublisherForm
             throw new PublisherException("Actualisez et choisissez d'abord une publication à revoir.");
         using var client = ConnectForgejo(out var connection);
         if (connection != previousSelection.Connection) throw new PublisherException("La connexion a changé. Actualisez les publications.");
-        await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(chosen, cancellation.Token);
-        var source = new GitSource(fields["repository"].Text); var fresh = await source.Refresh(cancellation.Token);
+        await client.TestConnection(ExpectedGitOrigin, cancellation.Token); await client.EnsureUnchanged(chosen, cancellation.Token);
+        var source = new GitSource(fields["repository"].Text); var fresh = await source.Refresh(cancellation.Token, ExpectedGitOrigin);
         var reviewed = previousSelection with { Commit = null, SelectedAt = DateTimeOffset.UtcNow };
-        var pins = ReleaseBinding.Pin(source, fresh, BaselineChoices.Verify(fresh, draft.Baseline), reviewed);
+        var pins = ReleaseBinding.Pin(source, fresh, BaselineChoices.Verify(fresh, draft.Baseline), reviewed, ExpectedGitOrigin);
         await client.EnsureTagCommit(chosen, pins.CandidateCommit, cancellation.Token);
         if (MessageBox.Show(this, $"Confirmer de nouveau {chosen.Tag} ?\r\nAncien commit : {previousSelection.Commit ?? "non confirmé"}\r\nCommit actuel : {pins.CandidateCommit}\r\nLes vérifications seront à refaire. Vos notes sont conservées.", "Revue de la sélection", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         draft.Release = reviewed with { Commit = pins.CandidateCommit }; refreshed = fresh;
@@ -135,9 +135,9 @@ public sealed partial class PublisherForm
         {
             using var client = ConnectForgejo(out var connection);
             if (selection.Connection != connection || selection.Commit != pins.CandidateCommit) throw new PublisherException("La provenance a changé. Revérifiez les sources.");
-            await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
-            var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token);
-            ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection);
+            await client.TestConnection(ExpectedGitOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token);
+            var source = new GitSource(pins.Repository); var fresh = await source.Refresh(cancellation.Token, ExpectedGitOrigin);
+            ReleaseBinding.Pin(source, fresh, pins.BaselineCommit, selection, ExpectedGitOrigin);
             if (BaselineChoices.Verify(fresh, draft.Baseline) != pins.BaselineCommit) throw new PublisherException("La référence originale a changé. Revérifiez les sources.");
             VerifyInputBinding(fresh, pins);
             await Task.Run(() => RecheckRepositoryQualification(source, fresh, pins));

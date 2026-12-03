@@ -27,7 +27,7 @@ public sealed class PublicationService
             if (channel is not ("beta" or "stable")) throw new PublisherException("Canal inconnu.");
             var m = PackageVerifier.Verify(directory); var manifestPath = SafePaths.Under(directory, "manifest.json"); var manifestBytes = File.ReadAllBytes(manifestPath); var hash = Json.Hash(manifestBytes);
             if (m.Experiment != null) throw new PublisherException("Essai privé : publication beta, promotion stable et transfert interdits.");
-            if (!PackageVerifier.PublicationFormat(m)) throw new PublisherException("Paquet local/mixte préparé pour revue. Son contrat de provenance doit être adopté et testé avec Launcher/Web avant publication ; aucune annonce effectuée.");
+            if (!PackageVerifier.PublicationFormat(m)) throw new PublisherException("Paquet local/mixte ou dépôt hors profil de distribution Star Seagulls. Un contrat de distribution adapté doit être adopté et testé avant publication ; aucune annonce effectuée.");
             if (adoption.Schema != "star-seagulls.publisher-adoption/1" || Json.FileHash(contractPath) != adoption.ContractSha256) throw new PublisherException("Contrat commun non adopté ou modifié.");
             Builder.RequireText(adoption.LauncherEvidence, adoption.WebEvidence, adoption.TrustEvidence, adoption.ApprovedBy, approval.ApprovedBy);
             Builder.Hash(adoption.CompatibilitySha256);

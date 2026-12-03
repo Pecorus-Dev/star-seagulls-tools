@@ -9,7 +9,8 @@ public sealed partial class PublisherForm
     {
         if (refreshed != null) sourceRefreshDate.Text = "Dernière actualisation : " + refreshed.At.LocalDateTime.ToString("g");
         sourceRefreshDate.Visible = NeedsRepository;
-        baselineCount.Text = BaselineFromRepository ? (RepositoryChoicesAvailable ? baselineList.Items.Count.ToString() : "—") + " ·" : "";
+        var baselines = baselineList.Items.Count; var baselineSuffix = baselines == 1 ? "" : "s";
+        baselineCount.Text = "Original de référence" + (!BaselineFromRepository ? "" : RepositoryChoicesAvailable ? $" — {baselines} baseline{baselineSuffix} trouvée{baselineSuffix}" : " — références à actualiser");
         var count = releaseList.Items.Count; var suffix = count == 1 ? "" : "s";
         if (modifiedSourceGroup != null) modifiedSourceGroup.Text = "Version à distribuer" +
             (!CandidateFromRepository ? "" : RepositoryChoicesAvailable ? $" — {count} publication{suffix} trouvée{suffix}" : " — références à actualiser");

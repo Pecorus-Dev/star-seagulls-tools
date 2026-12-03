@@ -159,6 +159,6 @@ internal sealed class SourceCacheForm : PublisherWindow
         body.Controls.Add(new Label { AutoSize = true, MaximumSize = new(850, 0), Text = "Dépôt local utilisé pour récupérer et lire les commits Forgejo et les contenus Git LFS. Publisher ne publie jamais les modifications non committées de ce dossier. La gestion des originaux Steam se fait en amont." }); body.Controls.Add(repository);
         var browse = new Button { Text = "Choisir le dépôt/cache Git…", AutoSize = true }; browse.Click += (_, _) => { using var d = new FolderBrowserDialog(); if (d.ShowDialog(this) == DialogResult.OK) repository.Text = d.SelectedPath; }; body.Controls.Add(browse);
         var status = new Label { AutoSize = true, MaximumSize = new(850, 0) }; var save = new Button { Text = "Enregistrer", AutoSize = true };
-        save.Click += (_, _) => { try { if (new GitSource(Repository).Origin != GitSource.GameOrigin) throw new PublisherException("Ce dépôt ne correspond pas au Forgejo privé du jeu."); DialogResult = DialogResult.OK; } catch (Exception ex) { status.Text = ex.Message; } }; body.Controls.Add(save); body.Controls.Add(status); Controls.Add(body);
+        save.Click += (_, _) => { try { _ = SshRepositoryIdentity.Parse(new GitSource(Repository).Origin); DialogResult = DialogResult.OK; } catch (Exception ex) { status.Text = ex.Message; } }; body.Controls.Add(save); body.Controls.Add(status); Controls.Add(body);
     }
 }

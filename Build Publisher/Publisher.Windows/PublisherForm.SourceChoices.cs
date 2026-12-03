@@ -34,7 +34,7 @@ public sealed partial class PublisherForm
         candidateLocalPanel = Vertical(); var candidateTable = Table(); candidateTable.MinimumSize = new(1110, 0); Field(candidateTable, "candidateLocal", "Version modifiée locale", 0, "folder"); candidateLocalPanel.Controls.Add(candidateTable);
         candidateLocalPanel.Controls.Add(HelpCaption("Version locale", "Publisher fige une copie privée contrôlée avant les calculs. Le dossier de travail reste intact ; les pointeurs LFS sans contenu sont refusés."));
         var baselineHeading = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        baselineHeading.Controls.AddRange([baselineCount, new Label { Text = "Baseline", AutoSize = true, Margin = new(0, 8, 0, 0) }, baselineHelp]);
+        baselineHeading.Controls.AddRange([baselineCount, baselineHelp]);
         baselineDetails.TextChanged += (_, _) => SetHelpText(baselineHelp, "La baseline sélectionnée sera utilisée comme référence originale. " + baselineDetails.Text);
         parent.Controls.Add(SourceGroup("", baselineHeading, baselineRemotePanel, baselineLocalPanel));
         modifiedSourceGroup = SourceGroup("Version à distribuer", candidateRemotePanel, candidateLocalPanel); parent.Controls.Add(modifiedSourceGroup);
@@ -79,7 +79,7 @@ public sealed partial class PublisherForm
     {
         if (!NeedsRepository) return (null, null, null, null);
         if (refreshed == null || verifiedConnectionTarget == null) throw new PublisherException("Connectez-vous pour charger les sources Forgejo sélectionnées.");
-        var source = new GitSource(fields["repository"].Text); var references = smokeTest ? refreshed : await source.Refresh(cancellation.Token); refreshed = references;
+        var source = new GitSource(fields["repository"].Text); var references = smokeTest ? refreshed : await source.Refresh(cancellation.Token, ExpectedGitOrigin); refreshed = references;
         var original = BaselineFromRepository ? BaselineChoices.Verify(references, draft.Baseline) : null;
         string? modified = null;
         if (CandidateFromRepository)
@@ -88,7 +88,7 @@ public sealed partial class PublisherForm
             if (releaseList.SelectedItem is not ForgejoRelease selected || selected.Fingerprint != selection.Release.Fingerprint) throw new PublisherException("Confirmez une publication actualisée.");
             modified = references.Candidates.SingleOrDefault(r => r.Reference == BaselineChoices.TagNamespace + selection.Release.Tag)?.Commit ?? throw new PublisherException("Tag de publication absent.");
             if (selection.Commit != null && selection.Commit != modified) throw new PublisherException("Le tag de la publication a changé. Revoyez la sélection.");
-            if (!smokeTest) { using var client = ConnectForgejo(out var connection); if (connection != selection.Connection) throw new PublisherException("La connexion a changé."); await client.TestConnection(GitSource.GameOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token); await client.EnsureTagCommit(selection.Release, modified, cancellation.Token); }
+            if (!smokeTest) { using var client = ConnectForgejo(out var connection); if (connection != selection.Connection) throw new PublisherException("La connexion a changé."); await client.TestConnection(ExpectedGitOrigin, cancellation.Token); await client.EnsureUnchanged(selection.Release, cancellation.Token); await client.EnsureTagCommit(selection.Release, modified, cancellation.Token); }
             draft.Release = selection with { Commit = modified };
         }
         return (source, references, original, modified);
@@ -100,7 +100,7 @@ public sealed partial class PublisherForm
         var root = fields["snapshotStore"].Text; var originalDirectory = fields["baselineLocal"].Text; var candidateDirectory = fields["candidateLocal"].Text;
         FrozenDirectorySource.PrivateStore(root, BaselineFromRepository ? "" : originalDirectory, CandidateFromRepository ? "" : candidateDirectory, NeedsRepository ? fields["repository"].Text : "");
         var remote = await CheckSelectedRepositorySources();
-        if (!smokeTest && remote.Source != null) await Task.Run(() => remote.Source.FetchLfsCommits(new[] { remote.Baseline, remote.Candidate }.Where(s => s != null).Select(s => s!), cancellation.Token));
+        if (!smokeTest && remote.Source != null) await Task.Run(() => remote.Source.FetchLfsCommits(new[] { remote.Baseline, remote.Candidate }.Where(s => s != null).Select(s => s!), cancellation.Token, ExpectedGitOrigin));
         var progress = new ActivityProgress(Activity); Activity("Capture des sources locales…");
         IContentSource originalSource = BaselineFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(originalDirectory, root, true, progress, cancellation.Token));
         IContentSource candidateSource = CandidateFromRepository ? remote.Source! : await Task.Run(() => FrozenDirectorySource.Capture(candidateDirectory, root, true, progress, cancellation.Token));
