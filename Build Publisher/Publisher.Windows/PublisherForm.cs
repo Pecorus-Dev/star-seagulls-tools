@@ -160,7 +160,6 @@ public sealed partial class PublisherForm : PublisherWindow
         if (smokeTest) return;
         if (!store.Exists) { ready = true; return; }
         welcome = new Panel { Dock = DockStyle.Fill }; var box = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new(16) };
-        box.Controls.Add(HelpCaption("Préparation enregistrée", "Reprenez vos choix et votre étape ; les contrôles nécessaires seront revérifiés."));
         AddButton(box, "Reprendre ma préparation", async () => { RestoreDraft(store.Load()); DismissWelcome(); if (draft.Step == 0 && sourceStage == 1 && automaticConnection.Checked) await ConnectSourceStage(); });
         AddButton(box, "Nouvelle préparation", () => { NewDraft(); DismissWelcome(); return Task.CompletedTask; }); welcome.Controls.Add(box); content.Controls.Add(welcome); welcome.BringToFront(); Render();
     }
