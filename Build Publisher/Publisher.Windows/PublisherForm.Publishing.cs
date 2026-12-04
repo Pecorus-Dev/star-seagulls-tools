@@ -4,6 +4,8 @@ public sealed partial class PublisherForm
 {
     private async Task Publish(string channel)
     {
+        if (packageIsExperiment) throw new PublisherException("Essai privé : publication et transfert interdits, même après réouverture.");
+        if (packageRequiresSourceAdoption) throw new PublisherException("Le paquet local/mixte est disponible pour revue. Son format doit être adopté avec Launcher/Web avant envoi.");
         var directory = packageDirectory ?? throw new PublisherException("Ouvrir un paquet vérifié.");
         var configPath = SelectFile("Prérequis adoptés et accès privés (PublicationSettings JSON)"); if (configPath == null) return;
         var config = Json.Read<PublicationSettings>(configPath);
@@ -18,6 +20,8 @@ public sealed partial class PublisherForm
         using var key = ECDsa.Create(); key.ImportFromPem(File.ReadAllText(config.SigningKeyFile));
         using var transport = new SshHttpsTransport(config.SshKeyFile);
         var result = await new PublicationService().Publish(directory, channel, approval.Revision, DateTimeOffset.UtcNow.AddHours(12), config.ContractFile, adoption, approval, key, transport, acceptance, receipt, cancellation.Token);
+        var before = loading; loading = true;
+        try { fields["historyContract"].Text = config.ContractFile; fields["historyTrust"].Text = config.AdoptionFile; RememberHistorySettings(); } finally { loading = before; }
         packageSummary.AppendText($"\r\nAnnonce {result.Channel} confirmée : {result.IndexSha256}");
     }
     private static void ProtectKey(string key, string directory)

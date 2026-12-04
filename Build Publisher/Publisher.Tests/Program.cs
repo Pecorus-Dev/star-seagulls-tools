@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using StarSeagulls.Publisher;
 
+
 // No game data, no network, no NuGet test dependency. Every fixture has its own private directory and Git repository.
 var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine(Environment.CurrentDirectory, ".publisher", "tests-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
@@ -29,7 +30,7 @@ Write("data/a.pak", "original-a"); Write("data/b.pak", "original-b"); Write("clo
 var baseline = Commit("synthetic original");
 var source = new GitSource(repo); var inventory = source.Inspect(baseline);
 // The numbers below are fixture identifiers only; no file is ever sent to the real Web server.
-var q = new SteamQualification(baseline, inventory.InventorySha256, "999999", "999999", new() { ["999999"] = "999999" }, "Synthetic isolated test evidence", "automated-fixture", DateTimeOffset.UtcNow.AddMinutes(-1));
+var q = new SteamQualification(baseline, inventory.InventorySha256, "212070", "999999", new() { ["999999"] = "999999" }, "Synthetic isolated test evidence", "automated-fixture", DateTimeOffset.UtcNow.AddMinutes(-1));
 var qualification = Save("qualification.json", q);
 var rules = Save("rules.json", new List<ContentRule> {
     new("data/a.pak", "shared", "synthetic client archive"), new("data/b.pak", "multiplayer", "synthetic client archive"),
@@ -144,10 +145,19 @@ await service.Publish(p2.Directory, "beta", 2, DateTimeOffset.UtcNow.AddHours(1)
 await Reject(() => service.Publish(p1.Directory, "beta", 3, DateTimeOffset.UtcNow.AddHours(1), contract, adoption, Approval(p1, "beta", 3), key, transport), "build downgrade blocked");
 await Reject(() => service.Publish(p1.Directory, "stable", 2, DateTimeOffset.UtcNow.AddHours(1), contract, adoption, Approval(p1, "stable", 2), key, transport, acceptance, betaReceipt), "acceptance for beta no longer announced rejected");
 await Reject(() => transport.ReplaceIndex("beta", Encoding.UTF8.GetBytes("race"), new('0', 64), default), "concurrent index change rejected");
+checks += await PackagePlanningChecks.Run(root, p1, p2, adoption, File.ReadAllBytes(contract), key, Path.Combine(root, "isolated-web"));
 var payloadFile = Path.Combine(p3.Directory, "payload", "data", "b.pak"); File.AppendAllText(payloadFile, "corrupt"); Throws(() => PackageVerifier.Verify(p3.Directory), "tampered package rejected");
 var remoteFile = Path.Combine(immutableDir, "payload", "data", "a.pak"); File.AppendAllText(remoteFile, "corrupt");
 await Reject(() => transport.VerifyRemote("versions/fixture-1/payload/data/a.pak", Hash("patch-a-1"), default), "remote content alteration rejected");
 Save("ui-session.json", Request(v1, "ui-fixture", 1) with { OutputRoot = Path.Combine(root, "gui-packages") });
+checks += await ReferenceBaselineChecks.Run(root, Request(v1, "reference-source", 1), Request(v3, "reference-retired", 2));
+checks += ContentDecisionChecks.Run();
 checks += await GuidedWorkflowChecks.Run(root, repo, baseline, v1);
 checks += ExternalToolChecks.Run(root, repo, v1);
+checks += await ForgejoChecks.Run(root, repo, baseline, v1);
+checks += await TargetRepositoryChecks.Run(root, Request(v1, "target-source", 1));
+checks += PublisherInputChecks.Run(root, repo, baseline, v1, q);
+checks += RepositoryQualificationChecks.Run(root);
+checks += await LocalSourceChecks.Run(root);
+checks += await ExperimentalChecks.Run(Request(v1, "private-experiment-fixture", 100));
 Console.WriteLine($"\n{checks} checks passed. Private fixtures: {root}");

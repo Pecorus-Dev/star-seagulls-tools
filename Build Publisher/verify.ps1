@@ -17,6 +17,18 @@ try {
     $publisherUiSession = Join-Path $publisherFixtureRoot 'ui-session.json'
     $workflow = Start-Process -FilePath './Publisher.Windows/bin/Release/net8.0-windows/Publisher.Windows.exe' -ArgumentList '--smoke-test','--session',('"' + $publisherUiSession + '"') -WindowStyle Hidden -PassThru -Wait
     if ($workflow.ExitCode -ne 0) { throw "Échec du parcours graphique analyse/rapport/préparation." }
+    foreach ($publisherScale in @(125, 150, 175, 200, 250)) {
+        $publisherScaleDirectory = Join-Path $publisherFixtureRoot ('ui-scale-' + $publisherScale)
+        New-Item -ItemType Directory -Path $publisherScaleDirectory | Out-Null
+        $publisherScaledSession = Get-Content -LiteralPath $publisherUiSession -Raw | ConvertFrom-Json
+        $publisherScaledSession.outputRoot = Join-Path $publisherScaleDirectory 'package'
+        $publisherScaledSessionFile = Join-Path $publisherScaleDirectory 'ui-session.json'
+        $publisherScaledSession | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $publisherScaledSessionFile -Encoding UTF8
+        Copy-Item -LiteralPath (Join-Path $publisherFixtureRoot 'ui-source-choices.json') -Destination $publisherScaleDirectory
+        $publisherScaledUi = Start-Process -FilePath './Publisher.Windows/bin/Release/net8.0-windows/Publisher.Windows.exe' -ArgumentList '--smoke-test','--ui-scale',$publisherScale,'--session',('"' + $publisherScaledSessionFile + '"') -WindowStyle Hidden -PassThru -Wait
+        if ($publisherScaledUi.ExitCode -ne 0) { throw "Échec du parcours graphique à $publisherScale %." }
+        Write-Output "Parcours graphique validé à $publisherScale %."
+    }
     git diff --check
     if ($LASTEXITCODE -ne 0) { throw 'Diff invalide.' }
 } finally { Pop-Location }

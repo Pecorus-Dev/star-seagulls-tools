@@ -8,7 +8,7 @@ public static partial class SteamDetection
 {
     public static SteamIdentity Detect(string originalDirectory)
     {
-        var path = SafePaths.Under(originalDirectory, "steamapps/appmanifest_212070.acf");
+        var path = SteamOriginal.MetadataPath(originalDirectory);
         if (!File.Exists(path)) throw new PublisherException("Métadonnées Steam absentes : sélectionnez le dossier original contenant steamapps/appmanifest_212070.acf.");
         if (new FileInfo(path).Length > 1024 * 1024) throw new PublisherException("Métadonnées Steam trop volumineuses.");
         return Parse(File.ReadAllText(path), Json.FileHash(path));

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Build Publisher</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true">↗</span>
+        <div>
+          <strong>Build Publisher</strong
+          ><small>Star Seagulls · préparation locale</small>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="connectivity" role="status">Forgejo déconnecté</span
+        ><select id="reading-scale" aria-label="Taille de lecture">
+          <option value="90">90 %</option>
+          <option value="100" selected>100 %</option>
+          <option value="125">125 %</option>
+          <option value="150">150 %</option>
+          <option value="175">175 %</option>
+          <option value="200">200 %</option></select
+        ><button id="packages">Paquets…</button
+        ><button id="settings">Connexion…</button
+        ><button id="quit" class="quiet">Quitter Publisher</button>
+      </div>
+    </header>
+    <nav id="steps" aria-label="Étapes de préparation"></nav>
+    <main id="main">
+      <section><h1>Ouverture de Publisher…</h1></section>
+    </main>
+    <footer>
+      <div id="errors" role="alert" hidden></div>
+      <div class="activity-row">
+        <div class="meter">
+          <progress id="progress" max="100" hidden></progress
+          ><span id="percent"></span>
+        </div>
+        <span id="activity" role="status"></span><time id="elapsed"></time
+        ><button id="show-log" aria-expanded="false" aria-controls="journal">
+          Afficher les journaux
+        </button>
+      </div>
+      <div id="detail" class="operation-detail"></div>
+      <div id="journal" hidden>
+        <label for="log">Journal de cette session</label
+        ><textarea
+          id="log"
+          readonly
+          spellcheck="false"
+          aria-label="Journal des opérations"
+        ></textarea>
+      </div>
+      <div class="navigation">
+        <span id="save-state"
+          >Brouillon enregistré après chaque étape validée.</span
+        ><button id="back">Précédent</button
+        ><button id="next" class="primary">Suivant</button>
+      </div>
+    </footer>
+    <dialog id="connection">
+      <form id="connection-form">
+        <div class="section-heading">
+          <h2>Connexion Forgejo</h2>
+          <button type="button" id="close-connection" aria-label="Fermer">
+            ×
+          </button>
+        </div>
+        <label for="server">Adresse du serveur</label
+        ><input
+          id="server"
+          type="url"
+          placeholder="http://10.0.0.7:3000"
+          required
+          autocomplete="url"
+        />
+        <label class="check"
+          ><input type="checkbox" id="token-mode" /> Utiliser un jeton</label
+        >
+        <div id="user-field">
+          <label for="user">Identifiant</label
+          ><input id="user" autocomplete="username" />
+        </div>
+        <label id="secret-label" for="secret">Mot de passe</label
+        ><input
+          id="secret"
+          type="password"
+          autocomplete="current-password"
+          placeholder="Vide pour réutiliser l’accès mémorisé"
+        />
+        <label class="check"
+          ><input type="checkbox" id="remember-access" checked /> Mémoriser
+          l’accès dans Windows</label
+        >
+        <p class="muted">
+          L’accès API permet de consulter les dépôts. Git/LFS utilise séparément
+          votre accès SSH local.
+        </p>
+        <div class="dialog-actions">
+          <button type="button" id="forget">Oublier l’accès</button
+          ><button type="submit" class="primary">Se connecter</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="package-dialog">
+      <div class="section-heading">
+        <h2>Paquets conservés</h2>
+        <button id="close-packages" aria-label="Fermer">×</button>
+      </div>
+      <div id="package-list"></div>
+    </dialog>
+    <dialog id="confirm">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-message"></p>
+        <div class="dialog-actions">
+          <button value="cancel">Annuler</button
+          ><button value="yes" class="primary">Confirmer</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

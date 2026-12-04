@@ -17,14 +17,14 @@ public sealed partial class GitSource
         if (process.ExitCode != 0) throw new PublisherException("Actualisation Git impossible. Vérifiez Forgejo, le VPN et l'accès SSH. " + await error);
         return output.ToArray();
     }
-    // Expected origin is injectable for isolated fixture repositories; the UI always uses the documented game origin.
+    // The caller pins the selected target origin; the default preserves historical game workflows.
     public async Task<RefreshedSources> Refresh(CancellationToken ct = default, string expectedOrigin = GameOrigin)
     {
-        if (Origin != expectedOrigin) throw new PublisherException("Le clone ne correspond pas au dépôt Forgejo attendu.");
+        if (await Task.Run(() => Origin, ct).ConfigureAwait(false) != expectedOrigin) throw new PublisherException("Le clone ne correspond pas au dépôt Forgejo attendu.");
         // Only remote-tracking refs and a Publisher tag namespace change. No checkout, pull, prune or local branch rewrite.
         var sshSetting = ExternalTools.GitSshSetting;
-        await RunAsync(ct, "-c", sshSetting, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/publisher/tags/*");
-        var advertised = Encoding.UTF8.GetString(await RunAsync(ct, "-c", sshSetting, "ls-remote", "--refs", "--heads", "--tags", "origin"));
+        await RunAsync(ct, "-c", sshSetting, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/publisher/tags/*").ConfigureAwait(false);
+        var advertised = Encoding.UTF8.GetString(await RunAsync(ct, "-c", sshSetting, "ls-remote", "--refs", "--heads", "--tags", "origin").ConfigureAwait(false));
         var candidates = new List<RemoteCandidate>();
         foreach (var line in advertised.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -59,10 +59,17 @@ public sealed partial class GitSource
         var paths = new UTF8Encoding(false, true).GetString(Run("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", baseline, candidate, "--")).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
         SafePaths.Unique(paths); return paths;
     }
-    public async Task FetchLfs(PinnedSources sources, CancellationToken ct = default)
+    public async Task FetchLfs(PinnedSources sources, CancellationToken ct = default, string expectedOrigin = GameOrigin)
     {
-        if (sources.Repository != Repository || Origin != GameOrigin) throw new PublisherException("Sources LFS incompatibles avec ce clone.");
+        if (sources.Repository != Repository || Origin != expectedOrigin) throw new PublisherException("Sources LFS incompatibles avec le dépôt sélectionné.");
         var baseline = Resolve(sources.BaselineCommit); var candidate = Resolve(sources.CandidateCommit);
         await RunAsync(ct, "-c", ExternalTools.GitSshSetting, "lfs", "fetch", "origin", baseline, candidate);
+    }
+    public async Task FetchLfsCommits(IEnumerable<string> references, CancellationToken ct = default, string expectedOrigin = GameOrigin)
+    {
+        if (Origin != expectedOrigin) throw new PublisherException("Le cache LFS ne correspond pas au dépôt sélectionné.");
+        var commits = references.Select(Resolve).Distinct().ToArray();
+        if (commits.Length == 0) return;
+        await RunAsync(ct, new[] { "-c", ExternalTools.GitSshSetting, "lfs", "fetch", "origin" }.Concat(commits).ToArray());
     }
 }

@@ -6,9 +6,10 @@ using System.Text.RegularExpressions;
 namespace StarSeagulls.Publisher;
 
 // Reads committed objects only, never the active game's working files. No checkout, fetch or smudge side effects.
-public sealed partial class GitSource(string repository)
+public sealed partial class GitSource(string repository) : IContentSource
 {
     public string Repository => Path.GetFullPath(repository);
+    public IReadOnlyList<string> ProtectedDirectories => [Repository];
     public string Origin => Encoding.UTF8.GetString(Run("remote", "get-url", "origin")).Trim();
     private string? commonDirectory;
     [GeneratedRegex("^[0-9a-f]{40,64}$")] private static partial Regex ObjectPattern();
@@ -35,16 +36,35 @@ public sealed partial class GitSource(string repository)
         if (!ObjectPattern().IsMatch(sha)) throw new PublisherException("Commit non résolu.");
         return sha;
     }
+    public string ReadSmallText(string reference, string path)
+    {
+        var commit = Resolve(reference); SafePaths.Relative(path); var spec = commit + ":" + path;
+        var size = Encoding.UTF8.GetString(Run("cat-file", "-s", spec)).Trim();
+        if (!int.TryParse(size, out var length) || length > 1024 * 1024) throw new PublisherException("Métadonnées Git trop volumineuses.");
+        return new UTF8Encoding(false, true).GetString(Run("cat-file", "blob", spec));
+    }
+    public bool ContainsFile(string reference, string path)
+    {
+        var commit = Resolve(reference); SafePaths.Relative(path);
+        var records = Encoding.UTF8.GetString(Run("ls-tree", "-z", "--full-tree", commit, "--", path)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (records.Length == 0) return false;
+        if (records.Length != 1 || !records[0].EndsWith("\t" + path, StringComparison.Ordinal) || !(records[0].StartsWith("100644 blob ", StringComparison.Ordinal) || records[0].StartsWith("100755 blob ", StringComparison.Ordinal))) throw new PublisherException("Métadonnée Git non régulière : " + path);
+        return true;
+    }
     private string LfsPath(string oid)
     {
         var common = commonDirectory ??= Encoding.UTF8.GetString(Run("rev-parse", "--git-common-dir")).Trim();
         return Path.GetFullPath(Path.Combine(repository, common, "lfs", "objects", oid[..2], oid.Substring(2, 2), oid));
     }
     public Snapshot Inspect(string reference, Action<string>? progress = null)
+        => InspectMeasured(reference, progress, null);
+    public int FileCount(string reference) => new UTF8Encoding(false, true).GetString(Run("ls-tree", "-r", "-z", "--name-only", Resolve(reference))).Split('\0', StringSplitOptions.RemoveEmptyEntries).Length;
+    public Snapshot InspectMeasured(string reference, Action<string>? progress, Action<int, int>? completed)
     {
         var commit = Resolve(reference);
         var records = new UTF8Encoding(false, true).GetString(Run("ls-tree", "-r", "-z", "--full-tree", commit)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var files = new List<SourceFile>();
+        completed?.Invoke(0, records.Length);
         using var batch = Start("cat-file", "--batch");
         var batchError = batch.StandardError.ReadToEndAsync();
         foreach (var record in records)
@@ -84,6 +104,7 @@ public sealed partial class GitSource(string repository)
             }
             if (input.ReadByte() != '\n') throw new PublisherException("Objet Git batch tronqué.");
             files.Add(new(path, size, hash, header[2], lfs));
+            completed?.Invoke(files.Count, records.Length);
         }
         batch.StandardInput.Close(); batch.WaitForExit();
         if (batch.ExitCode != 0) throw new PublisherException(batchError.GetAwaiter().GetResult());
