@@ -1,0 +1,1068 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const token =
+  location.hash.slice(1) || sessionStorage.getItem("publisher-session") || "";
+if (location.hash) {
+  sessionStorage.setItem("publisher-session", token);
+  history.replaceState(null, "", "/");
+}
+const titles = [
+  "Origine des sources",
+  "Sélection des sources",
+  "Contenu du patch",
+  "Version et notes",
+  "Vérifier et préparer",
+  "Paquet conservé",
+];
+const decisions = {
+  review: "À examiner",
+  shared: "Inclus",
+  exclude: "Exclu",
+  preserve: "Préserver",
+};
+let state,
+  signature = "",
+  pending = false,
+  stopped = false,
+  selected = new Set(),
+  pathFilter = "",
+  decisionFilter = "working";
+let notesDirty = false;
+let lastStep = -1;
+let pollTask;
+$("reading-scale").addEventListener("change", async () => {
+  const scale = Number($("reading-scale").value);
+  if (state.viewingRetained || (await stash()))
+    await send("display", { scale });
+});
+$("packages").addEventListener("click", async () => {
+  if (!(await stash()) || !(await send("packages"))) return;
+  const list = $("package-list");
+  list.replaceChildren();
+  if (!state.catalog.length)
+    list.append(
+      node("p", "Aucun paquet disponible dans le dossier de sortie courant."),
+    );
+  for (const p of state.catalog) {
+    const item = card(list, p.version);
+    add(
+      item,
+      node("p", "Build " + p.build, { className: "muted" }),
+      button("Consulter", async () => {
+        if (await send("open-package", { directory: p.directory }))
+          $("package-dialog").close();
+      }),
+    );
+  }
+  $("package-dialog").showModal();
+});
+$("close-packages").addEventListener("click", () =>
+  $("package-dialog").close(),
+);
+$("forget").addEventListener("click", () => send("forget"));
+function node(tag, text, props = {}) {
+  const n = document.createElement(tag);
+  if (text !== null && text !== undefined) n.textContent = text;
+  Object.assign(n, props);
+  return n;
+}
+function add(parent, ...children) {
+  for (const child of children) if (child) parent.append(child);
+  return parent;
+}
+function button(text, action, className = "") {
+  const b = node("button", text, { type: "button", className });
+  b.addEventListener("click", action);
+  return b;
+}
+function field(parent, label, id, value = "", type = "text") {
+  const box = node("div", null, { className: "field" });
+  add(box, node("label", label, { htmlFor: id }));
+  const input = node(type === "textarea" ? "textarea" : "input", null, {
+    id,
+    value,
+  });
+  if (type !== "textarea") input.type = type;
+  add(box, input);
+  add(parent, box);
+  return input;
+}
+function check(parent, text, id, checked = false) {
+  const label = node("label", null, { className: "check" });
+  const input = node("input", null, { type: "checkbox", id, checked });
+  add(label, input, document.createTextNode(text));
+  parent.append(label);
+  return input;
+}
+function card(parent, title) {
+  const c = node("div", null, { className: "card" });
+  if (title) c.append(node("h2", title));
+  parent.append(c);
+  return c;
+}
+function select(id, options, value, disabled = false) {
+  const s = node("select", null, { id, disabled });
+  s.append(node("option", "Choisir…", { value: "" }));
+  for (const o of options)
+    s.append(node("option", o.label, { value: String(o.value) }));
+  s.value = String(value || "");
+  return s;
+}
+function bytes(n) {
+  return (
+    new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(
+      n / (n >= 1048576 ? 1048576 : n >= 1024 ? 1024 : 1),
+    ) + (n >= 1048576 ? " Mo" : n >= 1024 ? " Ko" : " octets")
+  );
+}
+async function request(path, data) {
+  const response = await fetch("/api/" + path, {
+    method: data === undefined ? "GET" : "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+    cache: "no-store",
+  });
+  const text = await response.text();
+  const body = text ? JSON.parse(text) : {};
+  if (!response.ok)
+    throw new Error(
+      body.error ||
+        (response.status === 401
+          ? "Cette session a expiré. Rouvrez Publisher depuis son icône Windows."
+          : "Requête refusée."),
+    );
+  return body;
+}
+async function send(action, data = {}) {
+  if (pending || state?.busy || stopped) return false;
+  pending = true;
+  try {
+    const r = await fetch("/api/command", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action, data }),
+    });
+    if (!r.ok) {
+      const b = await r.json();
+      throw new Error(b.error || "Commande refusée.");
+    }
+    if (pollTask) await pollTask;
+    do {
+      await poll();
+      if (state.busy) await new Promise((resolve) => setTimeout(resolve, 150));
+    } while (state.busy && !stopped);
+    return !state.error;
+  } catch (e) {
+    showError(e.message);
+    return false;
+  } finally {
+    pending = false;
+  }
+}
+function editingFields() {
+  if (state?.home) return null;
+  const d = state.draft;
+  if (d.step === 1)
+    return {
+      baselineRef: $("baseline-ref")?.value || "",
+      releaseId: Number($("release-ref")?.value || 0),
+      baselineLocal: $("baseline-local")?.value || "",
+      candidateLocal: $("candidate-local")?.value || "",
+    };
+  if (d.step === 3)
+    return {
+      version: $("version").value,
+      notes: $("notes").value,
+      output: $("output").value,
+      previous: $("previous").value,
+      first: $("first").checked,
+      minLauncher: Number($("min-launcher").value),
+    };
+  return null;
+}
+async function stash() {
+  const data = editingFields();
+  return data ? await send("stash", data) : true;
+}
+async function go(step) {
+  if (await stash()) await send("go", { step });
+}
+function showError(message) {
+  $("errors").textContent = message;
+  $("errors").hidden = !message;
+}
+async function confirmAction(title, message) {
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  const d = $("confirm");
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((resolve) =>
+    d.addEventListener("close", () => resolve(d.returnValue === "yes"), {
+      once: true,
+    }),
+  );
+}
+function showConnection() {
+  if (state?.busy) return;
+  $("server").value = state?.connection?.server || "";
+  $("secret").value = "";
+  $("connection").showModal();
+}
+$("settings").addEventListener("click", showConnection);
+$("close-connection").addEventListener("click", () => $("connection").close());
+$("token-mode").addEventListener("change", () => {
+  const token = $("token-mode").checked;
+  $("user-field").hidden = token;
+  $("secret-label").textContent = token ? "Jeton de lecture" : "Mot de passe";
+});
+$("connection-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = {
+    server: $("server").value,
+    user: $("user").value,
+    secret: $("secret").value,
+    token: $("token-mode").checked,
+    remember: $("remember-access").checked,
+  };
+  if (await send("connect", data)) $("connection").close();
+  $("secret").value = "";
+});
+$("connection").addEventListener("close", () => ($("secret").value = ""));
+$("show-log").addEventListener("click", () => {
+  const visible = $("journal").hidden;
+  $("journal").hidden = !visible;
+  $("show-log").textContent = visible
+    ? "Masquer les journaux"
+    : "Afficher les journaux";
+  $("show-log").setAttribute("aria-expanded", String(visible));
+  if (visible) $("log").scrollTop = $("log").scrollHeight;
+});
+$("quit").addEventListener("click", async () => {
+  if (
+    !(await confirmAction(
+      "Quitter Publisher ?",
+      "Les champs de cette page seront enregistrés, puis le programme local sera arrêté.",
+    ))
+  )
+    return;
+  try {
+    if (!(await stash())) return;
+    const result = await request("quit", {});
+    stopped = true;
+    $("main").replaceChildren(node("section", result.message));
+    $("steps").hidden = true;
+    $("back").disabled =
+      $("next").disabled =
+      $("quit").disabled =
+      $("settings").disabled =
+        true;
+    $("activity").textContent = "Programme arrêté";
+    $("connectivity").textContent = "Publisher arrêté";
+  } catch (e) {
+    showError(e.message);
+  }
+});
+$("back").addEventListener("click", () =>
+  go(Math.max(0, state.draft.step - 1)),
+);
+$("next").addEventListener("click", async () => {
+  const d = state.draft;
+  if (d.step === 0) {
+    await send("origins", {
+      baselineMode: document.querySelector("[name=baselineMode]:checked").value,
+      candidateMode: document.querySelector("[name=candidateMode]:checked")
+        .value,
+    });
+    if (
+      !state.connected &&
+      (state.draft.baselineMode === "forgejo" ||
+        state.draft.candidateMode === "forgejo")
+    ) {
+      if (
+        !state.connection ||
+        !(await send("connect", {
+          server: state.connection.server,
+          secret: "",
+          remember: false,
+        }))
+      )
+        showConnection();
+    }
+  }
+  if (d.step === 1) {
+    const data = {
+      baselineRef: $("baseline-ref")?.value || "",
+      releaseId: Number($("release-ref")?.value || 0),
+      baselineLocal: $("baseline-local")?.value || "",
+      candidateLocal: $("candidate-local")?.value || "",
+      approveLocal: $("approve-local")?.checked || false,
+    };
+    if (
+      d.candidateMode === "forgejo" &&
+      Number(data.releaseId) !== d.releaseId &&
+      notesDirty &&
+      !(await confirmAction(
+        "Changer de publication ?",
+        "Vos notes personnalisées sont conservées. Vous pourrez reprendre les notes de la publication à l’étape Version et notes.",
+      ))
+    )
+      return;
+    await send("inspect", data);
+  }
+  if (d.step === 2) await send("content");
+  if (d.step === 3)
+    await send("version", {
+      version: $("version").value,
+      notes: $("notes").value,
+      output: $("output").value,
+      previous: $("previous").value,
+      first: $("first").checked,
+      minLauncher: Number($("min-launcher").value),
+    });
+  if (d.step === 4 && state.package) await send("go", { step: 5 });
+});
+function render() {
+  const d = state.draft;
+  const sameStep = lastStep === d.step;
+  const pageScroll = sameStep ? $("main").scrollTop : 0;
+  const tableScroll = sameStep ? $("content-table")?.scrollTop || 0 : 0;
+  lastStep = d.step;
+  $("steps").replaceChildren();
+  $("steps").hidden = state.home;
+  titles.forEach((title, i) => {
+    const b = button("", () => go(i));
+    add(
+      b,
+      node("span", String(i + 1) + ". "),
+      node("span", title, { className: "step-title" }),
+    );
+    b.disabled = i > state.available;
+    if (i === d.step) b.setAttribute("aria-current", "step");
+    $("steps").append(b);
+  });
+  $("main").replaceChildren();
+  const section = node("section", null, {
+    className: d.step === 2 || d.step === 4 ? "wide" : "",
+  });
+  $("main").append(section);
+  if (state.home) {
+    section.className = "welcome";
+    add(
+      section,
+      node("h1", "Préparer une publication"),
+      node(
+        "p",
+        "Comparez un original de référence et une version modifiée, puis conservez le patch complet destiné au launcher.",
+        { className: "home-description" },
+      ),
+    );
+    const c = card(section, "Votre espace de travail");
+    if (state.saved)
+      c.append(
+        node(
+          "p",
+          (state.saved.version || "Version non définie") +
+            " · " +
+            titles[state.saved.step] +
+            (state.saved.savedAt
+              ? " · " + new Date(state.saved.savedAt).toLocaleString("fr-FR")
+              : ""),
+          { className: "muted" },
+        ),
+      );
+    const actions = node("div", null, { className: "actions" });
+    if (state.hasDraft)
+      actions.append(
+        button("Reprendre ma préparation", () => send("resume"), "primary"),
+      );
+    actions.append(
+      button(
+        "Nouvelle préparation",
+        async () => {
+          if (
+            !state.hasDraft ||
+            (await confirmAction(
+              "Nouvelle préparation ?",
+              "Le brouillon Web précédent sera remplacé. Les paquets conservés restent intacts.",
+            ))
+          )
+            await send("new");
+        },
+        state.hasDraft ? "" : "primary",
+      ),
+    );
+    c.append(actions);
+    add(
+      section,
+      node(
+        "p",
+        "Fermer cet onglet laisse Publisher disponible près de l’horloge Windows. Utilisez Quitter Publisher pour arrêter le programme.",
+        { className: "muted" },
+      ),
+    );
+    $("back").hidden = $("next").hidden = true;
+    return;
+  }
+  $("back").hidden = $("next").hidden = false;
+  $("back").disabled = d.step === 0;
+  $("next").disabled = d.step >= 4;
+  section.append(node("h1", titles[d.step]));
+  if (d.step === 0) origins(section);
+  if (d.step === 1) sources(section);
+  if (d.step === 2) content(section);
+  if (d.step === 3) version(section);
+  if (d.step === 4) report(section);
+  if (d.step === 5) packagePage(section);
+  if (state.viewingRetained) {
+    $("back").hidden = $("next").hidden = true;
+    section.append(button("Retour à la préparation", () => send("return")));
+    $("steps")
+      .querySelectorAll("button")
+      .forEach((b) => (b.disabled = true));
+  }
+  $("main").scrollTop = pageScroll;
+  if ($("content-table")) $("content-table").scrollTop = tableScroll;
+}
+function origins(section) {
+  const grid = node("div", null, { className: "source-grid" });
+  section.append(grid);
+  for (const [key, title] of [
+    ["baselineMode", "Original de référence"],
+    ["candidateMode", "Version à distribuer"],
+  ]) {
+    const c = card(grid, title);
+    const choices = node("div", null, { className: "choices" });
+    for (const [value, text] of [
+      ["forgejo", "Forgejo"],
+      ["local", "Dossier local"],
+    ]) {
+      const label = node("label", null, { className: "choice" });
+      add(
+        label,
+        node("input", null, {
+          type: "radio",
+          name: key,
+          value,
+          checked: state.draft[key] === value,
+        }),
+        node("span", text),
+      );
+      choices.append(label);
+    }
+    c.append(choices);
+  }
+}
+function sources(section) {
+  const d = state.draft;
+  const forgejo = d.baselineMode === "forgejo" || d.candidateMode === "forgejo";
+  if (forgejo) {
+    const c = card(section, "Dépôt cible");
+    const row = node("div", null, { className: "target-row" });
+    add(
+      row,
+      button("Changer de cible", () =>
+        state.connected ? send("repositories") : showConnection(),
+      ),
+      select(
+        "repository",
+        state.repositories.map((r) => ({
+          value: r.fullName,
+          label: r.fullName,
+        })),
+        state.connection
+          ? state.connection.owner + "/" + state.connection.repository
+          : "",
+        state.targetValidated || !state.connected,
+      ),
+    );
+    const remember = check(
+      row,
+      "Mémoriser",
+      "remember-repository",
+      d.rememberRepository,
+    );
+    remember.disabled = state.targetValidated;
+    const validate = button("Valider", () =>
+      send("target", {
+        repository: $("repository").value,
+        remember: remember.checked,
+      }),
+    );
+    validate.disabled = state.targetValidated || !state.connected;
+    row.append(validate);
+    c.append(row);
+    const refresh = node("div", null, { className: "refresh-row" });
+    const b = button("Actualiser", () => send("refresh"));
+    b.disabled = !state.targetValidated;
+    add(
+      refresh,
+      b,
+      node(
+        "time",
+        state.refreshedAt
+          ? "Dernière actualisation : " +
+              new Date(state.refreshedAt).toLocaleString("fr-FR")
+          : "Références non chargées",
+      ),
+    );
+    section.append(refresh);
+    if (!state.connected)
+      section.append(
+        button("Se connecter à Forgejo", showConnection, "primary"),
+      );
+  }
+  const a = card(
+    section,
+    "Original de référence" +
+      (d.baselineMode === "forgejo"
+        ? " — " +
+          state.baselines.length +
+          " baseline" +
+          (state.baselines.length === 1 ? " trouvée" : "s trouvées")
+        : ""),
+  );
+  if (d.baselineMode === "forgejo") {
+    a.append(
+      select(
+        "baseline-ref",
+        state.baselines.map((b) => ({
+          value: b.reference,
+          label:
+            b.reference.replace("refs/publisher/tags/", "") +
+            " — " +
+            b.commit.slice(0, 12),
+        })),
+        d.baselineRef,
+        !state.targetValidated,
+      ),
+    );
+    if (state.targetValidated && !state.baselines.length)
+      a.append(
+        node("p", "Aucun tag baseline/ disponible dans ce dépôt.", {
+          className: "muted",
+        }),
+      );
+  } else field(a, "Dossier de l’original", "baseline-local", d.baselineLocal);
+  const b = card(
+    section,
+    "Version à distribuer" +
+      (d.candidateMode === "forgejo"
+        ? " — " +
+          state.releases.length +
+          " publication" +
+          (state.releases.length === 1 ? " trouvée" : "s trouvées")
+        : ""),
+  );
+  if (d.candidateMode === "forgejo") {
+    const s = select(
+      "release-ref",
+      state.releases.map((r) => ({
+        value: r.id,
+        label: r.tag + " — " + r.title,
+      })),
+      d.releaseId,
+      !state.targetValidated,
+    );
+    b.append(s);
+    const preview = node("div", "", { className: "notes-preview" });
+    b.append(preview);
+    const update = () => {
+      preview.textContent =
+        state.releases.find((r) => r.id === Number(s.value))?.notes || "";
+    };
+    s.addEventListener("change", update);
+    update();
+    if (state.targetValidated && !state.releases.length)
+      b.append(
+        node("p", "Aucune publication disponible dans ce dépôt.", {
+          className: "muted",
+        }),
+      );
+  } else
+    field(
+      b,
+      "Dossier de la version complète",
+      "candidate-local",
+      d.candidateLocal,
+    );
+  if (d.baselineMode === "local" || d.candidateMode === "local")
+    check(
+      section,
+      "Autoriser la capture privée des dossiers locaux, sans modifier leurs fichiers",
+      "approve-local",
+    );
+}
+function content(section) {
+  const toolbar = node("div", null, { className: "toolbar" });
+  const search = node("input", null, {
+    placeholder: "Filtrer par chemin…",
+    value: pathFilter,
+    ariaLabel: "Filtrer par chemin",
+  });
+  const filter = select(
+    "decision-filter",
+    [
+      { value: "working", label: "À examiner et inclus" },
+      { value: "all", label: "Tous les fichiers" },
+      { value: "review", label: "À examiner" },
+      { value: "shared", label: "Inclus" },
+      { value: "exclude", label: "Exclus" },
+    ],
+    decisionFilter,
+  );
+  filter.firstChild.remove();
+  const clear = button("Effacer les filtres", () => {
+    pathFilter = "";
+    decisionFilter = "working";
+    contentRefresh();
+  });
+  add(toolbar, search, filter, clear);
+  section.append(toolbar);
+  search.addEventListener("input", () => {
+    pathFilter = search.value;
+    drawRows();
+  });
+  filter.addEventListener("change", () => {
+    decisionFilter = filter.value;
+    drawRows();
+  });
+  const actions = node("div", null, { className: "toolbar" });
+  for (const usage of ["shared", "exclude", "review"]) {
+    const b = button(
+      usage === "shared"
+        ? "Inclure"
+        : usage === "exclude"
+          ? "Exclure"
+          : "Remettre à examiner",
+      () => send("decision", { paths: [...selected], usage }),
+    );
+    b.dataset.bulk = "true";
+    actions.append(b);
+  }
+  actions.append(node("span", "", { id: "content-stats", className: "stats" }));
+  section.append(actions);
+  const wrap = node("div", null, {
+    className: "table-wrap",
+    id: "content-table",
+  });
+  const table = node("table");
+  const head = node("thead"),
+    row = node("tr"),
+    cell = node("th", null, { className: "check-col" });
+  const all = node("input", null, {
+    type: "checkbox",
+    id: "select-all",
+    ariaLabel: "Cocher tous les fichiers modifiables affichés",
+  });
+  cell.append(all);
+  add(
+    row,
+    cell,
+    node("th", "Fichier"),
+    node("th", "Décision", { className: "decision-col" }),
+    node("th", "Motif", { className: "reason-col" }),
+  );
+  head.append(row);
+  add(table, head, node("tbody", null, { id: "content-rows" }));
+  wrap.append(table);
+  section.append(wrap);
+  section.append(
+    node("div", "Aucun fichier ne correspond aux filtres.", {
+      id: "empty-content",
+      className: "empty",
+      hidden: true,
+    }),
+  );
+  all.addEventListener("change", () => {
+    for (const r of visibleRules())
+      if (!protectedRule(r)) {
+        if (all.checked) selected.add(r.path);
+        else selected.delete(r.path);
+      }
+    drawRows();
+  });
+  drawRows();
+}
+function contentRefresh() {
+  const y = $("content-table")?.scrollTop || 0;
+  const section = $("main").firstChild;
+  section.replaceChildren(node("h1", titles[2]));
+  content(section);
+  $("content-table").scrollTop = y;
+}
+function protectedRule(r) {
+  return state.protectedPaths.includes(r.path);
+}
+function visibleRules() {
+  return state.draft.rules.filter(
+    (r) =>
+      r.path.toLowerCase().includes(pathFilter.toLowerCase()) &&
+      (decisionFilter === "all" ||
+        (decisionFilter === "working" &&
+          ["review", "shared"].includes(r.usage)) ||
+        r.usage === decisionFilter),
+  );
+}
+function drawRows() {
+  const wrap = $("content-table"),
+    offset = wrap.scrollTop;
+  const rules = visibleRules();
+  const editable = rules.filter((r) => !protectedRule(r));
+  const allowed = new Set(editable.map((r) => r.path));
+  selected = new Set([...selected].filter((p) => allowed.has(p)));
+  const body = $("content-rows");
+  body.replaceChildren();
+  for (const r of rules) {
+    const protectedFile = protectedRule(r);
+    const row = node("tr", null, {
+      className: protectedFile ? "protected" : "",
+    });
+    const checkCell = node("td", null, { className: "check-col" });
+    if (!protectedFile) {
+      const box = node("input", null, {
+        type: "checkbox",
+        checked: selected.has(r.path),
+        ariaLabel: "Sélectionner " + r.path,
+      });
+      box.addEventListener("change", () => {
+        if (box.checked) selected.add(r.path);
+        else selected.delete(r.path);
+        updateSelection(editable);
+      });
+      checkCell.append(box);
+    }
+    const decision = select(
+      "",
+      Object.entries(decisions).map(([value, label]) => ({ value, label })),
+      r.usage,
+      protectedFile,
+    );
+    decision.firstChild.remove();
+    decision.className = r.usage;
+    decision.setAttribute("aria-label", "Décision pour " + r.path);
+    decision.addEventListener("change", () =>
+      send("decision", { paths: [r.path], usage: decision.value }),
+    );
+    const dc = node("td");
+    dc.append(decision);
+    add(
+      row,
+      checkCell,
+      node("td", r.path, { title: r.path }),
+      dc,
+      node("td", r.reason),
+    );
+    body.append(row);
+  }
+  $("empty-content").hidden = rules.length > 0;
+  updateSelection(editable);
+  wrap.scrollTop = offset;
+}
+function updateSelection(editable) {
+  const n = selected.size;
+  const all = $("select-all");
+  all.checked = editable.length > 0 && n === editable.length;
+  all.indeterminate = n > 0 && n < editable.length;
+  all.disabled = editable.length === 0;
+  document
+    .querySelectorAll("[data-bulk]")
+    .forEach((b) => (b.disabled = n === 0));
+  const protectedCount = state.draft.rules.filter(protectedRule).length;
+  $("content-stats").textContent =
+    n +
+    " fichier" +
+    (n > 1 ? "s" : "") +
+    " coché" +
+    (n > 1 ? "s" : "") +
+    " · " +
+    visibleRules().length +
+    "/" +
+    state.draft.rules.length +
+    " affichés · " +
+    protectedCount +
+    " protégés";
+}
+function version(section) {
+  const d = state.draft;
+  const c = card(section, "Identité du paquet");
+  field(c, "Version du patch", "version", d.version);
+  const notes = field(
+    c,
+    "Notes de cette version",
+    "notes",
+    d.notes,
+    "textarea",
+  );
+  notes.addEventListener("input", () => (notesDirty = true));
+  const release = state.releases.find((r) => r.id === d.releaseId);
+  if (release)
+    c.append(
+      button("Reprendre les notes de la publication", async () => {
+        if (
+          await confirmAction(
+            "Remplacer les notes ?",
+            "Les notes du paquet seront remplacées par celles de " +
+              release.tag +
+              ".",
+          )
+        ) {
+          notes.value = release.notes;
+          notesDirty = false;
+        }
+      }),
+    );
+  const history = card(section, "Publication précédente");
+  field(history, "Manifeste précédent (si disponible)", "previous", d.previous);
+  check(
+    history,
+    "Je confirme qu’il s’agit du premier paquet pour cette référence",
+    "first",
+    d.first,
+  );
+  history.append(
+    node(
+      "p",
+      "Le raccordement à l’historique Forgejo Patch fera l’objet d’une étape distincte. Cette version conserve le contrôle explicite de l’historique.",
+      { className: "muted" },
+    ),
+  );
+  const details = node("details");
+  details.append(
+    node("summary", "Dossier de sortie et compatibilité launcher"),
+  );
+  field(details, "Dossier privé des paquets", "output", d.output);
+  field(
+    details,
+    "Build minimal du launcher",
+    "min-launcher",
+    d.minLauncher,
+    "number",
+  );
+  section.append(details);
+}
+function report(section) {
+  const r = state.report;
+  const c = card(
+    section,
+    r
+      ? r.blockers.length
+        ? "Vérification bloquée"
+        : "Vérification réussie"
+      : "À vérifier",
+  );
+  if (r) {
+    const stats = node("div", null, { className: "report-summary" });
+    for (const [value, label] of [
+      [r.version, "Version"],
+      [bytes(r.downloadBytes), "Contenu du patch"],
+      [
+        r.differences.filter((d) => d.status !== "excluded").length,
+        "Fichiers concernés",
+      ],
+    ]) {
+      const s = node("div", null, { className: "stat" });
+      add(s, node("strong", String(value)), node("span", label));
+      stats.append(s);
+    }
+    c.append(stats);
+    r.blockers.forEach((b) =>
+      c.append(node("div", b, { className: "blocker" })),
+    );
+  } else
+    c.append(
+      node(
+        "p",
+        "Lancez la vérification des sources figées, du contenu et de l’historique.",
+      ),
+    );
+  const actions = node("div", null, { className: "toolbar" });
+  actions.append(button("Vérifier le paquet", () => send("analyze")));
+  const prepare = button(
+    "Préparer le paquet",
+    async () => {
+      if (
+        await confirmAction(
+          "Préparer " + state.draft.version + " ?",
+          "Le contenu vérifié sera conservé localement. Aucune publication vers Forgejo ou le site ne sera effectuée.",
+        )
+      )
+        await send("prepare");
+    },
+    "primary",
+  );
+  prepare.disabled = !r || r.blockers.length > 0;
+  actions.append(prepare);
+  section.append(actions);
+  if (r) {
+    const wrap = node("div", null, { className: "table-wrap" }),
+      table = node("table"),
+      head = node("tr");
+    for (const text of ["Fichier", "Action", "Taille", "Motif"])
+      head.append(node("th", text));
+    const th = node("thead");
+    th.append(head);
+    table.append(th);
+    const body = node("tbody");
+    const labels = {
+      add: "Ajouter",
+      replace: "Remplacer",
+      changed: "Modifier",
+      retained: "Conserver",
+      excluded: "Exclu",
+      "restore-original": "Restaurer",
+      "remove-owned-addition": "Retirer",
+    };
+    for (const f of r.differences) {
+      const row = node("tr", null, {
+        className: f.status === "excluded" ? "protected" : "",
+      });
+      add(
+        row,
+        node("td", f.path, { title: f.path }),
+        node("td", labels[f.status] || f.status),
+        node("td", bytes(f.size)),
+        node("td", f.reason),
+      );
+      body.append(row);
+    }
+    table.append(body);
+    wrap.append(table);
+    section.append(wrap);
+  }
+}
+function packagePage(section) {
+  const p = state.package;
+  if (!p) {
+    card(section, "Aucun paquet associé à cette préparation");
+    return;
+  }
+  const c = card(
+    section,
+    p.experimental
+      ? "Essai privé — publication indisponible"
+      : "Paquet préparé localement",
+  );
+  const stats = node("div", null, { className: "report-summary" });
+  for (const [value, label] of [
+    [p.version, "Version"],
+    [p.count, "Fichiers"],
+    [bytes(p.size), "Contenu"],
+  ]) {
+    const x = node("div", null, { className: "stat" });
+    add(x, node("strong", String(value)), node("span", label));
+    stats.append(x);
+  }
+  c.append(stats);
+  c.append(
+    node(
+      "p",
+      "Le paquet est conservé. Aucune transmission à Forgejo, au site Web ou au launcher n’a été effectuée.",
+      { className: "muted" },
+    ),
+  );
+  const details = node("details");
+  details.append(node("summary", "Emplacement et empreinte du manifeste"));
+  add(details, node("p", p.directory), node("code", p.manifestSha256));
+  c.append(details);
+  section.append(
+    node(
+      "div",
+      "Publication bêta et promotion stable indisponibles dans cette première interface Web : le raccordement des destinations et ses validations restent à réaliser.",
+      { className: "blocker" },
+    ),
+  );
+}
+function paintActivity() {
+  if (!state) return;
+  document.documentElement.className = "reading-" + state.readingScale;
+  $("reading-scale").value = String(state.readingScale);
+  $("reading-scale").disabled = state.busy;
+  $("main").inert = state.busy;
+  for (const id of ["next", "back", "settings", "quit"])
+    if (state.busy) $(id).disabled = true;
+  $("connectivity").textContent = state.connected
+    ? "Forgejo connecté"
+    : "Forgejo déconnecté";
+  $("connectivity").className = state.connected ? "connected" : "";
+  $("progress").hidden = !state.busy;
+  if (state.busy && state.percentage !== null)
+    $("progress").value = state.percentage;
+  else $("progress").removeAttribute("value");
+  $("percent").textContent =
+    state.busy && state.percentage !== null ? state.percentage + " %" : "";
+  $("activity").textContent = state.busy ? state.activity : "";
+  $("detail").textContent = state.busy ? state.detail : "";
+  if (state.started) {
+    const seconds = Math.floor(
+      ((state.busy
+        ? Date.now()
+        : new Date(state.ended || state.started).getTime()) -
+        new Date(state.started).getTime()) /
+        1000,
+    );
+    $("elapsed").textContent = state.busy
+      ? String(Math.floor(seconds / 60)).padStart(2, "0") +
+        ":" +
+        String(seconds % 60).padStart(2, "0")
+      : "";
+  }
+  $("log").value = state.logs.join("\n");
+  if (!$("journal").hidden) $("log").scrollTop = $("log").scrollHeight;
+  showError(state.error);
+}
+function poll() {
+  if (!pollTask) pollTask = refreshState().finally(() => (pollTask = null));
+  return pollTask;
+}
+async function refreshState() {
+  if (stopped) return;
+  try {
+    const next = await request("state");
+    const key = JSON.stringify([
+      next.home,
+      next.draft,
+      next.available,
+      next.connected,
+      next.targetValidated,
+      next.repositories,
+      next.releases,
+      next.baselines,
+      next.report,
+      next.package,
+      next.refreshedAt,
+      next.catalog,
+      next.viewingRetained,
+      next.home ? next.saved : null,
+    ]);
+    state = next;
+    if (!state.busy && key !== signature) {
+      signature = key;
+      render();
+    }
+    paintActivity();
+    $("connection-form").querySelector("button[type=submit]").disabled =
+      state.busy;
+    $("settings").disabled =
+      state.busy || (!state.home && state.draft.step > 1);
+    $("packages").disabled = state.busy || state.viewingRetained;
+    $("quit").disabled = state.busy;
+    if (!state.busy && !state.home) {
+      $("back").disabled = state.draft.step === 0;
+      $("next").disabled = state.draft.step >= 4;
+    }
+  } catch (e) {
+    showError(e.message + " Retrouvez le programme via son icône Windows.");
+  }
+}
+async function tick() {
+  await poll();
+  if (!stopped) setTimeout(tick, state?.busy ? 350 : 1200);
+}
+tick();

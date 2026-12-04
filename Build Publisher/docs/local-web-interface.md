@@ -1,0 +1,134 @@
+# Interface Web locale — première migration
+
+## Fonctionnement
+
+`Publisher.Web.exe` est un programme Windows local. Il démarre un serveur HTTP
+sur `127.0.0.1`, avec un port libre choisi par Windows, puis ouvre le navigateur.
+Une icône reste dans la zone de notification : **Ouvrir Publisher** et
+**Quitter Publisher**. Fermer un onglet ne ferme pas le programme. Plusieurs
+onglets voient la même préparation ; une seule opération peut être exécutée à
+la fois. Une seconde instance ne peut pas écrire dans le même profil.
+
+**Quitter Publisher**, depuis la page ou l'icône, arrête le serveur, retire
+l'icône et termine la boucle Windows. Une opération en cours bloque cette
+fermeture : attendre sa fin puis réessayer. Aucun démarrage automatique ni
+service Windows n'est installé.
+
+Le navigateur reçoit une clé de session aléatoire dans le fragment initial de
+l'adresse, immédiatement retiré de l'adresse affichée et conservé dans
+`sessionStorage`. Elle est renouvelée à chaque lancement. Les API exigent
+cette clé ; les requêtes provenant d'une autre origine ou d'un autre hôte sont
+refusées. Il n'y a pas d'écoute LAN, de CORS, de cookies d'authentification,
+de CDN ni de télémétrie de l'interface. Les ressources HTML/CSS/JS sont
+embarquées dans l'assembly. Le programme utilise le navigateur par défaut.
+
+## Compilation et lancement
+
+Depuis le dossier `Build Publisher`, avec le SDK .NET 8 sélectionné par
+`global.json` :
+
+```powershell
+./publish-web.ps1 -OutputDirectory '.publisher/web-local-v1'
+& '.publisher/web-local-v1/Publisher.Web.exe'
+```
+
+La sortie dépendante du framework nécessite les runtimes **.NET Desktop 8** et
+**ASP.NET Core 8**. Pour une sortie Windows x64 comprenant ses runtimes :
+
+```powershell
+./publish-web.ps1 -OutputDirectory '.publisher/web-local-self-contained' -SelfContained
+```
+
+La variante autonome n'est pas attestée tant qu'elle n'a pas été compilée et
+testée séparément. Git, Git LFS et SSH restent des prérequis locaux ; le script
+écrit les chemins Git/SSH dans `publisher-tools.json` de la sortie. Il ne change
+pas le PATH partagé. Aucun serveur Web public n'est requis.
+
+Profil par défaut : `%LOCALAPPDATA%/StarSeagullsPublisher/web`. Un profil isolé
+peut être choisi avec `--data-directory <chemin absolu>`. Il doit rester privé,
+hors Git et hors des installations du jeu pour les captures locales.
+
+## Parcours et conservation
+
+Les origines Forgejo/local peuvent être choisies séparément pour l'original
+et le candidat. Une connexion mémorisée est réutilisée lors de Suivant ; le
+dialogue s'ouvre si les informations manquent ou si cette tentative échoue.
+Le dépôt doit être validé avant de sélectionner ses baselines et publications.
+Les références sont récupérées dans un **cache Git propre au profil** ; aucun
+checkout ou pull du jeu actif n'est exécuté. Une route SSH déjà configurée dans
+l'ancienne interface peut être lue pour tenir compte d'un port NAT différent
+du port annoncé par Forgejo ; ce clone n'est pas modifié.
+
+Les tags et commits sont figés, leur cohérence API/Git contrôlée, et les
+contenus LFS vérifiés par le moteur existant. Les sources locales font l'objet
+d'une capture explicitement autorisée dans un magasin privé. Les différences
+sans décision restent à examiner. Les actions groupées ne concernent que les
+fichiers modifiables correspondant aux filtres ; les exclusions protégées
+restent non modifiables. Le paquet complet inclut les modifications du serveur
+localhost, sans créer une édition Solo indépendante.
+
+Un seul `draft.json` est actualisé après les commandes validées. Les champs
+visibles sont enregistrés avant un retour ou la commande Quitter de la page.
+Fermer simplement l'onglet ne valide pas ses saisies en cours : le dernier état
+validé demeure disponible dans le programme. La fermeture via l'icône conserve
+également le dernier état enregistré, sans pouvoir lire une saisie non envoyée
+dans un onglet. Le brouillon Windows antérieur n'est ni remplacé ni importé
+automatiquement dans ce premier format Web ; il reste utilisable avec l'ancien
+exécutable.
+
+À la reprise, les notes et décisions sont restaurées, avec leurs motifs
+d'origine. L'application repasse par les sources ; après leur revérification,
+elle retrouve l'étape enregistrée lorsque les décisions sont encore valides.
+Un rapport antérieur n'est jamais considéré comme vérifié après redémarrage.
+Le paquet conservé peut être consulté séparément ; le retour restaure tout le
+contexte du paquet associé au brouillon, sans substituer le paquet consulté.
+
+Le réglage de lecture de 90 à 200 % est conservé dans le profil. Le journal
+redimensionnable se trouve entre les commandes d'activité et Précédent/Suivant.
+Le pourcentage combine les deux inventaires lorsqu'un total fiable est connu ;
+les transferts et phases sans total utilisent un indicateur indéterminé.
+
+## Limites de cette tranche
+
+Cette migration réutilise `Publisher.Core` et ses formats sans modifier les
+contrats Launcher/Web. Elle prépare des paquets locaux vérifiés. Les fonctions
+de publication bêta, signature, promotion stable et transfert réel ne sont pas
+exposées dans cette première interface Web. Aucun accès d'écriture Forgejo ou
+SFTP n'est utilisé. Le dépôt Forgejo Patch, l'historique distant automatique,
+les variantes serveur et ZIP restent des raccordements distincts à réaliser.
+L'historique local exige encore un manifeste précédent vérifié ou la
+confirmation explicite d'un premier paquet ; son absence ne prouve pas une
+première publication.
+
+L'ancien exécutable Windows est conservé pendant la migration. Ce document
+ne présente pas la nouvelle interface comme un remplacement fonctionnel de
+toutes ses actions avancées de distribution.
+
+## Tests
+
+```powershell
+dotnet run --project Publisher.Web.Tests/Publisher.Web.Tests.csproj -c Release
+dotnet run --project Publisher.Tests/Publisher.Tests.csproj -c Release
+```
+
+Les essais Web utilisent des sources synthétiques dans un dossier temporaire
+privé : API locale, restrictions d'accès, exclusions, décisions, paquet complet,
+historique, version immuable, reprise, séparation des paquets consultés, arrêt
+du listener et cycle réel STA/NotifyIcon. L'ouverture du navigateur est injectée
+dans ce dernier test pour ne pas manipuler le navigateur de l'utilisateur.
+
+Pour une recette visuelle sans jeu ni connexion distante :
+
+```powershell
+& 'Publisher.Web.Tests/bin/Release/net8.0-windows/Publisher.Web.Tests.exe' `
+  --preview-file '.publisher/web-preview.json'
+```
+
+Ce mode écrit l'adresse locale et les chemins des fixtures dans le fichier
+privé indiqué. Il reste actif jusqu'à Quitter depuis la page. Il utilise le même
+serveur et les mêmes ressources que l'application, mais n'installe pas d'icône.
+Ne pas partager cette adresse de session ni utiliser ce mode pour publier.
+
+La recette locale ne prouve pas une publication réelle, une intégration
+Launcher, une qualification Steam, une mesure de contraste, un test lecteur
+d'écran, ni une matrice de DPI physiques.
