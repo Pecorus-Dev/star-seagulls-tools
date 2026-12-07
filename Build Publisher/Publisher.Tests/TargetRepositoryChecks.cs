@@ -37,6 +37,8 @@ internal static class TargetRepositoryChecks
         }
         Reject(() => SshRepositoryIdentity.VerifySelection(connection, "fixture/wrong", identity.SshUrl), "API cannot substitute another target");
         var initialOrigin = new GitSource(request.Repository).Origin;
+        Check(GitSource.KnownOrigin(Path.Combine(root, "never-saved-source-settings.json"), request.Repository) == initialOrigin,
+            "migration retains default clone SSH route even when settings were never saved");
         var caches = Path.Combine(root, "target-caches");
         var cache = GitSource.TargetCache(caches, request.Repository, connection, identity);
         var origin = new GitSource(cache).Origin;

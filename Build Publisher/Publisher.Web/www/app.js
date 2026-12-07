@@ -991,6 +991,13 @@ function paintActivity() {
     ? "Forgejo connecté"
     : "Forgejo déconnecté";
   $("connectivity").className = state.connected ? "connected" : "";
+  if (!state.connected) {
+    // Drop old options immediately, including while a new sign-in is still in flight.
+    for (const id of ['repository', 'baseline-ref', 'release-ref']) {
+      const list = $(id);
+      if (list) { list.replaceChildren(node('option', 'Connexion requise', {value:''})); list.disabled = true; }
+    }
+  }
   $("progress").hidden = !state.busy;
   if (state.busy && state.percentage !== null)
     $("progress").value = state.percentage;
@@ -1015,7 +1022,7 @@ function paintActivity() {
   }
   $("log").value = state.logs.join("\n");
   if (!$("journal").hidden) $("log").scrollTop = $("log").scrollHeight;
-  showError(state.error);
+  showError(state.error || state.referenceError);
 }
 function poll() {
   if (!pollTask) pollTask = refreshState().finally(() => (pollTask = null));

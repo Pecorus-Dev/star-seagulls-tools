@@ -66,7 +66,16 @@ Le dépôt doit être validé avant de sélectionner ses baselines et publicatio
 Les références sont récupérées dans un **cache Git propre au profil** ; aucun
 checkout ou pull du jeu actif n'est exécuté. Une route SSH déjà configurée dans
 l'ancienne interface peut être lue pour tenir compte d'un port NAT différent
-du port annoncé par Forgejo ; ce clone n'est pas modifié.
+du port annoncé par Forgejo. Sans fichier de paramètres ancien, l'origine du
+clone par défaut est lue également ; ce clone n'est pas modifié. La migration
+conserve ainsi la route SSH fonctionnelle, même si les paramètres n'avaient
+jamais été enregistrés manuellement.
+
+Les listes de dépôts sont vides tant que la lecture API authentifiée n'a pas
+réussi. Une nouvelle tentative de connexion efface les anciennes listes ; un
+échec ne laisse pas les dépôts du compte précédent sélectionnables. Une erreur
+Git/SSH après une connexion HTTP réussie est présentée comme une erreur de
+chargement des références et ne redemande pas le mot de passe du compte.
 
 Les tags et commits sont figés, leur cohérence API/Git contrôlée, et les
 contenus LFS vérifiés par le moteur existant. Les sources locales font l'objet

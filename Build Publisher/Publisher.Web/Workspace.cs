@@ -39,6 +39,9 @@ public sealed class Workspace : IDisposable
     private bool targetValidated, busy, closing, home = true;
     private int available, resumeAt;
     private string activity = "", detail = "", error = "";
+    private string referenceError = "";
+    internal Func<ForgejoConnection, ForgejoAuthorization, ForgejoClient> CreateClient { get; set; } = (c, a) => new(c, a);
+    internal Action VerifyTools { get; set; } = () => { _ = ExternalTools.ResolveGit(); _ = ExternalTools.ResolveSsh(); };
     private int? percentage;
     private DateTimeOffset? started, refreshedAt;
     private bool disposed;
@@ -77,12 +80,14 @@ public sealed class Workspace : IDisposable
             var displayed = retainedPackage ?? package;
             return JsonSerializer.SerializeToElement(new
         {
-            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, available, readingScale,
+            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale,
             hasDraft = File.Exists(draftPath), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null, targetValidated,
             viewingRetained = retainedPackage != null,
             saved = savedDraft == null ? null : new { savedDraft.Version, savedDraft.Step, savedDraft.Connection, savedAt },
             catalog = catalog.Select(c => new { c.Manifest.Version, c.Manifest.Build, directory = Path.GetDirectoryName(c.ManifestPath), c.ManifestSha256 }).ToArray(),
-            connection = connection ?? draft.Connection, repositories, releases, baselines, refreshedAt,
+            connection = connection ?? draft.Connection,
+            repositories = access == null ? [] : repositories,
+            releases = targetValidated ? releases : [], baselines = targetValidated ? baselines : [], refreshedAt,
             sourcesVerified = baseline != null && candidate != null,
             protectedPaths = draft.Rules.Where(r => SafePaths.Excluded(r.Path) != null).Select(r => r.Path).ToArray(),
             report = analysis?.Report,
@@ -145,7 +150,7 @@ public sealed class Workspace : IDisposable
     private ForgejoClient Client()
     {
         if (connection == null || access == null || authorizedServer != connection.Server) throw new PublisherException("Connectez-vous à Forgejo pour continuer.");
-        return new(connection, access);
+        return CreateClient(connection, access);
     }
     private async Task Execute(Command command)
     {
@@ -309,7 +314,8 @@ public sealed class Workspace : IDisposable
         lock (gate)
         {
             if (!home && draft.Step > 1) throw new PublisherException("Revenez à la sélection des sources avant de modifier la connexion.");
-            targetValidated = false; refreshed = null; Invalidate(1);
+            access = null; authorizedServer = null; repositories = []; releases = []; baselines = [];
+            targetValidated = false; refreshed = null; refreshedAt = null; referenceError = ""; Invalidate(1);
         }
         var address = Text(data, "server", connection?.Server ?? "");
         var config = ForgejoConnection.FromAddress(address, connection?.Owner ?? "forgejo", connection?.Repository ?? "Star-Seagulls-Game");
@@ -317,14 +323,23 @@ public sealed class Workspace : IDisposable
         var saved = secret.Length == 0 ? WindowsCredentials.Read(config.CredentialTarget) : null;
         var auth = secret.Length > 0 ? Flag(data, "token") ? ForgejoAuthorization.Token(secret) : ForgejoAuthorization.Password(Text(data, "user"), secret) :
             saved == null ? throw new PublisherException("Renseignez votre mot de passe ou votre jeton.") : ForgejoAuthorization.FromWindows(saved);
-        using var client = new ForgejoClient(config, auth);
+        using var client = CreateClient(config, auth);
         List<ForgejoRepository> list;
         try { list = await client.Repositories(); }
         catch { lock (gate) { access = null; targetValidated = false; refreshed = null; Invalidate(1); } throw; }
         if (Flag(data, "remember")) WindowsCredentials.Write(config.CredentialTarget, auth.ForWindows());
         lock (gate) { connection = config; access = auth; authorizedServer = config.Server; repositories = list; rememberAccess = Flag(data, "remember") || saved != null; }
         // Reopening never trusts a remembered target until API + Git have verified it again.
-        if (draft.RememberRepository && list.Any(r => r.Owner == config.Owner && r.Name == config.Repository)) await Refresh();
+        if (draft.RememberRepository && list.Any(r => r.Owner == config.Owner && r.Name == config.Repository))
+        {
+            try { await Refresh(); }
+            catch (Exception ex) when (ex is PublisherException or IOException)
+            {
+                // HTTP authentication has succeeded. Do not reopen the password prompt for a Git/SSH failure.
+                lock (gate) referenceError = "Connexion Forgejo réussie. Le chargement du dépôt a échoué : " + ex.Message;
+                Log(referenceError);
+            }
+        }
     }
     private async Task Refresh()
     {
@@ -332,7 +347,7 @@ public sealed class Workspace : IDisposable
         {
             // A successful HTTP sign-in does not prove that the local Git/SSH tools are available.
             // Check before creating a cache or issuing repository operations.
-            _ = ExternalTools.ResolveGit(); _ = ExternalTools.ResolveSsh();
+            VerifyTools();
             using var client = Client();
             Progress("Lecture du dépôt cible"); var identity = await client.TestSelectedRepository();
             Progress("Chargement des publications et des références Git");
@@ -340,15 +355,11 @@ public sealed class Workspace : IDisposable
             // Forgejo behind NAT can advertise a different SSH port from the operator's reachable route.
             string? knownOrigin = null;
             var oldSettings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation", "source-settings.json");
-            if (File.Exists(oldSettings))
+            try
             {
-                try
-                {
-                    using var settings = JsonDocument.Parse(File.ReadAllBytes(oldSettings));
-                    knownOrigin = new GitSource(settings.RootElement.GetProperty("repository").GetString()!).Origin;
-                }
-                catch (Exception ex) when (ex is IOException or PublisherException or JsonException or KeyNotFoundException or ArgumentException) { }
+                knownOrigin = GitSource.KnownOrigin(oldSettings, @"W:\Codex_StarSeagulls_Game_Writable");
             }
+            catch (Exception ex) when (ex is IOException or PublisherException or JsonException or KeyNotFoundException or ArgumentException) { }
             var routed = identity with { SshUrl = SshRepositoryIdentity.Transport(connection!, identity, knownOrigin) };
             var cache = GitSource.TargetCache(Path.Combine(profile, "repository-caches"), "", connection!, routed);
             var source = new GitSource(cache);
@@ -360,7 +371,7 @@ public sealed class Workspace : IDisposable
             var originals = BaselineChoices.From(references);
             lock (gate)
             {
-                Invalidate(1); refreshed = references; releases = found; baselines = originals; targetValidated = true; refreshedAt = references.At;
+                Invalidate(1); refreshed = references; releases = found; baselines = originals; targetValidated = true; refreshedAt = references.At; referenceError = "";
                 draft = draft with { Connection = connection, BaselineRef = originals.Any(b => b.Reference == draft.BaselineRef) ? draft.BaselineRef : "", ReleaseId = found.Any(r => r.Id == draft.ReleaseId) ? draft.ReleaseId : 0 };
                 if (draft.RememberRepository)
                 {

@@ -4,6 +4,18 @@ namespace StarSeagulls.Publisher;
 
 public sealed partial class GitSource
 {
+    // Migration reads the former default clone's origin too, even if the user never saved settings.
+    // This is transport discovery only: no refs, files, remote or configuration are written there.
+    public static string? KnownOrigin(string settingsFile, string defaultRepository)
+    {
+        var repository = defaultRepository;
+        if (File.Exists(settingsFile))
+        {
+            using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(settingsFile));
+            repository = settings.RootElement.GetProperty("repository").GetString() ?? defaultRepository;
+        }
+        return Directory.Exists(repository) ? new GitSource(repository).Origin : null;
+    }
     public static string TargetCache(string root, string configuredRepository, ForgejoConnection connection, ForgejoIdentity identity)
     {
         string? known = null;
