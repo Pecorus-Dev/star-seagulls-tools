@@ -96,9 +96,9 @@ public sealed partial class Workspace : IDisposable
         var publicationFile = Path.Combine(this.profile, "forgejo-publication-access.json");
         if (File.Exists(publicationFile))
         { try { publicationAccess = Json.Read<PublicationAccessSettings>(publicationFile); publicationAccess.Connection.Validate(); publicationAccessStatus = "Accès mémorisé — à revérifier"; } catch (Exception ex) when (ex is IOException or JsonException or PublisherException) { publicationAccess = null; } }
-        InitializeDrafts();
+        InitializeSourceSettings(); InitializeDrafts();
     }
-    private WebDraft Defaults() => new("star-seagulls.publisher-web/1", 0, "forgejo", "forgejo", "", "", "", 0, "", "",
+    private WebDraft Defaults() => new("star-seagulls.publisher-web/1", 1, sourcePreferences.BaselineMode, sourcePreferences.CandidateMode, "", "", "", 0, "", "",
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages"), "", false, 1, [], null, null, null, true);
     private bool NeedsForgejo => draft.BaselineMode == "forgejo" || draft.CandidateMode == "forgejo";
     public JsonElement State()
@@ -109,7 +109,7 @@ public sealed partial class Workspace : IDisposable
             return JsonSerializer.SerializeToElement(new
         {
             home = retainedPackage == null && home, busy, canCancel, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode,
-            publicationAccess, publicationAccessStatus, publicationAccessVerified, patchPublications, errorKind, referenceErrorKind, errorAction,
+            publicationAccess, publicationAccessStatus, publicationAccessVerified, patchPublications, sourcePreferences, sourcesConfigured, errorKind, referenceErrorKind, errorAction,
             verifiedAccessCount = (access != null && sourceReachable ? 1 : 0) + (publicationAccessVerified ? 1 : 0),
             savedPreparations = preparations.Select(p => new { p.Id, p.Name, p.SavedAt, p.Archived, p.Data.Version, p.Data.Step, p.Data.Connection, packageDirectory = p.Data.Package, hasPackage = p.Data.Package != null }).ToArray(), activePreparationId, activePreparationName, exportArchives,
             hasDraft = preparations.Any(p => !p.Archived), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null && sourceReachable, targetValidated,
@@ -214,6 +214,7 @@ public sealed partial class Workspace : IDisposable
         var data = command.Data;
         switch (command.Action)
         {
+            case "source-settings": ApplySourceSettings(data); break;
             case "home":
                 if (!home) Save();
                 lock (gate) { retainedPackage = null; home = true; }
@@ -303,8 +304,8 @@ public sealed partial class Workspace : IDisposable
                 lock (gate)
                 {
                     // Keep the sole previous draft until the user explicitly confirms a new preparation.
-                    draft = Defaults() with { Connection = connection }; home = false; available = 0; resumeAt = 0;
-                    targetValidated = false; refreshed = null; Invalidate(0);
+                    draft = Defaults() with { Connection = connection }; home = false; available = 1; resumeAt = 0;
+                    targetValidated = false; refreshed = null; Invalidate(1);
                     activePreparationId = Guid.NewGuid().ToString("N"); activePreparationName = preparationName; resumePackage = null;
                 }
                 break;
@@ -314,8 +315,9 @@ public sealed partial class Workspace : IDisposable
                 if (saved.Schema != "star-seagulls.publisher-web/1" || saved.Step is < 0 or > 5) throw new PublisherException("Brouillon Web incompatible.");
                 lock (gate)
                 {
-                    draft = saved with { Step = 0, Rules = saved.Rules.Select(ContentDecisions.Restored).ToList() };
-                    resumeAt = Flag(data, "edit") ? 3 : saved.ResumeStep ?? saved.Step; connection = saved.Connection ?? connection; home = false; available = 0;
+                    if (saved.Connection != null && saved.Connection != connection) { access = null; authorizedServer = null; sourceReachable = false; repositories = []; }
+                    draft = saved with { Step = 1, Rules = saved.Rules.Select(ContentDecisions.Restored).ToList() };
+                    resumeAt = Flag(data, "edit") ? 3 : Math.Max(1, saved.ResumeStep ?? saved.Step); connection = saved.Connection ?? connection; home = false; available = 1;
                     targetValidated = false; refreshed = null; analysis = null; package = null;
                     baseline = null; candidate = null;
                     activePreparationId = preparation.Id; activePreparationName = preparation.Name;
@@ -333,6 +335,12 @@ public sealed partial class Workspace : IDisposable
                 try { using var client = Client(); var list = await client.Repositories(OperationToken); lock (gate) { repositories = list; sourceReachable = true; } }
                 catch { lock (gate) { sourceReachable = false; targetValidated = false; repositories = []; Invalidate(1); } throw; }
                 Log("Accès en lecture vérifié ; accès d'écriture demandé uniquement pour une publication");
+                if (!targetValidated && draft.RememberRepository && connection != null && repositories.Any(r => r.Owner == connection.Owner && r.Name == connection.Repository))
+                {
+                    try { await Refresh(); }
+                    catch (Exception ex) when (ex is PublisherException or IOException)
+                    { lock (gate) { SourceFailure(ex); referenceError = "Lecture Forgejo vérifiée ; chargement du dépôt à reprendre : " + ex.Message; referenceErrorKind = ex is AccessFailure failure ? failure.Kind : "git-local"; } Log(referenceError); }
+                }
                 await CheckRememberedPublicationAccess();
                 break;
             case "forget":
@@ -413,7 +421,7 @@ public sealed partial class Workspace : IDisposable
                 break;
             case "go":
                 var step = (int)Number(data, "step");
-                lock (gate) { if (step < 0 || step > available) throw new PublisherException("Terminez les étapes précédentes."); draft = draft with { Step = step }; }
+                lock (gate) { if (step < 1 || step > available) throw new PublisherException("Terminez les étapes précédentes."); draft = draft with { Step = step }; }
                 break;
             default: throw new PublisherException("Commande inconnue.");
         }

@@ -52,6 +52,7 @@ public sealed partial class Workspace
         var active = preparations.FirstOrDefault(p => p.Id == activePreparationId && !p.Archived) ?? preparations.Where(p => !p.Archived).OrderByDescending(p => p.SavedAt).FirstOrDefault();
         activePreparationId = active?.Id ?? ""; activePreparationName = active?.Name ?? ""; savedDraft = active?.Data; savedAt = active?.SavedAt;
         if (active != null) draft = active.Data;
+        if (!sourcesConfigured && active != null) RememberSourceSettings(new(active.Data.BaselineMode, active.Data.CandidateMode));
     }
     private void SaveNamedDraft(WebDraft data)
     {

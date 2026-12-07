@@ -96,6 +96,30 @@ header {
   justify-content: flex-end;
   max-width: 100%;
 }
+.settings-menu {
+  position: relative;
+}
+.settings-menu summary {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.55rem 0.8rem;
+  background: white;
+}
+.settings-menu > div {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.3rem);
+  display: grid;
+  gap: 0.4rem;
+  min-width: 15rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  z-index: 20;
+  box-shadow: 0 4px 14px #0002;
+}
 #connectivity {
   font-size: 0.85rem;
   color: #ae2634;

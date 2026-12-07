@@ -39,8 +39,8 @@ internal static class DraftChecks
         await Run("home", new { });
         await Run("new", new { name = "Essai suivant" });
         var secondId = workspace.State().GetProperty("activePreparationId").GetString()!;
-        var savedOrigins = await Run("stash", new { baselineMode = "local", candidateMode = "local" });
-        Check(savedOrigins.GetProperty("draft").GetProperty("step").GetInt32() == 0 && savedOrigins.GetProperty("draft").GetProperty("baselineMode").GetString() == "local", "save-as-draft preserves visible origin choices without advancing the workflow");
+        var savedOrigins = await Run("source-settings", new { baselineMode = "local", candidateMode = "local", remember = false });
+        Check(savedOrigins.GetProperty("draft").GetProperty("step").GetInt32() == 1 && savedOrigins.GetProperty("draft").GetProperty("baselineMode").GetString() == "local", "source settings open selection directly without an origin step");
         Check(firstId != secondId && workspace.State().GetProperty("savedPreparations").GetArrayLength() >= 2, "new named draft preserves earlier preparation");
         await Run("home", new { });
         await Run("archive-draft", new { id = firstId });

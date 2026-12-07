@@ -61,8 +61,20 @@ hors Git et hors des installations du jeu pour les captures locales.
 ## Parcours et conservation
 
 Les origines Forgejo/local peuvent être choisies séparément pour l'original
-et le candidat. Une connexion mémorisée est réutilisée lors de Suivant ; le
-dialogue s'ouvre si les informations manquent ou si cette tentative échoue.
+et la version modifiée depuis **Paramètres → Sources**, puis mémorisées pour
+les nouvelles publications. Le parcours commence directement à **Sélection
+des sources** et comporte cinq étapes ; le choix des origines n'est plus une
+étape répétée. **Modifier les sources…** sur cette page permet une exception
+pour la préparation courante, sans changer les réglages par défaut sauf si la
+case correspondante est cochée. Un changement effectif invalide les calculs
+et revient à la sélection ; appliquer des origines identiques préserve l'état.
+Chaque brouillon reprend ses propres origines, indépendamment des préférences
+actuelles. À la mise à jour, les origines du dernier brouillon Web actif sont
+reprises comme valeurs par défaut si aucun réglage dédié n'existe encore.
+
+Une connexion mémorisée est réutilisée dès l'ouverture d'une préparation
+Forgejo. Le dialogue s'ouvre si des informations manquent ou si l'accès est
+refusé ; les erreurs de réseau restent indiquées dans le parcours.
 Le dépôt doit être validé avant de sélectionner ses baselines et publications.
 Les références sont récupérées dans un **cache Git Web propre au profil**
 (`repository-caches-web`) ; aucun checkout ou pull du jeu actif n'est exécuté.
@@ -210,7 +222,7 @@ est signalée immédiatement, puis refusée avant de quitter cette étape et
 avant de relancer une analyse. Le contrôle final d'immuabilité est conservé.
 Le contrôle de disponibilité ne crée aucun dossier ni paquet ; il ne remplace
 pas le futur contrôle des versions publiées dans Forgejo.
-La lecture Forgejo est revérifiée après validation des origines ; l'accès au
+La lecture Forgejo est revérifiée à l'ouverture d'une préparation qui en a besoin ; l'accès au
 dépôt Patch n'est pas exigé pour comparer les sources ou fabriquer un paquet
 local. Les fonctions de publication réelles restent non raccordées.
 Lorsqu'un accès Patch est déjà mémorisé ou disponible dans la session, il est

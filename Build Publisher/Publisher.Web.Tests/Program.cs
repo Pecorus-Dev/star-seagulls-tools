@@ -181,6 +181,7 @@ using (var reopened = new Workspace(profile))
 }
 Console.WriteLine($"{checks} checks passed. Private synthetic fixtures retained at {root}");
 checks += await DraftChecks.Run(root, profile, output);
+checks += await SourceSettingsChecks.Run(root, original, modified);
 
 // Exercise the real STA message loop, NotifyIcon, dispatcher and browser-quit callback.
 // The injected browser opener prevents opening or manipulating the user's browser.

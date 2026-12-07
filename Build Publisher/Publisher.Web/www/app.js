@@ -55,9 +55,15 @@ $("draft-name-cancel").addEventListener("click", () =>
 $("draft-name-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const action = draftNameTarget ? "rename-draft" : "new";
-  if (await send(action, { id: draftNameTarget, name: $("draft-name").value }))
+  if (
+    await send(action, { id: draftNameTarget, name: $("draft-name").value })
+  ) {
     $("draft-name-dialog").close();
-  else {
+    if (action === "new") {
+      if (!state.sourcesConfigured) showSourceSettings();
+      else await ensureSourceAccess();
+    }
+  } else {
     $("draft-name-error").textContent =
       state.error || "Enregistrement impossible.";
     $("draft-name-error").hidden = false;
@@ -66,6 +72,86 @@ $("draft-name-form").addEventListener("submit", async (e) => {
 $("patch-publications-close").addEventListener("click", () =>
   $("patch-publications-dialog").close(),
 );
+async function resumePreparation(id, edit = false) {
+  if (await send("resume", { id, edit })) await ensureSourceAccess();
+}
+function showSourceSettings() {
+  if (state.busy || state.viewingRetained) return;
+  $("settings-menu").open = false;
+  $("source-settings-fields").replaceChildren();
+  origins(
+    $("source-settings-fields"),
+    state.home ? state.sourcePreferences : state.draft,
+  );
+  $("sources-remember").checked = state.home || !state.sourcesConfigured;
+  $("sources-remember").disabled = state.home;
+  $("source-settings-error").hidden = true;
+  $("source-settings-dialog").showModal();
+}
+$("source-settings").addEventListener("click", showSourceSettings);
+$("source-settings-close").addEventListener("click", () =>
+  $("source-settings-dialog").close(),
+);
+$("source-settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const baselineMode = document.querySelector(
+    "[name=baselineMode]:checked",
+  ).value;
+  const candidateMode = document.querySelector(
+    "[name=candidateMode]:checked",
+  ).value;
+  if (
+    !state.home &&
+    state.draft.step > 1 &&
+    (baselineMode !== state.draft.baselineMode ||
+      candidateMode !== state.draft.candidateMode) &&
+    !(await confirmAction(
+      "Modifier les sources ?",
+      "Les calculs et la validation de cette préparation seront à refaire. Les exports déjà conservés resteront disponibles.",
+    ))
+  )
+    return;
+  if (
+    await send("source-settings", {
+      baselineMode,
+      candidateMode,
+      remember: $("sources-remember").checked,
+    })
+  ) {
+    $("source-settings-dialog").close();
+    if (!state.home && state.draft.step === 1) await ensureSourceAccess();
+  } else {
+    $("source-settings-error").textContent = state.error;
+    $("source-settings-error").hidden = false;
+  }
+});
+async function ensureSourceAccess() {
+  if (
+    state.home ||
+    (state.draft.baselineMode !== "forgejo" &&
+      state.draft.candidateMode !== "forgejo")
+  )
+    return;
+  const ok = state.connected
+    ? await send("source-check")
+    : state.connection &&
+      (await send("connect", {
+        server: state.connection.server,
+        user: state.accountLogin,
+        token: state.sourceMode !== "password",
+        secret: "",
+        remember: false,
+      }));
+  if (
+    !ok &&
+    !["network", "timeout", "tls", "server", "cancelled"].includes(
+      state.errorKind,
+    )
+  ) {
+    showConnection();
+    selectAccessTab(false);
+  }
+}
 async function showPatchPublications() {
   if (!(await send("patch-publications"))) {
     if (
@@ -118,8 +204,8 @@ function drawPackages() {
     if (associated)
       item.append(
         button("Modifier le brouillon associé", async () => {
-          if (await send("resume", { id: associated.id, edit: true }))
-            $("package-dialog").close();
+          $("package-dialog").close();
+          await resumePreparation(associated.id, true);
         }),
       );
     add(
@@ -282,15 +368,6 @@ async function send(action, data = {}) {
 function editingFields() {
   if (state?.home) return null;
   const d = state.draft;
-  if (d.step === 0)
-    return {
-      baselineMode:
-        document.querySelector("[name=baselineMode]:checked")?.value ||
-        d.baselineMode,
-      candidateMode:
-        document.querySelector("[name=candidateMode]:checked")?.value ||
-        d.candidateMode,
-    };
   if (d.step === 1)
     return {
       baselineRef: $("baseline-ref")?.value || "",
@@ -334,6 +411,7 @@ async function confirmAction(title, message) {
 }
 function showConnection() {
   if (state?.busy) return;
+  $("settings-menu").open = false;
   $("server").value = state?.connection?.server || "";
   $("user").value = state?.accountLogin || $("user").value;
   $("secret").value = "";
@@ -468,51 +546,10 @@ $("quit").addEventListener("click", async () => {
   }
 });
 $("back").addEventListener("click", () =>
-  go(Math.max(0, state.draft.step - 1)),
+  go(Math.max(1, state.draft.step - 1)),
 );
 $("next").addEventListener("click", async () => {
   const d = state.draft;
-  if (d.step === 0) {
-    if (
-      !(await send("origins", {
-        baselineMode: document.querySelector("[name=baselineMode]:checked")
-          .value,
-        candidateMode: document.querySelector("[name=candidateMode]:checked")
-          .value,
-      }))
-    )
-      return;
-    if (
-      state.connected &&
-      (state.draft.baselineMode === "forgejo" ||
-        state.draft.candidateMode === "forgejo")
-    ) {
-      if (!(await send("source-check"))) {
-        showConnection();
-        selectAccessTab(false);
-        return;
-      }
-    }
-    if (
-      !state.connected &&
-      (state.draft.baselineMode === "forgejo" ||
-        state.draft.candidateMode === "forgejo")
-    ) {
-      if (
-        !state.connection ||
-        !(await send("connect", {
-          server: state.connection.server,
-          user: state.accountLogin,
-          token: state.sourceMode !== "password",
-          secret: "",
-          remember: false,
-        }))
-      ) {
-        showConnection();
-        selectAccessTab(false);
-      }
-    }
-  }
   if (d.step === 1) {
     const data = {
       baselineRef: $("baseline-ref")?.value || "",
@@ -560,10 +597,11 @@ function render() {
   $("steps").replaceChildren();
   $("steps").hidden = state.home;
   titles.forEach((title, i) => {
+    if (i === 0) return;
     const b = button("", () => go(i));
     add(
       b,
-      node("span", String(i + 1) + ". "),
+      node("span", String(i) + ". "),
       node("span", title, { className: "step-title" }),
     );
     b.disabled = i > state.available;
@@ -625,7 +663,7 @@ function render() {
       item.append(
         node(
           "p",
-          `${saved.version || "Version non définie"} · ${titles[saved.step]} · ${new Date(saved.savedAt).toLocaleString("fr-FR")}${saved.hasPackage ? " · export local conservé" : ""}`,
+          `${saved.version || "Version non définie"} · ${titles[Math.max(1, saved.step)]} · ${new Date(saved.savedAt).toLocaleString("fr-FR")}${saved.hasPackage ? " · export local conservé" : ""}`,
           { className: "muted" },
         ),
       );
@@ -634,7 +672,7 @@ function render() {
         tools.append(
           button(
             "Reprendre le brouillon",
-            () => send("resume", { id: saved.id }),
+            () => resumePreparation(saved.id),
             "primary",
           ),
         );
@@ -671,10 +709,9 @@ function render() {
     return;
   }
   $("back").hidden = $("next").hidden = false;
-  $("back").disabled = d.step === 0;
+  $("back").disabled = d.step <= 1;
   $("next").disabled = d.step >= 4;
   section.append(node("h1", titles[d.step]));
-  if (d.step === 0) origins(section);
   if (d.step === 1) sources(section);
   if (d.step === 2) content(section);
   if (d.step === 3) version(section);
@@ -690,7 +727,7 @@ function render() {
   $("main").scrollTop = pageScroll;
   if ($("content-table")) $("content-table").scrollTop = tableScroll;
 }
-function origins(section) {
+function origins(section, values = state.draft) {
   const grid = node("div", null, { className: "source-grid" });
   section.append(grid);
   for (const [key, title] of [
@@ -710,7 +747,7 @@ function origins(section) {
           type: "radio",
           name: key,
           value,
-          checked: state.draft[key] === value,
+          checked: values[key] === value,
         }),
         node("span", text),
       );
@@ -721,6 +758,16 @@ function origins(section) {
 }
 function sources(section) {
   const d = state.draft;
+  const sourceSummary = node("div", null, { className: "toolbar" });
+  add(
+    sourceSummary,
+    node(
+      "span",
+      `Original : ${d.baselineMode === "forgejo" ? "Forgejo" : "Dossier local"} · Version à distribuer : ${d.candidateMode === "forgejo" ? "Forgejo" : "Dossier local"}`,
+    ),
+    button("Modifier les sources…", showSourceSettings),
+  );
+  section.append(sourceSummary);
   const forgejo = d.baselineMode === "forgejo" || d.candidateMode === "forgejo";
   if (forgejo) {
     const c = card(section, "Dépôt cible");
@@ -1441,11 +1488,12 @@ async function refreshState() {
     $("connection-form").querySelector("button[type=submit]").disabled =
       state.busy;
     $("settings").disabled = state.busy;
+    $("source-settings").disabled = state.busy || state.viewingRetained;
     $("drafts").disabled = state.busy;
     $("packages").disabled = state.busy || state.viewingRetained;
     $("quit").disabled = state.busy;
     if (!state.busy && !state.home) {
-      $("back").disabled = state.draft.step === 0;
+      $("back").disabled = state.draft.step <= 1;
       $("next").disabled =
         state.draft.step >= 4 ||
         (state.draft.step === 3 && versionAvailable !== true);
