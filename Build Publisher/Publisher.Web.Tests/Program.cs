@@ -197,7 +197,8 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     Check(connected.GetProperty("error").GetString() == "" && connected.GetProperty("referenceError").GetString()!.Contains("Git fixture"), "Git failure does not invalidate HTTP sign-in or request another password");
     Check(!connected.GetProperty("targetValidated").GetBoolean() && connected.GetProperty("baselines").GetArrayLength() == 0, "unverified references stay unavailable after Git failure");
     var tokenConnected = await SignIn(true);
-    Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1, "token login resolves account identity without SSH");
+    Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1, "repository-scoped token uses supplied login without profile permission");
+    Check(replies.ProfileRequests == 0, "no read:user endpoint queried for connection or repository listing");
     replies.Reject = true;
     var rejected = await SignIn();
     Check(!rejected.GetProperty("connected").GetBoolean() && rejected.GetProperty("repositories").GetArrayLength() == 0, "failed reconnect clears previous account repository list");
@@ -209,11 +210,14 @@ Console.WriteLine($"ALL: {checks} checks passed.");
 internal sealed class ConnectionFixture
 {
     internal bool Reject;
+    internal int ProfileRequests;
     internal HttpMessageHandler Handler() => new Reply(this);
     private sealed class Reply(ConnectionFixture fixture) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri!.AbsolutePath == "/api/v1/user")
+            { fixture.ProfileRequests++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
             if (fixture.Reject) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             var first = request.RequestUri!.Query.Contains("page=1&", StringComparison.Ordinal);
             var json = request.RequestUri.AbsolutePath == "/api/v1/user" ? "{\"login\":\"fixture\"}" : first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";

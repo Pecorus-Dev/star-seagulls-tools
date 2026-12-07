@@ -73,9 +73,17 @@ l'origine Web sans identifiant ; un ancien historique portant une origine SSH
 reste refusé si son identité diffère, sans réécriture silencieuse du manifeste.
 
 L'identification Git/LFS est transmise par un en-tête Basic limité à l'URL du
-dépôt, avec le mot de passe ou le jeton comme secret. Le jeton utilise le nom
-de compte obtenu par l'API `/user` (autoriser la lecture de l'identité et des
-dépôts). Les secrets restent dans l'environnement des processus enfants,
+dépôt, avec le mot de passe ou le jeton comme secret. Le nom du compte est
+renseigné dans la connexion, y compris en mode jeton ; Publisher n'interroge
+pas le profil `/user`. **`read:repository` suffit à la préparation**, avec un
+jeton limité au dépôt source. Ne pas ajouter `read:user` : cette portée est
+incompatible avec les jetons limités à des dépôts précis. Pour la future
+publication dans le dépôt Patch, un jeton distinct limité à ce dépôt avec
+`write:repository` conviendra aux commits/tags/publications/pièces jointes.
+Le registre de paquets (`write:package`) nécessiterait un autre modèle de droits ;
+ce raccordement n'est pas implémenté ici.
+Le nom du compte peut être mémorisé comme paramètre non secret, séparément du
+jeton conservé dans Windows. Les secrets restent dans l'environnement des processus enfants,
 jamais dans leurs arguments, l'URL ou les fichiers Git. Les assistants de
 credentials et les traces sont désactivés pour ces commandes, ainsi que les
 redirections HTTP et les protocoles non Web. Le point d'accès LFS est fixé au

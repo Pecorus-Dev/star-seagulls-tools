@@ -212,6 +212,7 @@ async function confirmAction(title, message) {
 function showConnection() {
   if (state?.busy) return;
   $("server").value = state?.connection?.server || "";
+  $("user").value = state?.accountLogin || $("user").value;
   $("secret").value = "";
   $("connection").showModal();
 }
@@ -219,7 +220,7 @@ $("settings").addEventListener("click", showConnection);
 $("close-connection").addEventListener("click", () => $("connection").close());
 $("token-mode").addEventListener("change", () => {
   const token = $("token-mode").checked;
-  $("user-field").hidden = token;
+  $("user-field").hidden = false;
   $("secret-label").textContent = token ? "Jeton de lecture" : "Mot de passe";
 });
 $("connection-form").addEventListener("submit", async (e) => {

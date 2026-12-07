@@ -70,6 +70,12 @@ public sealed class Workspace : IDisposable
         var remembered = Path.Combine(this.profile, "forgejo-connection.json");
         if (File.Exists(remembered))
         { try { connection = Json.Read<ForgejoConnection>(remembered).Validate(); } catch (Exception ex) when (ex is IOException or JsonException or PublisherException) { } }
+        var loginFile = Path.Combine(this.profile, "forgejo-login.json");
+        if (File.Exists(loginFile))
+        {
+            try { var login = Json.Read<RememberedLogin>(loginFile); if (login.Server == connection?.Server) accountLogin = login.Login; }
+            catch (Exception ex) when (ex is IOException or JsonException) { }
+        }
     }
     private WebDraft Defaults() => new("star-seagulls.publisher-web/1", 0, "forgejo", "forgejo", "", "", "", 0, "", "",
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages"), "", false, 1, [], null, null, null, true);
@@ -81,7 +87,7 @@ public sealed class Workspace : IDisposable
             var displayed = retainedPackage ?? package;
             return JsonSerializer.SerializeToElement(new
         {
-            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale,
+            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin,
             hasDraft = File.Exists(draftPath), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null, targetValidated,
             viewingRetained = retainedPackage != null,
             saved = savedDraft == null ? null : new { savedDraft.Version, savedDraft.Step, savedDraft.Connection, savedAt },
@@ -328,8 +334,15 @@ public sealed class Workspace : IDisposable
         List<ForgejoRepository> list;
         try { list = await client.Repositories(); }
         catch { lock (gate) { access = null; targetValidated = false; refreshed = null; Invalidate(1); } throw; }
-        accountLogin = auth.IsPassword ? auth.User : await client.AccountLogin();
-        if (Flag(data, "remember")) WindowsCredentials.Write(config.CredentialTarget, auth.ForWindows());
+        var login = auth.IsPassword ? auth.User : Text(data, "user");
+        if (login.Length == 0 && secret.Length == 0 && config.Server == connection?.Server) login = accountLogin;
+        if (string.IsNullOrWhiteSpace(login) || login.Contains(':') || login.Any(char.IsControl)) throw new PublisherException("Indiquez le nom du compte Forgejo avec le jeton. Aucun droit read:user n'est nécessaire.");
+        accountLogin = login;
+        if (Flag(data, "remember"))
+        {
+            WindowsCredentials.Write(config.CredentialTarget, auth.ForWindows());
+            File.WriteAllBytes(Path.Combine(profile, "forgejo-login.json"), Json.Bytes(new RememberedLogin(config.Server, login)));
+        }
         lock (gate) { connection = config; access = auth; authorizedServer = config.Server; repositories = list; rememberAccess = Flag(data, "remember") || saved != null; }
         // Reopening never trusts a remembered target until API + Git have verified it again.
         if (draft.RememberRepository && list.Any(r => r.Owner == config.Owner && r.Name == config.Repository))
@@ -480,3 +493,4 @@ public sealed class Workspace : IDisposable
     public void Reopen() { lock (gate) closing = false; }
     public void Dispose() { if (disposed) return; disposed = true; access = null; owner.Dispose(); }
 }
+internal sealed record RememberedLogin(string Server, string Login);

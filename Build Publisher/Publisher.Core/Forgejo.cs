@@ -98,11 +98,6 @@ public sealed record ForgejoRepository(string Owner, string Name, string FullNam
 
 public sealed class ForgejoClient : IDisposable
 {
-    public async Task<string> AccountLogin(CancellationToken ct = default)
-    {
-        using var user = await Get("user", ct);
-        return Text(user.RootElement, "login");
-    }
     public async Task VerifyWebRepository(CancellationToken ct = default)
     {
         using var repo = await Get(connection.RepoPath, ct);
