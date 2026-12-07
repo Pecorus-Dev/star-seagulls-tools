@@ -158,6 +158,15 @@ dans un onglet. Le brouillon Windows antérieur n'est ni remplacé ni importé
 automatiquement dans ce premier format Web ; il reste utilisable avec l'ancien
 exécutable.
 
+L'action d'accueil est **Nouvelle publication** : elle ouvre une préparation
+qui reste enregistrée comme brouillon tant qu'elle n'est pas publiée.
+**Enregistrer comme brouillon**, pendant le parcours, conserve aussi les
+saisies visibles et revient à la liste ; cela complète la sauvegarde automatique.
+Les choix d'origines peuvent ainsi être sauvés sans valider l'étape suivante.
+La commande d'archives n'est affichée que lorsqu'au moins un brouillon est
+archivé. Son compteur et son état développé sont explicites ; afficher/masquer
+agit uniquement sur le groupe des archives, jamais sur les brouillons actifs.
+
 À la reprise, les notes et décisions sont restaurées, avec leurs motifs
 d'origine. L'application repasse par les sources ; après leur revérification,
 elle retrouve l'étape enregistrée lorsque les décisions sont encore valides.

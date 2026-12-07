@@ -42,10 +42,11 @@ function nameDraft(id = null) {
   draftNameTarget = id;
   $("draft-name-title").textContent = id
     ? "Renommer le brouillon"
-    : "Nouveau brouillon";
+    : "Nouvelle publication";
+  $("draft-name-submit").textContent = id ? "Enregistrer" : "Commencer";
   $("draft-name").value = id
     ? state.savedPreparations.find((p) => p.id === id).name
-    : "Nouvelle préparation";
+    : "Nouvelle publication";
   $("draft-name-dialog").showModal();
 }
 $("draft-name-cancel").addEventListener("click", () =>
@@ -281,6 +282,15 @@ async function send(action, data = {}) {
 function editingFields() {
   if (state?.home) return null;
   const d = state.draft;
+  if (d.step === 0)
+    return {
+      baselineMode:
+        document.querySelector("[name=baselineMode]:checked")?.value ||
+        d.baselineMode,
+      candidateMode:
+        document.querySelector("[name=candidateMode]:checked")?.value ||
+        d.candidateMode,
+    };
   if (d.step === 1)
     return {
       baselineRef: $("baseline-ref")?.value || "",
@@ -580,7 +590,7 @@ function render() {
     const actions = node("div", null, { className: "actions" });
     actions.append(
       button(
-        "Nouveau brouillon",
+        "Nouvelle publication",
         () => nameDraft(),
         state.hasDraft ? "" : "primary",
       ),
@@ -589,20 +599,29 @@ function render() {
     actions.append(
       button("Publications Forgejo du Patch…", showPatchPublications),
     );
-    c.append(
-      button(
-        showArchivedDrafts
-          ? "Masquer les brouillons archivés"
-          : "Afficher les brouillons archivés",
+    const archivedCount = (state.savedPreparations || []).filter(
+      (p) => p.archived,
+    ).length;
+    const archivedGroup = node("div", null, {
+      id: "archived-drafts",
+      hidden: !showArchivedDrafts,
+    });
+    archivedGroup.append(node("h3", `Brouillons archivés — ${archivedCount}`));
+    if (archivedCount > 0) {
+      const toggleArchives = button(
+        `${showArchivedDrafts ? "Masquer" : "Afficher"} les brouillons archivés (${archivedCount})`,
         () => {
           showArchivedDrafts = !showArchivedDrafts;
           render();
         },
-      ),
-    );
+      );
+      toggleArchives.setAttribute("aria-expanded", String(showArchivedDrafts));
+      toggleArchives.setAttribute("aria-controls", "archived-drafts");
+      c.append(toggleArchives);
+    }
     for (const saved of state.savedPreparations || []) {
       if (saved.archived && !showArchivedDrafts) continue;
-      const item = card(c, saved.name + (saved.archived ? " — archivé" : ""));
+      const item = card(saved.archived ? archivedGroup : c, saved.name);
       item.append(
         node(
           "p",
@@ -639,6 +658,7 @@ function render() {
         );
       item.append(tools);
     }
+    if (archivedCount > 0) c.append(archivedGroup);
     add(
       section,
       node(
@@ -1373,6 +1393,11 @@ function paintActivity() {
   $("connection-error").hidden =
     !state.error || state.errorAction !== "connect";
   $("publication-access-status").textContent = state.publicationAccessStatus;
+  $("drafts").textContent =
+    state.viewingRetained || state.home
+      ? "Brouillons…"
+      : "Enregistrer comme brouillon";
+  $("drafts").hidden = state.home;
   $("save-state").textContent = state.home
     ? "Brouillons enregistrés sur ce poste"
     : `Brouillon « ${state.activePreparationName} » — sauvegarde automatique`;

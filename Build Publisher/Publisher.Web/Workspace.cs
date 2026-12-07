@@ -278,6 +278,13 @@ public sealed partial class Workspace : IDisposable
                 // Save visible editing fields without pretending that an unvalidated step is complete.
                 lock (gate)
                 {
+                    if (draft.Step == 0)
+                    {
+                        var originalMode = Text(data, "baselineMode", draft.BaselineMode); var modifiedMode = Text(data, "candidateMode", draft.CandidateMode);
+                        if (originalMode is not ("forgejo" or "local") || modifiedMode is not ("forgejo" or "local")) throw new PublisherException("Choisissez l'origine de chaque source.");
+                        if (originalMode != draft.BaselineMode || modifiedMode != draft.CandidateMode) Invalidate(0);
+                        draft = draft with { BaselineMode = originalMode, CandidateMode = modifiedMode };
+                    }
                     if (draft.Step == 3)
                     {
                         var next = draft with { Version = Text(data, "version", draft.Version), Notes = Text(data, "notes", draft.Notes), Output = Text(data, "output", draft.Output), Previous = Text(data, "previous", draft.Previous), First = Flag(data, "first"), MinLauncher = Number(data, "minLauncher", draft.MinLauncher) };
