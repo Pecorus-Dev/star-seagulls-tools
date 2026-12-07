@@ -26,7 +26,7 @@
           <option value="150">150 %</option>
           <option value="175">175 %</option>
           <option value="200">200 %</option></select
-        ><button id="packages">Paquets…</button
+        ><button id="packages">Paquets locaux…</button
         ><button id="settings">Connexion…</button
         ><button id="quit" class="quiet">Quitter Publisher</button>
       </div>
@@ -43,6 +43,7 @@
           ><span id="percent"></span>
         </div>
         <span id="activity" role="status"></span><time id="elapsed"></time
+        ><button id="cancel-operation" hidden>Annuler le traitement</button
         ><button id="show-log" aria-expanded="false" aria-controls="journal">
           Afficher les journaux
         </button>
@@ -67,6 +68,9 @@
     <dialog id="connection">
       <div class="section-heading">
         <h2>Accès Forgejo</h2>
+        <button type="button" id="cancel-access" hidden>
+          Annuler le traitement
+        </button>
         <button type="button" id="close-connection" aria-label="Fermer">
           ×
         </button>
@@ -214,9 +218,14 @@
     </dialog>
     <dialog id="package-dialog">
       <div class="section-heading">
-        <h2>Paquets conservés</h2>
+        <h2>Paquets locaux conservés</h2>
         <button id="close-packages" aria-label="Fermer">×</button>
       </div>
+      <p class="muted">
+        Ces paquets sont des résultats figés de préparation. Leur présence ici
+        ne signifie pas qu'ils ont été publiés. Le brouillon conserve vos choix
+        de travail.
+      </p>
       <div id="package-list"></div>
     </dialog>
     <dialog id="confirm">

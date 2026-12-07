@@ -54,6 +54,10 @@ public sealed class Workspace : IDisposable
     private int? percentage;
     private DateTimeOffset? started, refreshedAt;
     private bool disposed;
+    private CancellationTokenSource? operationCancellation;
+    private bool canCancel;
+    private DateTimeOffset lastProgressLog;
+    private CancellationToken OperationToken => operationCancellation?.Token ?? CancellationToken.None;
     private int readingScale = 100;
     public Workspace(string profile)
     {
@@ -101,7 +105,7 @@ public sealed class Workspace : IDisposable
             var displayed = retainedPackage ?? package;
             return JsonSerializer.SerializeToElement(new
         {
-            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode,
+            home = retainedPackage == null && home, busy, canCancel, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode,
             publicationAccess, publicationAccessStatus, publicationAccessVerified, errorKind, referenceErrorKind, errorAction,
             verifiedAccessCount = (access != null && sourceReachable ? 1 : 0) + (publicationAccessVerified ? 1 : 0),
             hasDraft = File.Exists(draftPath), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null && sourceReachable, targetValidated,
@@ -127,10 +131,12 @@ public sealed class Workspace : IDisposable
             if (busy || closing) throw new PublisherException("Attendez la fin de l'opération en cours.");
             if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
             busy = true; error = ""; errorKind = ""; errorAction = ""; percentage = null; detail = ""; started = DateTimeOffset.UtcNow;
+            operationCancellation = new();
+            canCancel = command.Action is "inspect" or "refresh" or "target" or "connect" or "repositories" or "source-check" or "publication-access";
             if (command.Action == "publication-access") { publicationAccessVerified = false; publicationAccessStatus = "Vérification en cours"; }
             activity = command.Action switch
             {
-                "connect" => "Connexion à Forgejo", "repositories" => "Lecture des dépôts", "target" => "Validation du dépôt",
+                "connect" => "Connexion à Forgejo", "source-check" => "Vérification de l'accès en lecture", "repositories" => "Lecture des dépôts", "target" => "Validation du dépôt",
                 "refresh" => "Actualisation des références", "inspect" => "Vérification des sources", "analyze" => "Vérification du paquet",
                 "prepare" => "Préparation du paquet", "resume" => "Reprise de la préparation", "display" => "Réglage de lecture", "go" => "Navigation",
                 "decision" => "Enregistrement des décisions", "origins" => "Choix des origines", "version" => "Validation de la version", "content" => "Validation du contenu", "publication-access" => "Vérification de l'accès au dépôt Patch", _ => "Enregistrement des choix"
@@ -140,26 +146,36 @@ public sealed class Workspace : IDisposable
         // Independent of a browser request or tab lifetime; no UI thread performs Git/hash work.
         _ = Task.Run(async () =>
         {
-            try { await Execute(command); lock (gate) { if (!home) Save(); Log("Opération terminée"); } }
+            using var heartbeat = new System.Threading.Timer(_ => { lock (gate) { if (busy && canCancel) Log("Traitement toujours en cours — " + (detail.Length > 0 ? detail : activity)); } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+            try { await Execute(command); OperationToken.ThrowIfCancellationRequested(); lock (gate) { if (!home) Save(); Log("Opération terminée"); } }
             catch (Exception ex)
             {
                 lock (gate)
                 {
-                    error = ex is PublisherException ? ex.Message : "L'opération a échoué. Vérifiez les chemins, les droits et la connexion.";
-                    errorKind = ex is AccessFailure failure ? failure.Kind : "validation";
+                    var cancelled = OperationToken.IsCancellationRequested;
+                    error = cancelled ? "Traitement annulé. Aucun paquet n'a été publié ; les contenus déjà récupérés restent en cache." : ex is PublisherException ? ex.Message : "L'opération a échoué. Vérifiez les chemins, les droits et la connexion.";
+                    errorKind = cancelled ? "cancelled" : ex is AccessFailure failure ? failure.Kind : "validation";
                     errorAction = command.Action;
-                    if (command.Action is not ("publication-access" or "publication-forget")) SourceFailure(ex);
+                    if (cancelled && command.Action == "inspect") Invalidate(1);
+                    if (!cancelled && command.Action is not ("publication-access" or "publication-forget")) SourceFailure(ex);
                     if (command.Action == "publication-access") publicationAccessStatus = "Dernière vérification en échec — " + error;
                     Log(error);
                 }
             }
-            finally { lock (gate) { busy = false; percentage = null; activity = ""; detail = ""; } }
+            finally { lock (gate) { busy = false; canCancel = false; percentage = null; activity = ""; detail = ""; operationCancellation?.Dispose(); operationCancellation = null; } }
         });
     }
     private void Log(string message)
     { lock (gate) { logs.Add($"[{DateTime.Now:HH:mm:ss}] {message}"); if (logs.Count > 500) logs.RemoveRange(0, logs.Count - 500); } }
     private void Progress(string label, int? percent = null)
-    { lock (gate) { detail = label; percentage = percent; } }
+    { OperationToken.ThrowIfCancellationRequested(); lock (gate) { detail = label; percentage = percent; if (DateTimeOffset.UtcNow - lastProgressLog >= TimeSpan.FromSeconds(2)) { Log(label); lastProgressLog = DateTimeOffset.UtcNow; } } }
+    public bool Cancel()
+    {
+        CancellationTokenSource? cancellation;
+        lock (gate) { if (!busy || !canCancel) return false; canCancel = false; cancellation = operationCancellation; Log("Annulation demandée ; arrêt du traitement en cours"); }
+        try { cancellation?.Cancel(); } catch (ObjectDisposedException) { }
+        return true;
+    }
     private void Save()
     {
         var temporary = draftPath + ".pending";
@@ -266,6 +282,12 @@ public sealed class Workspace : IDisposable
                 break;
             case "connect":
                 await Connect(data); break;
+            case "source-check":
+                try { using var client = Client(); var list = await client.Repositories(OperationToken); lock (gate) { repositories = list; sourceReachable = true; } }
+                catch { lock (gate) { sourceReachable = false; targetValidated = false; repositories = []; Invalidate(1); } throw; }
+                Log("Accès en lecture vérifié ; accès d'écriture demandé uniquement pour une publication");
+                await CheckRememberedPublicationAccess();
+                break;
             case "forget":
                 if (connection != null) WindowsCredentials.Forget(connection.CredentialTarget);
                 lock (gate) { access = null; authorizedServer = null; sourceReachable = false; targetValidated = false; repositories = []; refreshed = null; Invalidate(1); }
@@ -363,7 +385,7 @@ public sealed class Workspace : IDisposable
         if (auth.IsPassword != (requestedMode == "password")) throw new PublisherException("L'accès mémorisé utilise un autre mode. Saisissez un nouveau jeton ou sélectionnez explicitement Mot de passe.");
         using var client = CreateClient(config, auth);
         List<ForgejoRepository> list;
-        try { list = await client.Repositories(); }
+        try { list = await client.Repositories(OperationToken); }
         catch { lock (gate) { access = null; targetValidated = false; refreshed = null; Invalidate(1); } throw; }
         var login = auth.IsPassword ? auth.User : "";
         accountLogin = login;
@@ -386,6 +408,29 @@ public sealed class Workspace : IDisposable
                 Log(referenceError);
             }
         }
+        await CheckRememberedPublicationAccess();
+    }
+    private async Task CheckRememberedPublicationAccess()
+    {
+        if (publicationAccess == null) return;
+        var settings = publicationAccess;
+        lock (gate) publicationAccessVerified = false;
+        try
+        {
+            var saved = publicationAuthorization == null ? WindowsCredentials.Read(PublicationAccessSettings.CredentialTarget(settings.Connection)) : null;
+            var auth = publicationAuthorization ?? (saved == null ? null : ForgejoAuthorization.FromWindows(saved));
+            if (auth == null) { lock (gate) publicationAccessStatus = "Accès de publication à renseigner au moment de publier"; return; }
+            Progress("Vérification de l'accès mémorisé au dépôt Patch");
+            using var client = CreateClient(settings.Connection, auth);
+            await client.VerifyWebRepository(OperationToken);
+            lock (gate) { publicationAuthorization = auth; publicationAccessVerified = true; publicationAccessStatus = "Accès au dépôt confirmé — écriture non testée"; }
+            Log("Accès mémorisé au dépôt Patch vérifié sans écriture");
+        }
+        catch (Exception ex) when (!OperationToken.IsCancellationRequested && ex is PublisherException or IOException or System.ComponentModel.Win32Exception)
+        {
+            lock (gate) publicationAccessStatus = "À revérifier avant publication — " + ex.Message;
+            Log("La préparation reste disponible en lecture. Accès au dépôt Patch à revérifier avant publication : " + ex.Message);
+        }
     }
     private async Task ConfigurePublicationAccess(JsonElement data)
     {
@@ -400,7 +445,7 @@ public sealed class Workspace : IDisposable
             session ?? (saved == null ? throw new PublisherException("Renseignez le jeton de publication ou le mot de passe choisi.") : ForgejoAuthorization.FromWindows(saved));
         if (auth.IsPassword != (mode == "password")) throw new PublisherException("Le mode de l'accès mémorisé diffère. Saisissez le secret du mode choisi.");
         using var client = CreateClient(config, auth);
-        await client.VerifyWebRepository(); // Read-only: never create a dummy release to test a token.
+        await client.VerifyWebRepository(OperationToken); // Read-only: never create a dummy release to test a token.
         var settings = new PublicationAccessSettings(config, login, mode);
         if (Flag(data, "remember"))
         {
@@ -424,13 +469,13 @@ public sealed class Workspace : IDisposable
             // Check before creating a cache or issuing repository operations.
             VerifyTools();
             using var client = Client();
-            Progress("Lecture du dépôt cible"); await client.VerifyWebRepository();
+            Progress("Lecture du dépôt cible"); await client.VerifyWebRepository(OperationToken);
             Progress("Chargement des publications et des références Git");
             var web = new GitHttpAccess(connection!, access!);
             var cache = GitSource.HttpTargetCache(Path.Combine(profile, "repository-caches-web"), web);
-            var source = new GitSource(cache, web);
-            var releaseTask = client.Releases();
-            var referenceTask = source.Refresh(expectedOrigin: source.Origin);
+            var source = new GitSource(cache, web, OperationToken);
+            var releaseTask = client.Releases(OperationToken);
+            var referenceTask = source.Refresh(OperationToken, expectedOrigin: source.Origin);
             await Task.WhenAll(releaseTask, referenceTask);
             var references = await referenceTask;
             var found = await releaseTask;
@@ -466,7 +511,7 @@ public sealed class Workspace : IDisposable
         if (NeedsForgejo)
         {
             if (!targetValidated || refreshed == null) throw new PublisherException("Connectez-vous puis validez le dépôt cible.");
-            git = new GitSource(refreshed.Repository, new GitHttpAccess(connection!, access!));
+            git = new GitSource(refreshed.Repository, new GitHttpAccess(connection!, access!), OperationToken);
         }
         if (draft.BaselineMode == "forgejo") a = BaselineChoices.Verify(refreshed!, baselines.SingleOrDefault(r => r.Reference == baselineRef));
         else if (!Directory.Exists(originalPath)) throw new PublisherException("Choisissez le dossier local de l'original.");
@@ -474,21 +519,23 @@ public sealed class Workspace : IDisposable
         {
             release = releases.SingleOrDefault(r => r.Id == releaseId) ?? throw new PublisherException("Sélectionnez une publication pour continuer.");
             b = refreshed!.Candidates.SingleOrDefault(c => c.Reference == BaselineChoices.TagNamespace + release.Tag)?.Commit ?? throw new PublisherException("Le tag de la publication est absent des références Git.");
-            using var client = Client(); await client.EnsureUnchanged(release); await client.EnsureTagCommit(release, b);
+            Progress("Vérification du tag et de la publication Forgejo");
+            using var client = Client(); await client.EnsureUnchanged(release, OperationToken); await client.EnsureTagCommit(release, b, OperationToken);
         }
         else if (!Directory.Exists(modifiedPath)) throw new PublisherException("Choisissez le dossier local de la version à distribuer.");
         lock (gate) { Invalidate(1); }
         if (git != null)
         {
             Progress("Vérification de la disponibilité des contenus LFS");
-            await git.FetchLfsCommits(new[] { a, b }.Where(s => s.Length > 0), expectedOrigin: git.Origin);
+            Log("LFS : un premier téléchargement peut récupérer une part importante des deux versions ; les suivants réutilisent le cache");
+            await git.FetchLfsCommits(new[] { a, b }.Where(s => s.Length > 0), OperationToken, expectedOrigin: git.Origin, progress: p => Progress(p));
         }
         IContentSource original, modified;
         if (draft.BaselineMode == "local")
         {
             if (!Flag(data, "approveLocal")) throw new PublisherException("Confirmez la capture privée des dossiers locaux.");
             Progress("Capture de l'original local");
-            var frozen = FrozenDirectorySource.Capture(originalPath, Path.Combine(profile, "source-snapshots"), true);
+            var frozen = FrozenDirectorySource.Capture(originalPath, Path.Combine(profile, "source-snapshots"), true, ct: OperationToken);
             original = frozen; a = frozen.Identity;
         }
         else original = git!;
@@ -496,10 +543,11 @@ public sealed class Workspace : IDisposable
         {
             if (!Flag(data, "approveLocal")) throw new PublisherException("Confirmez la capture privée des dossiers locaux.");
             Progress("Capture de la version locale");
-            var frozen = FrozenDirectorySource.Capture(modifiedPath, Path.Combine(profile, "source-snapshots"), true);
+            var frozen = FrozenDirectorySource.Capture(modifiedPath, Path.Combine(profile, "source-snapshots"), true, ct: OperationToken);
             modified = frozen; b = frozen.Identity;
         }
         else modified = git!;
+        Progress("Comptage des fichiers à vérifier");
         var totalA = Count(original, a); var totalB = Count(modified, b); var total = totalA + totalB;
         var sa = Read(original, a, "Baseline", 0, total);
         var sb = Read(modified, b, "Patch " + (release?.Tag ?? "local"), totalA, total);

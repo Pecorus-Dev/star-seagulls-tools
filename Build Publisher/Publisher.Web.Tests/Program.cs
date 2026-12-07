@@ -23,8 +23,13 @@ var profile = Path.Combine(root, "profile");
 using var workspace = new Workspace(profile);
 var quit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 await using var host = await LoopbackHost.Start(workspace, () => quit.SetResult());
-if (args.Length == 2 && args[0] == "--preview-file")
+if (args.Length == 2 && args[0] is "--preview-file" or "--preview-stall-file")
 {
+    if (args[0] == "--preview-stall-file")
+    {
+        var fixture = new ConnectionFixture { Stall = true };
+        workspace.CreateClient = (c, a) => new ForgejoClient(c, a, fixture.Handler());
+    }
     File.WriteAllBytes(args[1], Json.Bytes(new { url = host.LaunchUrl, original, modified, output, profile }));
     await quit.Task;
     return;
@@ -36,7 +41,9 @@ var page = await http.GetAsync("/");
 Check(page.IsSuccessStatusCode && (await page.Content.ReadAsStringAsync()).Contains("Quitter Publisher"), "embedded interface served");
 Check(page.Headers.Contains("Content-Security-Policy") && page.Headers.CacheControl?.NoStore == true, "CSP and no-store");
 Check((await http.GetAsync("/api/state")).StatusCode == HttpStatusCode.Unauthorized, "unauthenticated state rejected");
+Check((await http.PostAsync("/api/cancel", new StringContent("{}", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Unauthorized, "cancellation endpoint requires the local session token");
 http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.Token);
+Check((await http.PostAsync("/api/cancel", new StringContent("{}", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Conflict, "idle cancellation does not start or alter an operation");
 using (var badOrigin = new HttpRequestMessage(HttpMethod.Get, "/api/state"))
 {
     badOrigin.Headers.Add("Origin", "https://unrelated.invalid");
@@ -202,6 +209,17 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     var tokenConnected = await SignIn(true);
     Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1 && tokenConnected.GetProperty("accountLogin").GetString() == "", "repository-scoped token works without login or profile permission");
     Check(replies.ProfileRequests == 0, "no read:user endpoint queried for connection or repository listing");
+    authentication.Start(new("source-check", JsonSerializer.SerializeToElement(new { })));
+    while (authentication.State().GetProperty("busy").GetBoolean()) await Task.Delay(20);
+    Check(authentication.State().GetProperty("error").GetString() == "" && !authentication.State().GetProperty("publicationAccessVerified").GetBoolean(), "origin-stage read check needs no publication access");
+    replies.Stall = true;
+    authentication.Start(new("source-check", JsonSerializer.SerializeToElement(new { })));
+    await replies.RequestBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(authentication.State().GetProperty("canCancel").GetBoolean() && authentication.Cancel(), "waiting source operation exposes cooperative cancellation");
+    var cancellationDeadline = DateTime.UtcNow.AddSeconds(5);
+    while (authentication.State().GetProperty("busy").GetBoolean() && DateTime.UtcNow < cancellationDeadline) await Task.Delay(20);
+    Check(!authentication.State().GetProperty("busy").GetBoolean() && authentication.State().GetProperty("errorKind").GetString() == "cancelled", "cancelled operation releases workspace and reports cancellation instead of authentication failure");
+    replies.Stall = false; await SignIn(true);
     authentication.VerifyTools = () => throw new AccessFailure("network", "synthetic connection interrupted after login");
     var interrupted = await SignIn(true);
     Check(!interrupted.GetProperty("connected").GetBoolean() && interrupted.GetProperty("repositories").GetArrayLength() == 0 && interrupted.GetProperty("referenceErrorKind").GetString() == "network", "connection lost after login disables stale repository choices and retains network category");
@@ -239,6 +257,15 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
         using (var restarted = new Workspace(restartedProfile))
             Check(restarted.State().GetProperty("verifiedAccessCount").GetInt32() == 0 && !restarted.State().GetProperty("publicationAccessVerified").GetBoolean(), "remembered destination never restores a verified flag after restart");
         Check(!settingsText.Contains("synthetic-write-token") && settingsText.Contains(patchName), "only publication path, mode and login saved in settings");
+        replies.PublicationStatus = HttpStatusCode.Forbidden;
+        authentication.Start(new("source-check", JsonSerializer.SerializeToElement(new { })));
+        while (authentication.State().GetProperty("busy").GetBoolean()) await Task.Delay(20);
+        var deferredWrite = authentication.State();
+        Check(deferredWrite.GetProperty("error").GetString() == "" && deferredWrite.GetProperty("connected").GetBoolean() && !deferredWrite.GetProperty("publicationAccessVerified").GetBoolean(), "optional publication recheck failure does not block read preparation or demand a write token");
+        replies.PublicationStatus = null;
+        authentication.Start(new("source-check", JsonSerializer.SerializeToElement(new { })));
+        while (authentication.State().GetProperty("busy").GetBoolean()) await Task.Delay(20);
+        Check(authentication.State().GetProperty("verifiedAccessCount").GetInt32() == 2, "origin-stage recheck silently validates the remembered publication access too");
         var wrongMode = await ConfigurePatch(false, false, "");
         Check(wrongMode.GetProperty("verifiedAccessCount").GetInt32() == 1, "failed destination recheck removes its previous validation");
         Check(wrongMode.GetProperty("error").GetString() != "", "token is never silently reused as password mode");
@@ -264,9 +291,12 @@ Console.WriteLine($"ALL: {checks} checks passed.");
 
 internal sealed class ConnectionFixture
 {
+    internal bool Stall;
+    internal TaskCompletionSource RequestBlocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal bool Reject;
     internal int ProfileRequests;
     internal HttpStatusCode Status = HttpStatusCode.OK;
+    internal HttpStatusCode? PublicationStatus;
     internal bool NetworkFailure;
     internal List<HttpMethod> Methods = [];
     internal HttpMessageHandler Handler() => new Reply(this);
@@ -274,7 +304,9 @@ internal sealed class ConnectionFixture
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (fixture.Stall) { fixture.RequestBlocked.TrySetResult(); return Wait(cancellationToken); }
             fixture.Methods.Add(request.Method);
+            if (fixture.PublicationStatus is { } publicationStatus && request.RequestUri!.AbsolutePath.StartsWith("/api/v1/repos/fixture/patch-")) return Task.FromResult(new HttpResponseMessage(publicationStatus));
             if (fixture.NetworkFailure) throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic network failure");
             if (fixture.Status != HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(fixture.Status));
             if (request.RequestUri!.AbsolutePath == "/api/v1/user")
@@ -284,5 +316,6 @@ internal sealed class ConnectionFixture
             var json = request.RequestUri.AbsolutePath.StartsWith("/api/v1/repos/") ? JsonSerializer.Serialize(new { full_name = request.RequestUri.AbsolutePath[14..] }) : first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
         }
+        private static async Task<HttpResponseMessage> Wait(CancellationToken ct) { await Task.Delay(Timeout.Infinite, ct); throw new InvalidOperationException(); }
     }
 }

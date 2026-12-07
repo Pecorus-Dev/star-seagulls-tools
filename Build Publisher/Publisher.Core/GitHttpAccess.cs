@@ -30,6 +30,8 @@ public sealed class GitHttpAccess
         Setting("lfs.url=" + Origin + "/info/lfs");
         Setting("remote.origin.lfsurl=" + Origin + "/info/lfs");
         Setting("lfs.basictransfersonly=true");
+        Setting("lfs.dialtimeout=15"); Setting("lfs.tlstimeout=15"); Setting("lfs.activitytimeout=60"); Setting("lfs.transfer.maxretries=2");
+        Setting("http.lowSpeedLimit=1"); Setting("http.lowSpeedTime=60");
         Setting("protocol.allow=never"); Setting("protocol.http.allow=always"); Setting("protocol.https.allow=always");
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
         foreach (var name in new[] { "GIT_TRACE", "GIT_TRACE_PACKET", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF", "GIT_TRANSFER_TRACE" }) info.Environment[name] = "0";

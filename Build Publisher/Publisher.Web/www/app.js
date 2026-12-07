@@ -60,6 +60,15 @@ $("close-packages").addEventListener("click", () =>
   $("package-dialog").close(),
 );
 $("forget").addEventListener("click", () => send("forget"));
+for (const id of ["cancel-operation", "cancel-access"])
+  $(id).addEventListener("click", async () => {
+    $(id).disabled = true;
+    try {
+      await request("cancel", {});
+    } catch (e) {
+      showError(e.message);
+    }
+  });
 function node(tag, text, props = {}) {
   const n = document.createElement(tag);
   if (text !== null && text !== undefined) n.textContent = text;
@@ -350,11 +359,26 @@ $("back").addEventListener("click", () =>
 $("next").addEventListener("click", async () => {
   const d = state.draft;
   if (d.step === 0) {
-    await send("origins", {
-      baselineMode: document.querySelector("[name=baselineMode]:checked").value,
-      candidateMode: document.querySelector("[name=candidateMode]:checked")
-        .value,
-    });
+    if (
+      !(await send("origins", {
+        baselineMode: document.querySelector("[name=baselineMode]:checked")
+          .value,
+        candidateMode: document.querySelector("[name=candidateMode]:checked")
+          .value,
+      }))
+    )
+      return;
+    if (
+      state.connected &&
+      (state.draft.baselineMode === "forgejo" ||
+        state.draft.candidateMode === "forgejo")
+    ) {
+      if (!(await send("source-check"))) {
+        showConnection();
+        selectAccessTab(false);
+        return;
+      }
+    }
     if (
       !state.connected &&
       (state.draft.baselineMode === "forgejo" ||
@@ -369,8 +393,10 @@ $("next").addEventListener("click", async () => {
           secret: "",
           remember: false,
         }))
-      )
+      ) {
         showConnection();
+        selectAccessTab(false);
+      }
     }
   }
   if (d.step === 1) {
@@ -391,7 +417,13 @@ $("next").addEventListener("click", async () => {
       ))
     )
       return;
-    await send("inspect", data);
+    if (
+      !(await send("inspect", data)) &&
+      ["authentication", "permission"].includes(state.errorKind)
+    ) {
+      showConnection();
+      selectAccessTab(false);
+    }
   }
   if (d.step === 2) await send("content");
   if (d.step === 3)
@@ -1090,6 +1122,10 @@ function paintActivity() {
     }
   }
   $("progress").hidden = !state.busy;
+  $("cancel-operation").hidden = !state.busy;
+  $("cancel-operation").disabled = !state.canCancel;
+  $("cancel-access").hidden = !state.busy;
+  $("cancel-access").disabled = !state.canCancel;
   if (state.busy && state.percentage !== null)
     $("progress").value = state.percentage;
   else $("progress").removeAttribute("value");

@@ -163,6 +163,33 @@ Le réglage de lecture de 90 à 200 % est conservé dans le profil. Le journal
 redimensionnable se trouve entre les commandes d'activité et Précédent/Suivant.
 Le pourcentage combine les deux inventaires lorsqu'un total fiable est connu ;
 les transferts et phases sans total utilisent un indicateur indéterminé.
+La lecture Forgejo est revérifiée après validation des origines ; l'accès au
+dépôt Patch n'est pas exigé pour comparer les sources ou fabriquer un paquet
+local. Les fonctions de publication réelles restent non raccordées.
+Lorsqu'un accès Patch est déjà mémorisé ou disponible dans la session, il est
+également revérifié en lecture sans afficher de demande de secret. Son absence
+ou son échec laisse la préparation des sources disponible ; il devra être
+renseigné au moment d'une publication effective.
+
+La récupération LFS annonce ses phases et lit les compteurs du client Git LFS
+(fichier courant et octets de ce fichier). Le pourcentage de vérification
+couvre ensuite l'ensemble baseline + patch, sans prétendre mesurer un total
+de téléchargement inconnu. Le premier passage peut récupérer beaucoup de
+contenus ; le cache privé est réutilisé ensuite. Le journal rappelle une
+attente toutes les 15 secondes ; il ne s'agit pas d'une preuve de progression.
+Les connexions et transferts sans activité ont des délais de réseau et chaque
+commande Git réseau est limitée à 30 minutes.
+
+**Annuler le traitement** interrompt les lectures réseau et la vérification des
+sources, tue uniquement les processus Git enfants concernés et invalide une
+vérification incomplète. Les contenus déjà téléchargés restent en cache. Cette
+commande ne propose pas d'interrompre une fabrication de paquet en cours.
+Elle est aussi accessible dans le dialogue de connexion pendant une attente.
+
+**Paquets locaux** liste les résultats figés de l'action Préparer le paquet,
+indépendamment du brouillon qui conserve les choix modifiables. La présence
+d'un paquet dans ce catalogue ne constitue pas un reçu de publication. Les
+anciens paquets sont conservés sans déplacement ni suppression automatique.
 
 ## Limites de cette tranche
 

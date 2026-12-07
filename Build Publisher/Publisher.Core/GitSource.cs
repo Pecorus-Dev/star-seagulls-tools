@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace StarSeagulls.Publisher;
 
 // Reads committed objects only, never the active game's working files. No checkout, fetch or smudge side effects.
-public sealed partial class GitSource(string repository, GitHttpAccess? httpAccess = null) : IContentSource
+public sealed partial class GitSource(string repository, GitHttpAccess? httpAccess = null, CancellationToken cancellationToken = default) : IContentSource
 {
     public string Repository => Path.GetFullPath(repository);
     public IReadOnlyList<string> ProtectedDirectories => [Repository];
@@ -14,22 +14,28 @@ public sealed partial class GitSource(string repository, GitHttpAccess? httpAcce
     private string? commonDirectory;
     [GeneratedRegex("^[0-9a-f]{40,64}$")] private static partial Regex ObjectPattern();
     private Process Start(params string[] args)
+        => StartWithProgress(null, args);
+    private Process StartWithProgress(string? progressFile, params string[] args)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!Directory.Exists(repository)) throw new PublisherException("Le dossier du clone est introuvable. Sélectionnez le clone local du jeu dans l'étape Sources.");
         var info = new ProcessStartInfo(ExternalTools.ResolveGit()) { WorkingDirectory = repository, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         ExternalTools.ConfigureGitProcess(info, info.FileName);
         GitEnvironment.PreserveArguments(info);
         httpAccess?.Configure(info);
+        if (progressFile != null) { info.Environment["GIT_LFS_PROGRESS"] = progressFile; info.Environment["GIT_LFS_FORCE_PROGRESS"] = "1"; }
         foreach (var arg in args) info.ArgumentList.Add(arg);
         try { return Process.Start(info) ?? throw new PublisherException("Git indisponible."); }
         catch (System.ComponentModel.Win32Exception) { throw new PublisherException("Git a été localisé mais ne peut pas démarrer. Vérifiez que son installation et le dossier du clone sont accessibles."); }
     }
     private byte[] Run(params string[] args)
     {
-        using var p = Start(args); var error = p.StandardError.ReadToEndAsync(); using var buffer = new MemoryStream(); p.StandardOutput.BaseStream.CopyTo(buffer); p.WaitForExit();
+        using var p = Start(args); using var cancel = Watch(p); p.StandardInput.Close(); var error = p.StandardError.ReadToEndAsync(); using var buffer = new MemoryStream(); p.StandardOutput.BaseStream.CopyTo(buffer); p.WaitForExit();
+        cancellationToken.ThrowIfCancellationRequested();
         if (p.ExitCode != 0) throw new PublisherException("Git : " + error.GetAwaiter().GetResult());
         return buffer.ToArray();
     }
+    private CancellationTokenRegistration Watch(Process process) => cancellationToken.Register(() => { try { process.Kill(true); } catch (InvalidOperationException) { } });
     public string Resolve(string reference)
     {
         if (string.IsNullOrWhiteSpace(reference) || reference.StartsWith('-')) throw new PublisherException("Référence Git invalide.");
@@ -67,9 +73,11 @@ public sealed partial class GitSource(string repository, GitHttpAccess? httpAcce
         var files = new List<SourceFile>();
         completed?.Invoke(0, records.Length);
         using var batch = Start("cat-file", "--batch");
+        using var cancel = Watch(batch);
         var batchError = batch.StandardError.ReadToEndAsync();
         foreach (var record in records)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var tab = record.IndexOf('\t'); var header = record[..tab].Split(' '); var path = SafePaths.Relative(record[(tab + 1)..]);
             if (header[0] is not ("100644" or "100755") || header[1] != "blob") throw new PublisherException($"Lien/sous-module interdit : {path}");
             progress?.Invoke(path);
@@ -92,7 +100,7 @@ public sealed partial class GitSource(string repository, GitHttpAccess? httpAcce
                     lfs = lines[1][11..];
                     if (lfs.Length != 64 || lfs.Any(c => !"0123456789abcdef".Contains(c))) throw new PublisherException("OID LFS invalide.");
                     var actual = LfsPath(lfs); SafePaths.RejectLinks(actual);
-                    if (!File.Exists(actual) || new FileInfo(actual).Length != size || Json.FileHash(actual) != lfs) throw new PublisherException($"Contenu LFS absent/altéré : {path}");
+                    if (!File.Exists(actual) || new FileInfo(actual).Length != size || FileHash(actual) != lfs) throw new PublisherException($"Contenu LFS absent/altéré : {path}");
                     hash = lfs;
                 }
                 else hash = Json.Hash(bytes);
@@ -100,7 +108,7 @@ public sealed partial class GitSource(string repository, GitHttpAccess? httpAcce
             else
             {
                 using var objectDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256); var buffer = new byte[1024 * 128]; long remaining = size;
-                while (remaining > 0) { var count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining)); if (count == 0) throw new EndOfStreamException("Objet Git tronqué."); objectDigest.AppendData(buffer, 0, count); remaining -= count; }
+                while (remaining > 0) { cancellationToken.ThrowIfCancellationRequested(); var count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining)); if (count == 0) throw new EndOfStreamException("Objet Git tronqué."); objectDigest.AppendData(buffer, 0, count); remaining -= count; }
                 hash = Convert.ToHexString(objectDigest.GetHashAndReset()).ToLowerInvariant();
             }
             if (input.ReadByte() != '\n') throw new PublisherException("Objet Git batch tronqué.");
@@ -108,12 +116,20 @@ public sealed partial class GitSource(string repository, GitHttpAccess? httpAcce
             completed?.Invoke(files.Count, records.Length);
         }
         batch.StandardInput.Close(); batch.WaitForExit();
+        cancellationToken.ThrowIfCancellationRequested();
         if (batch.ExitCode != 0) throw new PublisherException(batchError.GetAwaiter().GetResult());
         SafePaths.Unique(files.Select(f => f.Path));
         files = files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
         // Storage object IDs deliberately excluded: content identity is independent of LFS representation.
         var digest = Json.Hash(Json.Bytes(files.Select(f => new { f.Path, f.Size, f.Sha256 }).ToList()));
         return new(commit, digest, files);
+    }
+    private string FileHash(string path)
+    {
+        using var input = File.OpenRead(path); using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[128 * 1024]; int count;
+        while ((count = input.Read(buffer)) > 0) { cancellationToken.ThrowIfCancellationRequested(); digest.AppendData(buffer, 0, count); }
+        return Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
     }
     public void Export(SourceFile file, string destination)
     {

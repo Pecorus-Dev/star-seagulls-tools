@@ -14,6 +14,8 @@ internal static class WebGitChecks
     {
         int checks = 0, authenticated = 0, rejected = 0;
         var denyLfs = false;
+        var stall = false;
+        var requestEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Check(bool ok, string name) { if (!ok) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS web Git: " + name); }
         var repo = Path.Combine(root, "http-source"); Directory.CreateDirectory(repo);
         string Git(params string[] args)
@@ -42,6 +44,7 @@ internal static class WebGitChecks
         {
             if (context.Request.Headers.Authorization != expected) { Interlocked.Increment(ref rejected); context.Response.StatusCode = 401; return; }
             Interlocked.Increment(ref authenticated);
+            if (stall) { requestEntered.TrySetResult(); await Task.Delay(Timeout.Infinite, context.RequestAborted); return; }
             if (path == "info/lfs/objects/batch")
             {
                 if (denyLfs) { context.Response.StatusCode = 403; return; }
@@ -51,7 +54,13 @@ internal static class WebGitChecks
                 await context.Response.WriteAsJsonAsync(new { transfer = "basic", objects = requested.Select(oid => new { oid, size = objects[oid].Length, actions = new { download = new { href = address + "/fixture/game.git/lfs-data/" + oid } } }) });
                 return;
             }
-            if (path.StartsWith("lfs-data/")) { await context.Response.Body.WriteAsync(objects[path[9..]]); return; }
+            if (path.StartsWith("lfs-data/"))
+            {
+                var bytes = objects[path[9..]]; var half = bytes.Length / 2;
+                await context.Response.Body.WriteAsync(bytes.AsMemory(0, half)); await context.Response.Body.FlushAsync();
+                await Task.Delay(900, context.RequestAborted);
+                await context.Response.Body.WriteAsync(bytes.AsMemory(half)); return;
+            }
             var file = SafePaths.Under(Path.Combine(repo, ".git"), path);
             if (!File.Exists(file)) { context.Response.StatusCode = 404; return; }
             context.Response.ContentType = "application/octet-stream";
@@ -71,7 +80,19 @@ internal static class WebGitChecks
         var source = new GitSource(cache, access);
         var refreshed = await source.Refresh(expectedOrigin: access.Origin);
         Check(refreshed.Candidates.Any(c => c.Commit == baseline) && refreshed.Candidates.Any(c => c.Commit == candidate), "authenticated Git fetch and advertised tags match");
-        await source.FetchLfsCommits([baseline, candidate], expectedOrigin: access.Origin);
+        stall = true;
+        using (var cancellation = new CancellationTokenSource())
+        {
+            var waiting = source.Refresh(cancellation.Token, access.Origin);
+            await requestEntered.Task.WaitAsync(TimeSpan.FromSeconds(10)); cancellation.Cancel();
+            try { await waiting.WaitAsync(TimeSpan.FromSeconds(5)); throw new Exception("FAIL stalled Git accepted"); }
+            catch (OperationCanceledException) { Check(true, "cancellation stops a silent HTTP Git request and its child process"); }
+        }
+        stall = false;
+        var transferMessages = new List<string>();
+        await source.FetchLfsCommits([baseline, candidate], expectedOrigin: access.Origin, progress: transferMessages.Add);
+        Check(transferMessages.First().Contains("cache") && transferMessages.Last().Contains("terminé"), "LFS acquisition reports its phases without exposing raw diagnostics");
+        Check(transferMessages.Any(m => m.Contains("octets")), "real Git LFS progress file yields visible transfer counters");
         var original = source.Inspect(baseline); var changed = source.Inspect(candidate);
         Check(original.Files.Single().Sha256 == Json.Hash(contents[0]) && changed.Files.Single().Sha256 == Json.Hash(contents[1]), "both LFS contents downloaded and verified through HTTP");
         Check(authenticated > 3 && rejected == 0, "all Git and LFS requests carry scoped Web authentication");
