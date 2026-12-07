@@ -30,6 +30,7 @@ let state,
 let notesDirty = false;
 let lastStep = -1;
 let pollTask;
+let versionAvailable = null;
 $("reading-scale").addEventListener("change", async () => {
   const scale = Number($("reading-scale").value);
   if (state.viewingRetained || (await stash()))
@@ -899,9 +900,19 @@ function updateSelection(editable) {
     " protégés";
 }
 function version(section) {
+  versionAvailable = null;
+  $("next").disabled = true;
   const d = state.draft;
   const c = card(section, "Identité du paquet");
-  field(c, "Version du patch", "version", d.version);
+  const versionField = field(c, "Version du patch", "version", d.version);
+  const availability = node(
+    "p",
+    "Vérification de la disponibilité de cette version…",
+    { role: "status", className: "muted" },
+  );
+  c.append(availability);
+  versionField.setAttribute("aria-describedby", "version-availability");
+  availability.id = "version-availability";
   const notes = field(
     c,
     "Notes de cette version",
@@ -946,7 +957,12 @@ function version(section) {
   details.append(
     node("summary", "Dossier de sortie et compatibilité launcher"),
   );
-  field(details, "Dossier privé des paquets", "output", d.output);
+  const outputField = field(
+    details,
+    "Dossier privé des paquets",
+    "output",
+    d.output,
+  );
   field(
     details,
     "Build minimal du launcher",
@@ -955,6 +971,40 @@ function version(section) {
     "number",
   );
   section.append(details);
+  let availabilityQuery = 0,
+    availabilityTimer;
+  async function checkAvailability() {
+    const query = ++availabilityQuery;
+    try {
+      const result = await request("version-check", {
+        version: versionField.value,
+        output: outputField.value,
+      });
+      if (query !== availabilityQuery || !versionField.isConnected) return;
+      availability.textContent = result.message;
+      availability.className = result.available ? "muted" : "blocker";
+      versionAvailable = result.available;
+      $("next").disabled = !versionAvailable;
+    } catch (e) {
+      if (query !== availabilityQuery || !versionField.isConnected) return;
+      availability.textContent = "Disponibilité non vérifiée : " + e.message;
+      availability.className = "blocker";
+      versionAvailable = false;
+      $("next").disabled = true;
+    }
+  }
+  for (const input of [versionField, outputField])
+    input.addEventListener("input", () => {
+      availabilityQuery++;
+      versionAvailable = null;
+      $("next").disabled = true;
+      clearTimeout(availabilityTimer);
+      availability.textContent =
+        "Vérification de la disponibilité de cette version…";
+      availability.className = "muted";
+      availabilityTimer = setTimeout(checkAvailability, 250);
+    });
+  checkAvailability();
 }
 function report(section) {
   const r = state.report;
@@ -1121,7 +1171,7 @@ function paintActivity() {
       }
     }
   }
-  $("progress").hidden = !state.busy;
+  $("progress").hidden = !state.busy || state.percentage === null;
   $("cancel-operation").hidden = !state.busy;
   $("cancel-operation").disabled = !state.canCancel;
   $("cancel-access").hidden = !state.busy;
@@ -1210,7 +1260,9 @@ async function refreshState() {
     $("quit").disabled = state.busy;
     if (!state.busy && !state.home) {
       $("back").disabled = state.draft.step === 0;
-      $("next").disabled = state.draft.step >= 4;
+      $("next").disabled =
+        state.draft.step >= 4 ||
+        (state.draft.step === 3 && versionAvailable !== true);
     }
   } catch (e) {
     showError(e.message + " Retrouvez le programme via son icône Windows.");

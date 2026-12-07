@@ -23,12 +23,29 @@ var profile = Path.Combine(root, "profile");
 using var workspace = new Workspace(profile);
 var quit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 await using var host = await LoopbackHost.Start(workspace, () => quit.SetResult());
-if (args.Length == 2 && args[0] is "--preview-file" or "--preview-stall-file")
+if (args.Length == 2 && args[0] is "--preview-file" or "--preview-stall-file" or "--preview-version-file")
 {
     if (args[0] == "--preview-stall-file")
     {
         var fixture = new ConnectionFixture { Stall = true };
         workspace.CreateClient = (c, a) => new ForgejoClient(c, a, fixture.Handler());
+    }
+    if (args[0] == "--preview-version-file")
+    {
+        async Task PreviewCommand(string action, object data)
+        {
+            workspace.Start(new(action, JsonSerializer.SerializeToElement(data)));
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (workspace.State().GetProperty("busy").GetBoolean() && DateTime.UtcNow < deadline) await Task.Delay(20);
+            if (workspace.State().GetProperty("busy").GetBoolean() || workspace.State().GetProperty("error").GetString() != "") throw new Exception("Preview setup failed");
+        }
+        await PreviewCommand("new", new { });
+        await PreviewCommand("origins", new { baselineMode = "local", candidateMode = "local" });
+        await PreviewCommand("inspect", new { baselineLocal = original, candidateLocal = modified, approveLocal = true });
+        await PreviewCommand("decision", new { paths = new[] { "data/strings.pak", "data/new.xml", "cloud/data/special_values.xml" }, usage = "shared" });
+        await PreviewCommand("content", new { });
+        await PreviewCommand("stash", new { version = "fixture.1", output, first = true, minLauncher = 1, notes = "Synthetic preview" });
+        Directory.CreateDirectory(Path.Combine(output, "fixture.1"));
     }
     File.WriteAllBytes(args[1], Json.Bytes(new { url = host.LaunchUrl, original, modified, output, profile }));
     await quit.Task;
@@ -41,6 +58,7 @@ var page = await http.GetAsync("/");
 Check(page.IsSuccessStatusCode && (await page.Content.ReadAsStringAsync()).Contains("Quitter Publisher"), "embedded interface served");
 Check(page.Headers.Contains("Content-Security-Policy") && page.Headers.CacheControl?.NoStore == true, "CSP and no-store");
 Check((await http.GetAsync("/api/state")).StatusCode == HttpStatusCode.Unauthorized, "unauthenticated state rejected");
+Check((await http.PostAsync("/api/version-check", new StringContent("{}", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Unauthorized, "version availability requires the local session token");
 Check((await http.PostAsync("/api/cancel", new StringContent("{}", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Unauthorized, "cancellation endpoint requires the local session token");
 http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.Token);
 Check((await http.PostAsync("/api/cancel", new StringContent("{}", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Conflict, "idle cancellation does not start or alter an operation");
@@ -94,6 +112,16 @@ secondTab.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("B
 Check((await secondTab.GetStringAsync("/api/state")).Contains("0.1.0-local.1"), "page reconnect retains package context");
 await Command("prepare", new { }, false);
 Check(PackageVerifier.Verify(packageRoot).Version == manifest.Version, "immutable package preserved on duplicate attempt");
+var checkResponse = await http.PostAsync("/api/version-check", new StringContent(JsonSerializer.Serialize(new { version = manifest.Version, output }), Encoding.UTF8, "application/json"));
+var availability = JsonDocument.Parse(await checkResponse.Content.ReadAsStringAsync()).RootElement;
+Check(!availability.GetProperty("available").GetBoolean() && availability.GetProperty("message").GetString()!.Contains("déjà préparée"), "version conflict visible through read-only check before expensive preparation");
+await Command("go", new { step = 3 });
+var earlyConflict = await Command("version", new { version = manifest.Version, notes = "Should not replace", output, first = true, minLauncher = 1 }, false);
+Check(earlyConflict.GetProperty("draft").GetProperty("step").GetInt32() == 3 && earlyConflict.GetProperty("error").GetString()!.Contains("déjà préparée"), "duplicate version blocked at version step without advancing or replacing notes");
+await Command("go", new { step = 5 });
+var unusedOutput = Path.Combine(root, "availability-only");
+PackagePlanning.RequireAvailableVersion(unusedOutput, "available.1");
+Check(!Directory.Exists(unusedOutput), "availability preflight never creates a package or output folder");
 // Reopening the browser does not release the process or profile lock.
 Check(workspace.TryClose(), "close request can acquire idle workspace"); workspace.Reopen();
 try { using var other = new Workspace(profile); throw new Exception("FAIL duplicate profile allowed"); }

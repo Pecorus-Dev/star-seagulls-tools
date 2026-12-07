@@ -162,7 +162,20 @@ contexte du paquet associé au brouillon, sans substituer le paquet consulté.
 Le réglage de lecture de 90 à 200 % est conservé dans le profil. Le journal
 redimensionnable se trouve entre les commandes d'activité et Précédent/Suivant.
 Le pourcentage combine les deux inventaires lorsqu'un total fiable est connu ;
-les transferts et phases sans total utilisent un indicateur indéterminé.
+les phases sans total restent identifiées par leur libellé et leurs journaux.
+Les phases sans total fiable n'affichent
+plus de barre animée : leur libellé, leur durée et leurs journaux restent
+visibles. La vérification du paquet compte les fichiers de la baseline et du
+patch ensemble. La préparation suit les recontrôles des sources, les exports,
+le contrôle final et la finalisation ; le pourcentage mesure ces unités de
+travail, pas une estimation du temps restant.
+
+À l'étape Version et notes, la disponibilité est vérifiée à la saisie de la
+version ou du dossier de sortie. Une version déjà présente dans ce dossier
+est signalée immédiatement, puis refusée avant de quitter cette étape et
+avant de relancer une analyse. Le contrôle final d'immuabilité est conservé.
+Le contrôle de disponibilité ne crée aucun dossier ni paquet ; il ne remplace
+pas le futur contrôle des versions publiées dans Forgejo.
 La lecture Forgejo est revérifiée après validation des origines ; l'accès au
 dépôt Patch n'est pas exigé pour comparer les sources ou fabriquer un paquet
 local. Les fonctions de publication réelles restent non raccordées.

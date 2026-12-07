@@ -113,7 +113,12 @@ internal static class WebGitChecks
         var notes = Path.Combine(root, "http-notes.md"); File.WriteAllText(notes, "Synthetic Web patch");
         var request = new BuildRequest(cache, baseline, candidate, "", rules, null, "web-test", 1, 1, notes, Path.Combine(root, "http-packages"));
         var engine = new Builder(); var analysis = engine.AnalyzeReference(request, source, source);
-        var package = engine.Prepare(analysis, request.OutputRoot);
+        var percentages = new List<int>();
+        var package = engine.Prepare(analysis, request.OutputRoot, (_, percent) => percentages.Add(percent));
+        Check(percentages.First() == 0 && percentages.Last() == 100 && percentages.Zip(percentages.Skip(1)).All(p => p.First <= p.Second) && percentages.All(p => p is >= 0 and <= 100), "preparation progress is bounded, monotonic and includes source rechecks and export");
+        var duplicateProgress = false;
+        try { engine.Prepare(analysis, request.OutputRoot, (_, _) => duplicateProgress = true); throw new Exception("FAIL duplicate prepared"); }
+        catch (PublisherException) { Check(!duplicateProgress, "duplicate rejected before expensive preparation progress begins"); }
         Check(PackageVerifier.Verify(package.Directory).ForgejoRepository == access.Origin, "prepared manifest preserves Web repository provenance");
         Check(File.ReadAllBytes(Path.Combine(package.Directory, "payload/data/lfs.bin")).SequenceEqual(contents[1]), "package contains real modified LFS bytes");
         await server.StopAsync();

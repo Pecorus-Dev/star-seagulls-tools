@@ -4,6 +4,7 @@ using StarSeagulls.Publisher.Windows;
 namespace StarSeagulls.Publisher.Web;
 
 public sealed record Command(string Action, JsonElement Data);
+public sealed record VersionCheck(string Version, string Output);
 public sealed record WebDraft(string Schema, int Step, string BaselineMode, string CandidateMode, string BaselineLocal,
     string CandidateLocal, string BaselineRef, long ReleaseId, string Version, string Notes, string Output,
     string Previous, bool First, long MinLauncher, List<ContentRule> Rules, string? Package, string? PackageHash,
@@ -123,6 +124,12 @@ public sealed class Workspace : IDisposable
             logs = logs.TakeLast(200).ToArray()
         }, Json.Options);
         }
+    }
+    public static object CheckVersion(VersionCheck request)
+    {
+        try { PackagePlanning.RequireAvailableVersion(request.Output, request.Version); return new { available = true, message = "Version disponible dans ce dossier de sortie." }; }
+        catch (Exception ex) when (ex is PublisherException or IOException or ArgumentException or UnauthorizedAccessException)
+        { return new { available = false, message = ex is PublisherException ? ex.Message : "Dossier de sortie inaccessible ou invalide." }; }
     }
     public void Start(Command command)
     {
@@ -328,6 +335,7 @@ public sealed class Workspace : IDisposable
             case "version":
                 if (available < 3) throw new PublisherException("Validez d'abord le contenu du patch.");
                 var version = Text(data, "version"); SafePaths.Version(version);
+                PackagePlanning.RequireAvailableVersion(Text(data, "output"), version);
                 var min = Number(data, "minLauncher", 1); if (min < 1 || min > Builder.MaxCounter) throw new PublisherException("Build minimal du launcher invalide.");
                 lock (gate)
                 {
@@ -338,6 +346,7 @@ public sealed class Workspace : IDisposable
                 break;
             case "analyze":
                 if (available < 4 || baselineSource == null || candidateSource == null || baseline == null || candidate == null) throw new PublisherException("Complétez les étapes précédentes.");
+                PackagePlanning.RequireAvailableVersion(draft.Output, draft.Version);
                 await VerifyRelease();
                 var previous = Previous();
                 var rulesFile = Path.Combine(profile, "content-rules.json"); var notesFile = Path.Combine(profile, "release-notes.md");
@@ -345,8 +354,10 @@ public sealed class Workspace : IDisposable
                 var build = previous == null ? 1 : checked(PackageVerifier.ReadManifest(previous).Build + 1);
                 var request = new BuildRequest(candidateSource.Repository, baseline.Commit, candidate.Commit, "", rulesFile, previous, draft.Version, build, draft.MinLauncher, notesFile, draft.Output);
                 lock (gate) { analysis = null; package = null; }
-                Progress("Contrôle des sources figées et de l'historique");
-                var result = builder.AnalyzeReference(request, baselineSource, candidateSource, p => Progress("Contrôle : " + p));
+                Progress("Contrôle des sources figées et de l'historique", 0);
+                var inspectedFiles = 0; var totalFiles = baseline.Files.Count + candidate.Files.Count;
+                var result = builder.AnalyzeReference(request, baselineSource, candidateSource, p => { var completed = inspectedFiles++; Progress("Contrôle : " + p, totalFiles == 0 ? 0 : Math.Min(99, (int)((long)completed * 100 / totalFiles))); });
+                Progress("Rapport de vérification établi", 100);
                 lock (gate) analysis = result;
                 if (result.Report.Blockers.Count > 0) throw new PublisherException(string.Join("\n", result.Report.Blockers));
                 Log($"Vérification réussie : {result.Manifest.Files.Count} fichiers, {result.Report.DownloadBytes} octets");
@@ -355,8 +366,8 @@ public sealed class Workspace : IDisposable
                 var verified = analysis ?? throw new PublisherException("Vérifiez d'abord le paquet.");
                 if (verified.Report.Blockers.Count > 0) throw new PublisherException("Le rapport contient des blocages.");
                 await VerifyRelease();
-                Progress("Recontrôle et export des contenus figés");
-                var prepared = builder.Prepare(verified, draft.Output);
+                Progress("Recontrôle et export des contenus figés", 0);
+                var prepared = builder.Prepare(verified, draft.Output, (label, percent) => Progress(label, percent));
                 lock (gate) { package = prepared; draft = draft with { Package = prepared.Directory, PackageHash = prepared.ManifestSha256, Step = 5 }; available = 5; }
                 Log("Paquet conservé localement : " + prepared.Manifest.Version);
                 break;

@@ -10,6 +10,14 @@ public sealed record HistoryCandidate(string ManifestPath, string ManifestSha256
 public sealed record LocalHistory(List<HistoryCandidate> Tips, int Incompatible, List<string> Issues);
 public static class PackagePlanning
 {
+    public static void RequireAvailableVersion(string outputRoot, string version)
+    {
+        SafePaths.Version(version);
+        if (string.IsNullOrWhiteSpace(outputRoot)) throw new PublisherException("Choisissez le dossier privé des paquets.");
+        var root = Path.GetFullPath(outputRoot); SafePaths.RejectLinks(root);
+        var destination = SafePaths.Under(root, version);
+        if (Directory.Exists(destination) || File.Exists(destination)) throw new PublisherException("Version déjà préparée : choisissez une nouvelle version ou consultez le paquet existant dans Paquets locaux.");
+    }
     public static string VersionFromTag(string tag)
     {
         var value = tag.Trim(); if (value.Length > 1 && (value[0] is 'v' or 'V') && char.IsDigit(value[1])) value = value[1..];

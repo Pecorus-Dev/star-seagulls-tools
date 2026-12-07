@@ -132,13 +132,25 @@ public sealed class Builder
         var report = new BuildReport(baseline.Commit, candidate.Commit, request.Version, files.Sum(f => f.Size), differences, blockers);
         return new(source, baseline, candidate, qualification, manifest, report, notes, baselineSource);
     }
-    public PreparedPackage Prepare(Analysis analysis, string outputRoot)
+    public PreparedPackage Prepare(Analysis analysis, string outputRoot, Action<string, int>? progress = null)
     {
         if (analysis.Report.Blockers.Count > 0) throw new PublisherException(string.Join(Environment.NewLine, analysis.Report.Blockers));
-        if (analysis.Manifest.Sources != null || analysis.Manifest.Experiment != null)
+        PackagePlanning.RequireAvailableVersion(outputRoot, analysis.Manifest.Version);
+        var revalidate = analysis.Manifest.Sources != null || analysis.Manifest.Experiment != null;
+        var total = (revalidate ? analysis.Baseline.Files.Count + analysis.Candidate.Files.Count : 0) + analysis.Manifest.Files.Count + 2;
+        var done = 0;
+        void Report(string label) => progress?.Invoke(label, (int)((long)done * 100 / total));
+        void Inspect(IContentSource source, Snapshot snapshot, string label)
+        {
+            var seen = 0;
+            source.Inspect(snapshot.Commit, path => { progress?.Invoke(label + " : " + path, (int)((long)(done + seen) * 100 / total)); seen++; });
+            done += snapshot.Files.Count;
+        }
+        Report("Recontrôle des sources figées");
+        if (revalidate)
         {
             // Revalidate complete frozen inputs, including unchanged files absent from the payload.
-            analysis.BaselineSource.Inspect(analysis.Baseline.Commit); analysis.Source.Inspect(analysis.Candidate.Commit);
+            Inspect(analysis.BaselineSource, analysis.Baseline, "Baseline"); Inspect(analysis.Source, analysis.Candidate, "Patch");
         }
         var output = Path.GetFullPath(outputRoot);
         foreach (var protectedRoot in analysis.Source.ProtectedDirectories.Concat(analysis.BaselineSource.ProtectedDirectories).Concat(new[] { @"W:\StarGameDev\ReadOnly_StarConflict", @"W:\Codex_StarSeagulls_Game_Writable", @"W:\Codex_StarSeagulls_Game_Worktrees" }))
@@ -152,14 +164,21 @@ public sealed class Builder
         var staging = SafePaths.Under(outputRoot, ".pending-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(staging);
         // An interrupted attempt remains private and unannounced, for inspection; never erase other work.
         foreach (var file in analysis.Manifest.Files)
+        {
+            Report("Export : " + file.Path);
             analysis.Source.Export(analysis.Candidate.Files.Single(f => f.Path == file.Path), SafePaths.Under(staging, file.Download));
+            done++;
+        }
         File.WriteAllBytes(SafePaths.Under(staging, "release-notes.fr.md"), analysis.Notes);
         File.WriteAllBytes(SafePaths.Under(staging, "manifest.json"), Json.Bytes(analysis.Manifest));
         // Report is private (contains excluded paths), deliberately outside the upload file set.
         File.WriteAllBytes(SafePaths.Under(staging, "private-report.json"), Json.Bytes(analysis.Report));
-        PackageVerifier.Verify(staging);
+        Report("Contrôle du paquet exporté"); PackageVerifier.Verify(staging); done++;
+        Report("Finalisation du paquet local");
         Directory.Move(staging, destination);
-        return new(destination, Json.FileHash(Path.Combine(destination, "manifest.json")), analysis.Manifest, analysis.Report);
+        var manifestHash = Json.FileHash(Path.Combine(destination, "manifest.json"));
+        done++; Report("Paquet préparé");
+        return new(destination, manifestHash, analysis.Manifest, analysis.Report);
     }
 }
 
