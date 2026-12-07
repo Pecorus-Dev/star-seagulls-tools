@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace StarSeagulls.Publisher;
 
 // Reads committed objects only, never the active game's working files. No checkout, fetch or smudge side effects.
-public sealed partial class GitSource(string repository) : IContentSource
+public sealed partial class GitSource(string repository, GitHttpAccess? httpAccess = null) : IContentSource
 {
     public string Repository => Path.GetFullPath(repository);
     public IReadOnlyList<string> ProtectedDirectories => [Repository];
@@ -19,6 +19,7 @@ public sealed partial class GitSource(string repository) : IContentSource
         var info = new ProcessStartInfo(ExternalTools.ResolveGit()) { WorkingDirectory = repository, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         ExternalTools.ConfigureGitProcess(info, info.FileName);
         GitEnvironment.PreserveArguments(info);
+        httpAccess?.Configure(info);
         foreach (var arg in args) info.ArgumentList.Add(arg);
         try { return Process.Start(info) ?? throw new PublisherException("Git indisponible."); }
         catch (System.ComponentModel.Win32Exception) { throw new PublisherException("Git a été localisé mais ne peut pas démarrer. Vérifiez que son installation et le dossier du clone sont accessibles."); }

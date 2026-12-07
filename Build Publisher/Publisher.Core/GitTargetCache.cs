@@ -4,6 +4,23 @@ namespace StarSeagulls.Publisher;
 
 public sealed partial class GitSource
 {
+    public static string HttpTargetCache(string root, GitHttpAccess access)
+    {
+        SafePaths.RejectLinks(root); Directory.CreateDirectory(root);
+        var destination = Path.Combine(root, Json.Hash(Encoding.UTF8.GetBytes(access.Origin)));
+        SafePaths.RejectLinks(destination);
+        var marker = Path.Combine(destination, "publisher-cache.json");
+        if (Directory.Exists(destination) && !File.Exists(marker) && Directory.EnumerateFileSystemEntries(destination).Any()) throw new PublisherException("Le dossier de cache Web est déjà occupé.");
+        Directory.CreateDirectory(destination);
+        if (File.Exists(marker) && Json.Read<string>(marker) != access.Origin) throw new PublisherException("Le cache appartient à un autre dépôt.");
+        File.WriteAllBytes(marker, Json.Bytes(access.Origin));
+        var source = new GitSource(destination);
+        if (!File.Exists(Path.Combine(destination, "config"))) source.Run("init", "--bare");
+        var remotes = Encoding.UTF8.GetString(source.Run("remote")).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (!remotes.Contains("origin")) source.Run("remote", "add", "origin", access.Origin);
+        if (source.Origin != access.Origin) throw new PublisherException("L'origine du cache Web a changé.");
+        return destination;
+    }
     // Migration reads the former default clone's origin too, even if the user never saved settings.
     // This is transport discovery only: no refs, files, remote or configuration are written there.
     public static string? KnownOrigin(string settingsFile, string defaultRepository)

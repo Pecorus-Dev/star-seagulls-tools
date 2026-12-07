@@ -184,9 +184,9 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     var replies = new ConnectionFixture();
     authentication.CreateClient = (c, a) => new ForgejoClient(c, a, replies.Handler());
     authentication.VerifyTools = () => throw new PublisherException("Git fixture unavailable");
-    async Task<JsonElement> SignIn()
+    async Task<JsonElement> SignIn(bool token = false)
     {
-        authentication.Start(new("connect", JsonSerializer.SerializeToElement(new { server = "http://fixture.invalid", user = "fixture", secret = "synthetic-password", remember = false })));
+        authentication.Start(new("connect", JsonSerializer.SerializeToElement(new { server = "http://fixture.invalid", user = "fixture", secret = "synthetic-password", remember = false, token })));
         var deadline = DateTime.UtcNow.AddSeconds(5); JsonElement result;
         do { await Task.Delay(20); result = authentication.State(); } while (result.GetProperty("busy").GetBoolean() && DateTime.UtcNow < deadline);
         return result;
@@ -196,11 +196,14 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     Check(connected.GetProperty("connected").GetBoolean() && connected.GetProperty("repositories").GetArrayLength() == 1, "repositories come from successful API authentication");
     Check(connected.GetProperty("error").GetString() == "" && connected.GetProperty("referenceError").GetString()!.Contains("Git fixture"), "Git failure does not invalidate HTTP sign-in or request another password");
     Check(!connected.GetProperty("targetValidated").GetBoolean() && connected.GetProperty("baselines").GetArrayLength() == 0, "unverified references stay unavailable after Git failure");
+    var tokenConnected = await SignIn(true);
+    Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1, "token login resolves account identity without SSH");
     replies.Reject = true;
     var rejected = await SignIn();
     Check(!rejected.GetProperty("connected").GetBoolean() && rejected.GetProperty("repositories").GetArrayLength() == 0, "failed reconnect clears previous account repository list");
     Check(!rejected.GetProperty("error").GetString()!.Contains("synthetic-password"), "authentication failure never exposes submitted password");
 }
+checks += await WebGitChecks.Run(root);
 Console.WriteLine($"ALL: {checks} checks passed.");
 
 internal sealed class ConnectionFixture
@@ -213,7 +216,7 @@ internal sealed class ConnectionFixture
         {
             if (fixture.Reject) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             var first = request.RequestUri!.Query.Contains("page=1&", StringComparison.Ordinal);
-            var json = first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";
+            var json = request.RequestUri.AbsolutePath == "/api/v1/user" ? "{\"login\":\"fixture\"}" : first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
         }
     }

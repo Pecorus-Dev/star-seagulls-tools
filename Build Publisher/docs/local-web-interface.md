@@ -46,11 +46,12 @@ de licence compris) dans `tools/git` du paquet privé. `publisher-tools.json`
 référence ce Git relativement à son propre dossier : une mise à jour de Codex
 ou un déplacement du paquet ne périme plus un chemin de runtime versionné.
 Conserver le dossier de livraison complet, pas seulement l'exécutable.
-SSH reste fourni par le client OpenSSH Windows local. Le script ne change pas
-le PATH partagé. Aucun serveur Web public n'est requis.
+Le parcours Web n'exige plus OpenSSH : API, Git et LFS utilisent l'adresse Web
+et le compte ou jeton configurés. Le script ne change pas le PATH partagé.
+Aucun serveur Web public n'est requis.
 
-L'authentification HTTP du compte Forgejo est distincte du chargement Git/SSH
-des références. Les prérequis Git/SSH sont contrôlés avant la création du cache ;
+L'authentification HTTP du compte Forgejo est distincte du chargement Git
+des références. Le prérequis Git est contrôlé avant la création du cache ;
 une erreur d'outil local ne doit pas être interprétée comme un refus du mot de passe.
 
 Profil par défaut : `%LOCALAPPDATA%/StarSeagullsPublisher/web`. Un profil isolé
@@ -63,18 +64,28 @@ Les origines Forgejo/local peuvent être choisies séparément pour l'original
 et le candidat. Une connexion mémorisée est réutilisée lors de Suivant ; le
 dialogue s'ouvre si les informations manquent ou si cette tentative échoue.
 Le dépôt doit être validé avant de sélectionner ses baselines et publications.
-Les références sont récupérées dans un **cache Git propre au profil** ; aucun
-checkout ou pull du jeu actif n'est exécuté. Une route SSH déjà configurée dans
-l'ancienne interface peut être lue pour tenir compte d'un port NAT différent
-du port annoncé par Forgejo. Sans fichier de paramètres ancien, l'origine du
-clone par défaut est lue également ; ce clone n'est pas modifié. La migration
-conserve ainsi la route SSH fonctionnelle, même si les paramètres n'avaient
-jamais été enregistrés manuellement.
+Les références sont récupérées dans un **cache Git Web propre au profil**
+(`repository-caches-web`) ; aucun checkout ou pull du jeu actif n'est exécuté.
+L'URL Git est construite depuis le serveur et le dépôt validés par l'API.
+L'adresse SSH annoncée et les anciennes routes locales ne sont plus utilisées.
+Les anciens caches SSH restent intacts. Les nouveaux manifestes enregistrent
+l'origine Web sans identifiant ; un ancien historique portant une origine SSH
+reste refusé si son identité diffère, sans réécriture silencieuse du manifeste.
+
+L'identification Git/LFS est transmise par un en-tête Basic limité à l'URL du
+dépôt, avec le mot de passe ou le jeton comme secret. Le jeton utilise le nom
+de compte obtenu par l'API `/user` (autoriser la lecture de l'identité et des
+dépôts). Les secrets restent dans l'environnement des processus enfants,
+jamais dans leurs arguments, l'URL ou les fichiers Git. Les assistants de
+credentials et les traces sont désactivés pour ces commandes, ainsi que les
+redirections HTTP et les protocoles non Web. Le point d'accès LFS est fixé au
+dépôt choisi. La vérification TLS reste active. L'adresse locale actuellement
+en HTTP reste HTTP ; cette évolution n'installe pas de terminaison HTTPS.
 
 Les listes de dépôts sont vides tant que la lecture API authentifiée n'a pas
 réussi. Une nouvelle tentative de connexion efface les anciennes listes ; un
 échec ne laisse pas les dépôts du compte précédent sélectionnables. Une erreur
-Git/SSH après une connexion HTTP réussie est présentée comme une erreur de
+Git après une connexion HTTP réussie est présentée comme une erreur de
 chargement des références et ne redemande pas le mot de passe du compte.
 
 Les tags et commits sont figés, leur cohérence API/Git contrôlée, et les

@@ -21,6 +21,7 @@ public sealed class Workspace : IDisposable
     private WebDraft draft;
     private ForgejoAuthorization? access;
     private string? authorizedServer;
+    private string accountLogin = "";
     private bool rememberAccess;
     private ForgejoConnection? connection;
     private List<ForgejoRepository> repositories = [];
@@ -41,7 +42,7 @@ public sealed class Workspace : IDisposable
     private string activity = "", detail = "", error = "";
     private string referenceError = "";
     internal Func<ForgejoConnection, ForgejoAuthorization, ForgejoClient> CreateClient { get; set; } = (c, a) => new(c, a);
-    internal Action VerifyTools { get; set; } = () => { _ = ExternalTools.ResolveGit(); _ = ExternalTools.ResolveSsh(); };
+    internal Action VerifyTools { get; set; } = () => { _ = ExternalTools.ResolveGit(); };
     private int? percentage;
     private DateTimeOffset? started, refreshedAt;
     private bool disposed;
@@ -327,6 +328,7 @@ public sealed class Workspace : IDisposable
         List<ForgejoRepository> list;
         try { list = await client.Repositories(); }
         catch { lock (gate) { access = null; targetValidated = false; refreshed = null; Invalidate(1); } throw; }
+        accountLogin = auth.IsPassword ? auth.User : await client.AccountLogin();
         if (Flag(data, "remember")) WindowsCredentials.Write(config.CredentialTarget, auth.ForWindows());
         lock (gate) { connection = config; access = auth; authorizedServer = config.Server; repositories = list; rememberAccess = Flag(data, "remember") || saved != null; }
         // Reopening never trusts a remembered target until API + Git have verified it again.
@@ -335,7 +337,7 @@ public sealed class Workspace : IDisposable
             try { await Refresh(); }
             catch (Exception ex) when (ex is PublisherException or IOException)
             {
-                // HTTP authentication has succeeded. Do not reopen the password prompt for a Git/SSH failure.
+                // HTTP authentication has succeeded. Do not reopen the password prompt for a Git failure.
                 lock (gate) referenceError = "Connexion Forgejo réussie. Le chargement du dépôt a échoué : " + ex.Message;
                 Log(referenceError);
             }
@@ -345,24 +347,15 @@ public sealed class Workspace : IDisposable
     {
         try
         {
-            // A successful HTTP sign-in does not prove that the local Git/SSH tools are available.
+            // A successful HTTP sign-in does not prove that local Git is available.
             // Check before creating a cache or issuing repository operations.
             VerifyTools();
             using var client = Client();
-            Progress("Lecture du dépôt cible"); var identity = await client.TestSelectedRepository();
+            Progress("Lecture du dépôt cible"); await client.VerifyWebRepository();
             Progress("Chargement des publications et des références Git");
-            // Read only a known route from the former settings; all fetched refs/objects go into our own cache.
-            // Forgejo behind NAT can advertise a different SSH port from the operator's reachable route.
-            string? knownOrigin = null;
-            var oldSettings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "preparation", "source-settings.json");
-            try
-            {
-                knownOrigin = GitSource.KnownOrigin(oldSettings, @"W:\Codex_StarSeagulls_Game_Writable");
-            }
-            catch (Exception ex) when (ex is IOException or PublisherException or JsonException or KeyNotFoundException or ArgumentException) { }
-            var routed = identity with { SshUrl = SshRepositoryIdentity.Transport(connection!, identity, knownOrigin) };
-            var cache = GitSource.TargetCache(Path.Combine(profile, "repository-caches"), "", connection!, routed);
-            var source = new GitSource(cache);
+            var web = new GitHttpAccess(connection!, access!, accountLogin);
+            var cache = GitSource.HttpTargetCache(Path.Combine(profile, "repository-caches-web"), web);
+            var source = new GitSource(cache, web);
             var releaseTask = client.Releases();
             var referenceTask = source.Refresh(expectedOrigin: source.Origin);
             await Task.WhenAll(releaseTask, referenceTask);
@@ -400,7 +393,7 @@ public sealed class Workspace : IDisposable
         if (NeedsForgejo)
         {
             if (!targetValidated || refreshed == null) throw new PublisherException("Connectez-vous puis validez le dépôt cible.");
-            git = new GitSource(refreshed.Repository);
+            git = new GitSource(refreshed.Repository, new GitHttpAccess(connection!, access!, accountLogin));
         }
         if (draft.BaselineMode == "forgejo") a = BaselineChoices.Verify(refreshed!, baselines.SingleOrDefault(r => r.Reference == baselineRef));
         else if (!Directory.Exists(originalPath)) throw new PublisherException("Choisissez le dossier local de l'original.");

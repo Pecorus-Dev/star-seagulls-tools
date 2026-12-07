@@ -9,6 +9,11 @@ Quitter l'arrête. Les transferts Forgejo Patch/Web et la promotion ne sont pas 
 raccordés dans cette première interface. L'ancien programme et son brouillon restent
 intacts. Voir le document lié pour les prérequis, commandes, essais et limites.
 
+Le parcours Forgejo de cette interface utilise désormais **API, Git et LFS par
+HTTP(S), avec le même compte ou jeton**, sans OpenSSH ni clé SSH. Git/LFS restent
+embarqués. Les sections historiques Windows ci-dessous ne décrivent pas ce nouveau
+transport Web.
+
 La [connexion Forgejo](docs/forgejo-connection-step.md) est intégrée au fil d'Ariane, avec choix du dépôt par liste API, propriétaire automatique, jeton visible et mémorisation facultative. Les sources affichent le nombre de publications et la date du dernier rafraîchissement ; les journaux identifient le patch par son tag.
 
 La [baseline sélectionnée est considérée valide en amont](docs/publisher-reference-contract.md) : aucune attestation Steam ne sera obligatoire et son absence ne force plus un essai privé. Publisher conserve les contrôles Git/LFS et les empreintes de provenance. Les journaux restent redimensionnables entre les commandes et la navigation.

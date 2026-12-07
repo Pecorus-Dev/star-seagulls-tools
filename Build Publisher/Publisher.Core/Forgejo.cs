@@ -98,6 +98,17 @@ public sealed record ForgejoRepository(string Owner, string Name, string FullNam
 
 public sealed class ForgejoClient : IDisposable
 {
+    public async Task<string> AccountLogin(CancellationToken ct = default)
+    {
+        using var user = await Get("user", ct);
+        return Text(user.RootElement, "login");
+    }
+    public async Task VerifyWebRepository(CancellationToken ct = default)
+    {
+        using var repo = await Get(connection.RepoPath, ct);
+        if (Text(repo.RootElement, "full_name") != connection.Owner + "/" + connection.Repository)
+            throw new PublisherException("Le dépôt retourné par Forgejo ne correspond pas à la cible choisie.");
+    }
     private readonly HttpClient http;
     private readonly ForgejoConnection connection;
     private readonly AuthenticationHeaderValue? authorization;
