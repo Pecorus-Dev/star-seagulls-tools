@@ -106,11 +106,18 @@
           required
           autocomplete="url"
         />
-        <label class="check"
-          ><input type="checkbox" id="token-mode" checked /> Utiliser un jeton
-          limité au dépôt (recommandé)</label
-        >
-        <div id="user-field">
+        <fieldset class="access-method">
+          <legend>Mode de connexion</legend>
+          <label class="check"
+            ><input type="radio" name="source-mode" id="token-mode" checked />
+            Jeton limité au dépôt (recommandé)</label
+          >
+          <label class="check"
+            ><input type="radio" name="source-mode" id="password-mode" />
+            Identifiant et mot de passe</label
+          >
+        </fieldset>
+        <div id="user-field" hidden>
           <label for="user">Identifiant</label
           ><input id="user" autocomplete="username" />
         </div>
@@ -151,12 +158,30 @@
           placeholder="http://10.0.0.7:3000/forgejo/StarSeagulls-Patch"
           autocomplete="url"
         />
-        <label for="publication-user">Identifiant du compte</label
-        ><input id="publication-user" autocomplete="username" required />
-        <label class="check"
-          ><input id="publication-token-mode" type="checkbox" checked />
-          Utiliser un jeton limité à ce dépôt (recommandé)</label
-        >
+        <fieldset class="access-method">
+          <legend>Mode de connexion</legend>
+          <label class="check"
+            ><input
+              type="radio"
+              name="publication-mode"
+              id="publication-token-mode"
+              checked
+            />
+            Jeton limité au dépôt (recommandé)</label
+          >
+          <label class="check"
+            ><input
+              type="radio"
+              name="publication-mode"
+              id="publication-password-mode"
+            />
+            Identifiant et mot de passe</label
+          >
+        </fieldset>
+        <div id="publication-user-field" hidden>
+          <label for="publication-user">Identifiant du compte</label>
+          <input id="publication-user" autocomplete="username" />
+        </div>
         <label id="publication-secret-label" for="publication-secret"
           >Jeton d’écriture — write:repository</label
         ><input

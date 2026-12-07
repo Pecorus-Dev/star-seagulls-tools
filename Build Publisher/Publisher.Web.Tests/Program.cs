@@ -187,7 +187,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     authentication.VerifyTools = () => throw new PublisherException("Git fixture unavailable");
     async Task<JsonElement> SignIn(bool token = false)
     {
-        authentication.Start(new("connect", JsonSerializer.SerializeToElement(new { server = "http://fixture.invalid", user = "fixture", secret = "synthetic-password", remember = false, token })));
+        authentication.Start(new("connect", JsonSerializer.SerializeToElement(new { server = "http://fixture.invalid", user = token ? "" : "fixture", secret = "synthetic-password", remember = false, token })));
         var deadline = DateTime.UtcNow.AddSeconds(5); JsonElement result;
         do { await Task.Delay(20); result = authentication.State(); } while (result.GetProperty("busy").GetBoolean() && DateTime.UtcNow < deadline);
         return result;
@@ -198,7 +198,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     Check(connected.GetProperty("error").GetString() == "" && connected.GetProperty("referenceError").GetString()!.Contains("Git fixture"), "Git failure does not invalidate HTTP sign-in or request another password");
     Check(!connected.GetProperty("targetValidated").GetBoolean() && connected.GetProperty("baselines").GetArrayLength() == 0, "unverified references stay unavailable after Git failure");
     var tokenConnected = await SignIn(true);
-    Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1, "repository-scoped token uses supplied login without profile permission");
+    Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1 && tokenConnected.GetProperty("accountLogin").GetString() == "", "repository-scoped token works without login or profile permission");
     Check(replies.ProfileRequests == 0, "no read:user endpoint queried for connection or repository listing");
     authentication.VerifyTools = () => throw new AccessFailure("network", "synthetic connection interrupted after login");
     var interrupted = await SignIn(true);
@@ -217,7 +217,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     Check(destinationTarget != patch.CredentialTarget, "publication credential has its own role even for an identical repository");
     async Task<JsonElement> ConfigurePatch(bool tokenMode, bool remember, string secret)
     {
-        authentication.Start(new("publication-access", JsonSerializer.SerializeToElement(new { repository = patch.Server + "/" + patch.Owner + "/" + patch.Repository, user = "fixture", secret, token = tokenMode, remember })));
+        authentication.Start(new("publication-access", JsonSerializer.SerializeToElement(new { repository = patch.Server + "/" + patch.Owner + "/" + patch.Repository, user = tokenMode ? "" : "fixture", secret, token = tokenMode, remember })));
         var deadline = DateTime.UtcNow.AddSeconds(5); JsonElement result;
         do { await Task.Delay(20); result = authentication.State(); } while (result.GetProperty("busy").GetBoolean() && DateTime.UtcNow < deadline);
         return result;
@@ -225,6 +225,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     try
     {
         var destination = await ConfigurePatch(true, true, "synthetic-write-token");
+        Check(destination.GetProperty("publicationAccess").GetProperty("login").GetString() == "", "publication token needs no account login");
         Check(destination.GetProperty("error").GetString() == "" && destination.GetProperty("publicationAccessStatus").GetString()!.Contains("écriture non testée"), "destination verified without pretending write permission has been tested");
         Check(StarSeagulls.Publisher.Windows.WindowsCredentials.Read(destinationTarget) == "token synthetic-write-token", "publication token stored under independent Windows credential");
         Check(destination.GetProperty("connected").GetBoolean() && destination.GetProperty("connection").GetRawText() == beforeSource, "configuring publication never substitutes source connection");

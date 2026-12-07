@@ -363,9 +363,7 @@ public sealed class Workspace : IDisposable
         List<ForgejoRepository> list;
         try { list = await client.Repositories(); }
         catch { lock (gate) { access = null; targetValidated = false; refreshed = null; Invalidate(1); } throw; }
-        var login = auth.IsPassword ? auth.User : Text(data, "user");
-        if (login.Length == 0 && secret.Length == 0 && config.Server == connection?.Server) login = accountLogin;
-        if (string.IsNullOrWhiteSpace(login) || login.Contains(':') || login.Any(char.IsControl)) throw new PublisherException("Indiquez le nom du compte Forgejo avec le jeton. Aucun droit read:user n'est nécessaire.");
+        var login = auth.IsPassword ? auth.User : "";
         accountLogin = login;
         lock (gate) sourceMode = requestedMode;
         if (Flag(data, "remember"))
@@ -391,8 +389,8 @@ public sealed class Workspace : IDisposable
     {
         var config = ForgejoConnection.FromAddress(Text(data, "repository"), "forgejo", "StarSeagulls-Patch");
         var mode = Flag(data, "token") ? "token" : "password";
-        var login = Text(data, "user");
-        if (string.IsNullOrWhiteSpace(login) || login.Contains(':') || login.Any(char.IsControl)) throw new PublisherException("Indiquez le compte auquel appartient l'accès de publication.");
+        var login = mode == "password" ? Text(data, "user") : "";
+        if (mode == "password" && (string.IsNullOrWhiteSpace(login) || login.Contains(':') || login.Any(char.IsControl))) throw new PublisherException("Indiquez le compte auquel appartient l'accès de publication.");
         var secret = Text(data, "secret");
         var session = secret.Length == 0 && publicationAccess?.Connection == config && publicationAccess.Login == login ? publicationAuthorization : null;
         var saved = secret.Length == 0 && session == null ? WindowsCredentials.Read(PublicationAccessSettings.CredentialTarget(config)) : null;
@@ -425,7 +423,7 @@ public sealed class Workspace : IDisposable
             using var client = Client();
             Progress("Lecture du dépôt cible"); await client.VerifyWebRepository();
             Progress("Chargement des publications et des références Git");
-            var web = new GitHttpAccess(connection!, access!, accountLogin);
+            var web = new GitHttpAccess(connection!, access!);
             var cache = GitSource.HttpTargetCache(Path.Combine(profile, "repository-caches-web"), web);
             var source = new GitSource(cache, web);
             var releaseTask = client.Releases();
@@ -465,7 +463,7 @@ public sealed class Workspace : IDisposable
         if (NeedsForgejo)
         {
             if (!targetValidated || refreshed == null) throw new PublisherException("Connectez-vous puis validez le dépôt cible.");
-            git = new GitSource(refreshed.Repository, new GitHttpAccess(connection!, access!, accountLogin));
+            git = new GitSource(refreshed.Repository, new GitHttpAccess(connection!, access!));
         }
         if (draft.BaselineMode == "forgejo") a = BaselineChoices.Verify(refreshed!, baselines.SingleOrDefault(r => r.Reference == baselineRef));
         else if (!Directory.Exists(originalPath)) throw new PublisherException("Choisissez le dossier local de l'original.");

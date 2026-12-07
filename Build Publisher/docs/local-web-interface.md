@@ -73,8 +73,9 @@ l'origine Web sans identifiant ; un ancien historique portant une origine SSH
 reste refusé si son identité diffère, sans réécriture silencieuse du manifeste.
 
 L'identification Git/LFS est transmise par un en-tête Basic limité à l'URL du
-dépôt, avec le mot de passe ou le jeton comme secret. Le nom du compte est
-renseigné dans la connexion, y compris en mode jeton ; Publisher n'interroge
+dépôt, avec le mot de passe ou le jeton comme secret. En mode jeton, aucun
+identifiant de compte n'est demandé : le transport Git/LFS emploie le nom
+fixe `token`, sans lien avec le propriétaire du dépôt. Publisher n'interroge
 pas le profil `/user`. **`read:repository` suffit à la préparation**, avec un
 jeton limité au dépôt source. Ne pas ajouter `read:user` : cette portée est
 incompatible avec les jetons limités à des dépôts précis. Pour la future
@@ -84,8 +85,14 @@ Le registre de paquets (`write:package`) nécessiterait un autre modèle de droi
 ce raccordement n'est pas implémenté ici.
 Le panneau **Accès Forgejo** sépare **Lecture des sources** et **Écriture des
 patchs**, avec les chemins des dépôts rappelés. Les deux proposent un jeton
-par défaut ; décocher ce mode expose explicitement le mot de passe et ses
+par défaut à l'ouverture du panneau ; choisir **Identifiant et mot de passe** expose ces champs et les
 droits de compte, sans réutiliser silencieusement le secret de l'autre mode.
+La recette du 7 décembre 2026 couvre les deux formulaires : jeton sélectionné
+à l'ouverture, identifiant masqué et désactivé, champs de compte révélés
+uniquement en choisissant le mot de passe. Les tests Web vérifient l'API sans
+identifiant et le téléchargement Git/LFS avec un jeton synthétique sur un
+serveur local. La validation Git/LFS sur le Forgejo réel avec un jeton du
+mainteneur reste à effectuer ; un succès avec le mot de passe ne la remplace pas.
 L'accès source est verrouillé après la sélection des sources ; revenir en
 arrière pour le modifier. Le réglage de destination reste accessible.
 
@@ -98,7 +105,7 @@ uniquement les métadonnées du dépôt. Cette lecture ne prouve pas le droit
 d'écriture effectif du jeton : aucun commit/tag/publication de test n'est créé.
 Le statut le rappelle et l'envoi demeure non raccordé.
 
-Le nom du compte peut être mémorisé comme paramètre non secret, séparément du
+En mode mot de passe, le nom du compte peut être mémorisé comme paramètre non secret, séparément du
 jeton conservé dans Windows. Les secrets restent dans l'environnement des processus enfants,
 jamais dans leurs arguments, l'URL ou les fichiers Git. Les assistants de
 credentials et les traces sont désactivés pour ces commandes, ainsi que les

@@ -214,7 +214,8 @@ function showConnection() {
   $("server").value = state?.connection?.server || "";
   $("user").value = state?.accountLogin || $("user").value;
   $("secret").value = "";
-  $("token-mode").checked = state?.sourceMode !== "password";
+  $("token-mode").checked = true;
+  $("password-mode").checked = false;
   const c = state?.connection;
   $("source-access-path").textContent = c
     ? `${c.server}/${c.owner}/${c.repository}`
@@ -224,7 +225,8 @@ function showConnection() {
     ? `${publication.connection.server}/${publication.connection.owner}/${publication.connection.repository}`
     : `${c?.server || "http://10.0.0.7:3000"}/forgejo/StarSeagulls-Patch`;
   $("publication-user").value = publication?.login || state?.accountLogin || "";
-  $("publication-token-mode").checked = publication?.mode !== "password";
+  $("publication-token-mode").checked = true;
+  $("publication-password-mode").checked = false;
   $("publication-secret").value = "";
   updateAccessMode(false);
   updateAccessMode(true);
@@ -240,6 +242,9 @@ function selectAccessTab(publication) {
 function updateAccessMode(publication) {
   const prefix = publication ? "publication-" : "";
   const token = $(prefix + "token-mode").checked;
+  $(prefix + "user-field").hidden = token;
+  $(prefix + "user").required = !token;
+  $(prefix + "user").disabled = token;
   $(prefix + "secret-label").textContent = token
     ? publication
       ? "Jeton d’écriture — write:repository"
@@ -261,10 +266,11 @@ for (const id of ["read-tab", "publish-tab"])
       $(publication ? "publish-tab" : "read-tab").focus();
     }
   });
-$("publication-token-mode").addEventListener("change", () => {
-  $("publication-secret").value = "";
-  updateAccessMode(true);
-});
+for (const id of ["publication-token-mode", "publication-password-mode"])
+  $(id).addEventListener("change", () => {
+    $("publication-secret").value = "";
+    updateAccessMode(true);
+  });
 $("publication-forget").addEventListener("click", () =>
   send("publication-forget"),
 );
@@ -272,7 +278,9 @@ $("publication-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   await send("publication-access", {
     repository: $("publication-repository").value,
-    user: $("publication-user").value,
+    user: $("publication-token-mode").checked
+      ? ""
+      : $("publication-user").value,
     secret: $("publication-secret").value,
     token: $("publication-token-mode").checked,
     remember: $("publication-remember").checked,
@@ -281,16 +289,16 @@ $("publication-form").addEventListener("submit", async (e) => {
 });
 $("settings").addEventListener("click", showConnection);
 $("close-connection").addEventListener("click", () => $("connection").close());
-$("token-mode").addEventListener("change", () => {
-  $("secret").value = "";
-  $("user-field").hidden = false;
-  updateAccessMode(false);
-});
+for (const id of ["token-mode", "password-mode"])
+  $(id).addEventListener("change", () => {
+    $("secret").value = "";
+    updateAccessMode(false);
+  });
 $("connection-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = {
     server: $("server").value,
-    user: $("user").value,
+    user: $("token-mode").checked ? "" : $("user").value,
     secret: $("secret").value,
     token: $("token-mode").checked,
     remember: $("remember-access").checked,

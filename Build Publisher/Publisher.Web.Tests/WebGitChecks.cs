@@ -36,7 +36,7 @@ internal static class WebGitChecks
         var builder = WebApplication.CreateSlimBuilder(); builder.Logging.ClearProviders(); builder.Configuration.Sources.Clear();
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
         await using var server = builder.Build(); string address = "";
-        const string login = "fixture"; const string secret = "fixture-web-token";
+        const string login = "token"; const string secret = "fixture-web-token";
         var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(login + ":" + secret));
         server.MapMethods("/fixture/game.git/{**path}", ["GET", "POST"], async (HttpContext context, string path) =>
         {
@@ -59,7 +59,10 @@ internal static class WebGitChecks
         });
         await server.StartAsync(); address = server.Urls.Single();
         var connection = new ForgejoConnection(address, "fixture", "game");
-        var access = new GitHttpAccess(connection, ForgejoAuthorization.Token(secret), login);
+        var access = new GitHttpAccess(connection, ForgejoAuthorization.Token(secret));
+        var passwordInfo = new ProcessStartInfo();
+        new GitHttpAccess(connection, ForgejoAuthorization.Password("real-account", "fixture-password")).Configure(passwordInfo);
+        Check(passwordInfo.Environment["PUBLISHER_GIT_AUTH"] == "Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("real-account:fixture-password")), "optional password mode preserves the actual account login");
         var info = new ProcessStartInfo(); access.Configure(info);
         Check(!string.Join(" ", info.ArgumentList).Contains(secret) && !string.Join(" ", info.ArgumentList).Contains(expected), "secret absent from command arguments");
         Check(!access.Origin.Contains(secret) && info.Environment["PUBLISHER_GIT_AUTH"]!.Contains(expected), "authorization scoped to child environment");

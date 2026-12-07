@@ -8,11 +8,13 @@ public sealed class GitHttpAccess
 {
     public string Origin { get; }
     private readonly string header;
-    public GitHttpAccess(ForgejoConnection connection, ForgejoAuthorization authorization, string login)
+    public GitHttpAccess(ForgejoConnection connection, ForgejoAuthorization authorization)
     {
         connection = connection.Validate();
         Origin = connection.Server + "/" + Uri.EscapeDataString(connection.Owner) + "/" + Uri.EscapeDataString(connection.Repository) + ".git";
-        var user = authorization.IsPassword ? authorization.User : login;
+        // Forgejo identifies a personal access token from the Basic password.
+        // The fixed transport username is not the user's account or repository owner.
+        var user = authorization.IsPassword ? authorization.User : "token";
         if (string.IsNullOrWhiteSpace(user) || user.Contains(':') || user.Any(char.IsControl)) throw new PublisherException("Identifiant du compte Forgejo incompatible avec Git Web.");
         _ = authorization.Header();
         header = "Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(user + ":" + authorization.Secret));

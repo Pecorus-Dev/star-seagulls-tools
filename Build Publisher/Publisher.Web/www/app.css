@@ -233,6 +233,18 @@ input[type="radio"] {
   gap: 0.45rem;
   font-weight: 400;
 }
+.access-method {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.5rem;
+  padding: 0.6rem 0;
+  margin: 0.6rem 0;
+  border: 0;
+  min-width: 0;
+}
+.access-method legend {
+  font-weight: 600;
+}
 .target-row {
   display: flex;
   align-items: center;
