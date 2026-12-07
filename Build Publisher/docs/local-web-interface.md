@@ -82,6 +82,22 @@ publication dans le dépôt Patch, un jeton distinct limité à ce dépôt avec
 `write:repository` conviendra aux commits/tags/publications/pièces jointes.
 Le registre de paquets (`write:package`) nécessiterait un autre modèle de droits ;
 ce raccordement n'est pas implémenté ici.
+Le panneau **Accès Forgejo** sépare **Lecture des sources** et **Écriture des
+patchs**, avec les chemins des dépôts rappelés. Les deux proposent un jeton
+par défaut ; décocher ce mode expose explicitement le mot de passe et ses
+droits de compte, sans réutiliser silencieusement le secret de l'autre mode.
+L'accès source est verrouillé après la sélection des sources ; revenir en
+arrière pour le modifier. Le réglage de destination reste accessible.
+
+L'accès de publication dispose de son propre espace Windows
+`StarSeagullsPublisher/ForgejoPublication/…`, distinct de celui de lecture même
+si les deux rôles visent le même dépôt. Les seuls réglages de destination
+persistés dans `forgejo-publication-access.json` sont le serveur/dépôt, le nom
+de compte et le mode ; aucun secret n'y figure. **Vérifier l'accès** consulte
+uniquement les métadonnées du dépôt. Cette lecture ne prouve pas le droit
+d'écriture effectif du jeton : aucun commit/tag/publication de test n'est créé.
+Le statut le rappelle et l'envoi demeure non raccordé.
+
 Le nom du compte peut être mémorisé comme paramètre non secret, séparément du
 jeton conservé dans Windows. Les secrets restent dans l'environnement des processus enfants,
 jamais dans leurs arguments, l'URL ou les fichiers Git. Les assistants de
@@ -95,6 +111,16 @@ réussi. Une nouvelle tentative de connexion efface les anciennes listes ; un
 échec ne laisse pas les dépôts du compte précédent sélectionnables. Une erreur
 Git après une connexion HTTP réussie est présentée comme une erreur de
 chargement des références et ne redemande pas le mot de passe du compte.
+
+Les erreurs sont classées : réseau injoignable/interrompu, délai dépassé,
+certificat TLS, identification refusée (401), droits insuffisants (403), erreur
+du serveur (5xx). Un 404 reste « introuvable ou masqué par les droits », sans
+prétendre savoir si le dépôt a été supprimé ou si le jeton l'exclut. Les erreurs
+Git/LFS sont distinguées lorsque le diagnostic fournit un statut ou une cause
+reconnaissable ; sinon la cause est annoncée comme indéterminée. Les traces
+brutes contenant potentiellement un secret ne sont pas exposées. Une perte
+de connexion aux sources retire le statut connecté et désactive les listes
+périmées. Un échec du seul accès de publication ne déconnecte pas les sources.
 
 Les tags et commits sont figés, leur cohérence API/Git contrôlée, et les
 contenus LFS vérifiés par le moteur existant. Les sources locales font l'objet

@@ -214,14 +214,77 @@ function showConnection() {
   $("server").value = state?.connection?.server || "";
   $("user").value = state?.accountLogin || $("user").value;
   $("secret").value = "";
+  $("token-mode").checked = state?.sourceMode !== "password";
+  const c = state?.connection;
+  $("source-access-path").textContent = c
+    ? `${c.server}/${c.owner}/${c.repository}`
+    : "À choisir après connexion";
+  const publication = state?.publicationAccess;
+  $("publication-repository").value = publication
+    ? `${publication.connection.server}/${publication.connection.owner}/${publication.connection.repository}`
+    : `${c?.server || "http://10.0.0.7:3000"}/forgejo/StarSeagulls-Patch`;
+  $("publication-user").value = publication?.login || state?.accountLogin || "";
+  $("publication-token-mode").checked = publication?.mode !== "password";
+  $("publication-secret").value = "";
+  updateAccessMode(false);
+  updateAccessMode(true);
+  selectAccessTab(!state.home && state.draft.step > 1);
   $("connection").showModal();
 }
+function selectAccessTab(publication) {
+  $("connection-form").hidden = publication;
+  $("publication-form").hidden = !publication;
+  $("read-tab").setAttribute("aria-selected", String(!publication));
+  $("publish-tab").setAttribute("aria-selected", String(publication));
+}
+function updateAccessMode(publication) {
+  const prefix = publication ? "publication-" : "";
+  const token = $(prefix + "token-mode").checked;
+  $(prefix + "secret-label").textContent = token
+    ? publication
+      ? "Jeton d’écriture — write:repository"
+      : "Jeton de lecture — read:repository"
+    : "Mot de passe — droits du compte";
+  $(
+    publication ? "publication-password-warning" : "source-password-warning",
+  ).hidden = token;
+  $(prefix + "secret").autocomplete = token ? "off" : "current-password";
+}
+$("read-tab").addEventListener("click", () => selectAccessTab(false));
+$("publish-tab").addEventListener("click", () => selectAccessTab(true));
+for (const id of ["read-tab", "publish-tab"])
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const publication = id === "read-tab";
+      selectAccessTab(publication);
+      $(publication ? "publish-tab" : "read-tab").focus();
+    }
+  });
+$("publication-token-mode").addEventListener("change", () => {
+  $("publication-secret").value = "";
+  updateAccessMode(true);
+});
+$("publication-forget").addEventListener("click", () =>
+  send("publication-forget"),
+);
+$("publication-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await send("publication-access", {
+    repository: $("publication-repository").value,
+    user: $("publication-user").value,
+    secret: $("publication-secret").value,
+    token: $("publication-token-mode").checked,
+    remember: $("publication-remember").checked,
+  });
+  $("publication-secret").value = "";
+});
 $("settings").addEventListener("click", showConnection);
 $("close-connection").addEventListener("click", () => $("connection").close());
 $("token-mode").addEventListener("change", () => {
-  const token = $("token-mode").checked;
+  $("secret").value = "";
   $("user-field").hidden = false;
-  $("secret-label").textContent = token ? "Jeton de lecture" : "Mot de passe";
+  updateAccessMode(false);
 });
 $("connection-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -235,7 +298,10 @@ $("connection-form").addEventListener("submit", async (e) => {
   if (await send("connect", data)) $("connection").close();
   $("secret").value = "";
 });
-$("connection").addEventListener("close", () => ($("secret").value = ""));
+$("connection").addEventListener("close", () => {
+  $("secret").value = "";
+  $("publication-secret").value = "";
+});
 $("show-log").addEventListener("click", () => {
   const visible = $("journal").hidden;
   $("journal").hidden = !visible;
@@ -290,6 +356,8 @@ $("next").addEventListener("click", async () => {
         !state.connection ||
         !(await send("connect", {
           server: state.connection.server,
+          user: state.accountLogin,
+          token: state.sourceMode !== "password",
           secret: "",
           remember: false,
         }))
@@ -994,9 +1062,14 @@ function paintActivity() {
   $("connectivity").className = state.connected ? "connected" : "";
   if (!state.connected) {
     // Drop old options immediately, including while a new sign-in is still in flight.
-    for (const id of ['repository', 'baseline-ref', 'release-ref']) {
+    for (const id of ["repository", "baseline-ref", "release-ref"]) {
       const list = $(id);
-      if (list) { list.replaceChildren(node('option', 'Connexion requise', {value:''})); list.disabled = true; }
+      if (list) {
+        list.replaceChildren(
+          node("option", "Connexion requise", { value: "" }),
+        );
+        list.disabled = true;
+      }
     }
   }
   $("progress").hidden = !state.busy;
@@ -1023,7 +1096,29 @@ function paintActivity() {
   }
   $("log").value = state.logs.join("\n");
   if (!$("journal").hidden) $("log").scrollTop = $("log").scrollHeight;
-  showError(state.error || state.referenceError);
+  const categories = {
+    network: "Réseau indisponible",
+    timeout: "Délai dépassé",
+    tls: "Certificat du serveur",
+    authentication: "Identification refusée",
+    permission: "Droits insuffisants",
+    server: "Erreur du serveur",
+    "not-found-or-hidden": "Cible introuvable ou masquée",
+  };
+  const message = state.error || state.referenceError;
+  const kind = state.error ? state.errorKind : state.referenceErrorKind;
+  showError(
+    message ? (categories[kind] ? categories[kind] + " — " : "") + message : "",
+  );
+  $("connection-error").textContent =
+    state.errorAction === "connect" ? state.error : "";
+  $("connection-error").hidden =
+    !state.error || state.errorAction !== "connect";
+  $("publication-access-status").textContent = state.publicationAccessStatus;
+  const sourceLocked = !state.home && state.draft.step > 1;
+  $("connection-form").inert = state.busy || sourceLocked;
+  $("source-access-lock").hidden = !sourceLocked;
+  $("publication-form").inert = state.busy;
 }
 function poll() {
   if (!pollTask) pollTask = refreshState().finally(() => (pollTask = null));
@@ -1057,8 +1152,7 @@ async function refreshState() {
     paintActivity();
     $("connection-form").querySelector("button[type=submit]").disabled =
       state.busy;
-    $("settings").disabled =
-      state.busy || (!state.home && state.draft.step > 1);
+    $("settings").disabled = state.busy;
     $("packages").disabled = state.busy || state.viewingRetained;
     $("quit").disabled = state.busy;
     if (!state.busy && !state.home) {

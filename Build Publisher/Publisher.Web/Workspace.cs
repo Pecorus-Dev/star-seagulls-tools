@@ -22,7 +22,12 @@ public sealed class Workspace : IDisposable
     private ForgejoAuthorization? access;
     private string? authorizedServer;
     private string accountLogin = "";
+    private string sourceMode = "token";
+    private PublicationAccessSettings? publicationAccess;
+    private ForgejoAuthorization? publicationAuthorization;
+    private string publicationAccessStatus = "Non configuré";
     private bool rememberAccess;
+    private bool sourceReachable;
     private ForgejoConnection? connection;
     private List<ForgejoRepository> repositories = [];
     private List<ForgejoRelease> releases = [];
@@ -41,6 +46,8 @@ public sealed class Workspace : IDisposable
     private int available, resumeAt;
     private string activity = "", detail = "", error = "";
     private string referenceError = "";
+    private string errorKind = "", referenceErrorKind = "";
+    private string errorAction = "";
     internal Func<ForgejoConnection, ForgejoAuthorization, ForgejoClient> CreateClient { get; set; } = (c, a) => new(c, a);
     internal Action VerifyTools { get; set; } = () => { _ = ExternalTools.ResolveGit(); };
     private int? percentage;
@@ -76,6 +83,12 @@ public sealed class Workspace : IDisposable
             try { var login = Json.Read<RememberedLogin>(loginFile); if (login.Server == connection?.Server) accountLogin = login.Login; }
             catch (Exception ex) when (ex is IOException or JsonException) { }
         }
+        var sourceModeFile = Path.Combine(this.profile, "forgejo-source-mode.json");
+        if (File.Exists(sourceModeFile))
+        { try { var mode = Json.Read<string>(sourceModeFile); if (mode is "token" or "password") sourceMode = mode; } catch (Exception ex) when (ex is IOException or JsonException) { } }
+        var publicationFile = Path.Combine(this.profile, "forgejo-publication-access.json");
+        if (File.Exists(publicationFile))
+        { try { publicationAccess = Json.Read<PublicationAccessSettings>(publicationFile); publicationAccess.Connection.Validate(); publicationAccessStatus = "Accès mémorisé — à revérifier"; } catch (Exception ex) when (ex is IOException or JsonException or PublisherException) { publicationAccess = null; } }
     }
     private WebDraft Defaults() => new("star-seagulls.publisher-web/1", 0, "forgejo", "forgejo", "", "", "", 0, "", "",
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages"), "", false, 1, [], null, null, null, true);
@@ -87,13 +100,14 @@ public sealed class Workspace : IDisposable
             var displayed = retainedPackage ?? package;
             return JsonSerializer.SerializeToElement(new
         {
-            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin,
-            hasDraft = File.Exists(draftPath), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null, targetValidated,
+            home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode,
+            publicationAccess, publicationAccessStatus, errorKind, referenceErrorKind, errorAction,
+            hasDraft = File.Exists(draftPath), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null && sourceReachable, targetValidated,
             viewingRetained = retainedPackage != null,
             saved = savedDraft == null ? null : new { savedDraft.Version, savedDraft.Step, savedDraft.Connection, savedAt },
             catalog = catalog.Select(c => new { c.Manifest.Version, c.Manifest.Build, directory = Path.GetDirectoryName(c.ManifestPath), c.ManifestSha256 }).ToArray(),
             connection = connection ?? draft.Connection,
-            repositories = access == null ? [] : repositories,
+            repositories = access == null || !sourceReachable ? [] : repositories,
             releases = targetValidated ? releases : [], baselines = targetValidated ? baselines : [], refreshedAt,
             sourcesVerified = baseline != null && candidate != null,
             protectedPaths = draft.Rules.Where(r => SafePaths.Excluded(r.Path) != null).Select(r => r.Path).ToArray(),
@@ -109,14 +123,15 @@ public sealed class Workspace : IDisposable
         lock (gate)
         {
             if (busy || closing) throw new PublisherException("Attendez la fin de l'opération en cours.");
-            if (retainedPackage != null && command.Action is not ("return" or "display")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
-            busy = true; error = ""; percentage = null; detail = ""; started = DateTimeOffset.UtcNow;
+            if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
+            busy = true; error = ""; errorKind = ""; errorAction = ""; percentage = null; detail = ""; started = DateTimeOffset.UtcNow;
+            if (command.Action == "publication-access") publicationAccessStatus = "Vérification en cours";
             activity = command.Action switch
             {
                 "connect" => "Connexion à Forgejo", "repositories" => "Lecture des dépôts", "target" => "Validation du dépôt",
                 "refresh" => "Actualisation des références", "inspect" => "Vérification des sources", "analyze" => "Vérification du paquet",
                 "prepare" => "Préparation du paquet", "resume" => "Reprise de la préparation", "display" => "Réglage de lecture", "go" => "Navigation",
-                "decision" => "Enregistrement des décisions", "origins" => "Choix des origines", "version" => "Validation de la version", "content" => "Validation du contenu", _ => "Enregistrement des choix"
+                "decision" => "Enregistrement des décisions", "origins" => "Choix des origines", "version" => "Validation de la version", "content" => "Validation du contenu", "publication-access" => "Vérification de l'accès au dépôt Patch", _ => "Enregistrement des choix"
             };
             Log(activity);
         }
@@ -129,6 +144,10 @@ public sealed class Workspace : IDisposable
                 lock (gate)
                 {
                     error = ex is PublisherException ? ex.Message : "L'opération a échoué. Vérifiez les chemins, les droits et la connexion.";
+                    errorKind = ex is AccessFailure failure ? failure.Kind : "validation";
+                    errorAction = command.Action;
+                    if (command.Action is not ("publication-access" or "publication-forget")) SourceFailure(ex);
+                    if (command.Action == "publication-access") publicationAccessStatus = "Dernière vérification en échec — " + error;
                     Log(error);
                 }
             }
@@ -164,6 +183,14 @@ public sealed class Workspace : IDisposable
         var data = command.Data;
         switch (command.Action)
         {
+            case "publication-access":
+                await ConfigurePublicationAccess(data); break;
+            case "publication-forget":
+                if (publicationAccess != null) WindowsCredentials.Forget(PublicationAccessSettings.CredentialTarget(publicationAccess.Connection));
+                lock (gate) { publicationAccess = null; publicationAuthorization = null; publicationAccessStatus = "Accès oublié"; }
+                var publicationFile = Path.Combine(profile, "forgejo-publication-access.json");
+                if (File.Exists(publicationFile)) File.WriteAllBytes(publicationFile, Json.Bytes<PublicationAccessSettings?>(null));
+                break;
             case "packages":
                 var packages = new List<HistoryCandidate>();
                 if (Directory.Exists(draft.Output)) foreach (var directory in Directory.EnumerateDirectories(draft.Output))
@@ -239,7 +266,7 @@ public sealed class Workspace : IDisposable
                 await Connect(data); break;
             case "forget":
                 if (connection != null) WindowsCredentials.Forget(connection.CredentialTarget);
-                lock (gate) { access = null; authorizedServer = null; targetValidated = false; repositories = []; refreshed = null; Invalidate(1); }
+                lock (gate) { access = null; authorizedServer = null; sourceReachable = false; targetValidated = false; repositories = []; refreshed = null; Invalidate(1); }
                 break;
             case "repositories":
                 using (var client = Client()) { var list = await client.Repositories(); lock (gate) { repositories = list; targetValidated = false; refreshed = null; Invalidate(1); } }
@@ -321,8 +348,8 @@ public sealed class Workspace : IDisposable
         lock (gate)
         {
             if (!home && draft.Step > 1) throw new PublisherException("Revenez à la sélection des sources avant de modifier la connexion.");
-            access = null; authorizedServer = null; repositories = []; releases = []; baselines = [];
-            targetValidated = false; refreshed = null; refreshedAt = null; referenceError = ""; Invalidate(1);
+            access = null; authorizedServer = null; sourceReachable = false; repositories = []; releases = []; baselines = [];
+            targetValidated = false; refreshed = null; refreshedAt = null; referenceError = ""; referenceErrorKind = ""; Invalidate(1);
         }
         var address = Text(data, "server", connection?.Server ?? "");
         var config = ForgejoConnection.FromAddress(address, connection?.Owner ?? "forgejo", connection?.Repository ?? "Star-Seagulls-Game");
@@ -330,6 +357,8 @@ public sealed class Workspace : IDisposable
         var saved = secret.Length == 0 ? WindowsCredentials.Read(config.CredentialTarget) : null;
         var auth = secret.Length > 0 ? Flag(data, "token") ? ForgejoAuthorization.Token(secret) : ForgejoAuthorization.Password(Text(data, "user"), secret) :
             saved == null ? throw new PublisherException("Renseignez votre mot de passe ou votre jeton.") : ForgejoAuthorization.FromWindows(saved);
+        var requestedMode = Flag(data, "token") ? "token" : "password";
+        if (auth.IsPassword != (requestedMode == "password")) throw new PublisherException("L'accès mémorisé utilise un autre mode. Saisissez un nouveau jeton ou sélectionnez explicitement Mot de passe.");
         using var client = CreateClient(config, auth);
         List<ForgejoRepository> list;
         try { list = await client.Repositories(); }
@@ -338,12 +367,14 @@ public sealed class Workspace : IDisposable
         if (login.Length == 0 && secret.Length == 0 && config.Server == connection?.Server) login = accountLogin;
         if (string.IsNullOrWhiteSpace(login) || login.Contains(':') || login.Any(char.IsControl)) throw new PublisherException("Indiquez le nom du compte Forgejo avec le jeton. Aucun droit read:user n'est nécessaire.");
         accountLogin = login;
+        lock (gate) sourceMode = requestedMode;
         if (Flag(data, "remember"))
         {
             WindowsCredentials.Write(config.CredentialTarget, auth.ForWindows());
             File.WriteAllBytes(Path.Combine(profile, "forgejo-login.json"), Json.Bytes(new RememberedLogin(config.Server, login)));
+            File.WriteAllBytes(Path.Combine(profile, "forgejo-source-mode.json"), Json.Bytes(requestedMode));
         }
-        lock (gate) { connection = config; access = auth; authorizedServer = config.Server; repositories = list; rememberAccess = Flag(data, "remember") || saved != null; }
+        lock (gate) { connection = config; access = auth; authorizedServer = config.Server; sourceReachable = true; repositories = list; rememberAccess = Flag(data, "remember") || saved != null; }
         // Reopening never trusts a remembered target until API + Git have verified it again.
         if (draft.RememberRepository && list.Any(r => r.Owner == config.Owner && r.Name == config.Repository))
         {
@@ -351,10 +382,38 @@ public sealed class Workspace : IDisposable
             catch (Exception ex) when (ex is PublisherException or IOException)
             {
                 // HTTP authentication has succeeded. Do not reopen the password prompt for a Git failure.
-                lock (gate) referenceError = "Connexion Forgejo réussie. Le chargement du dépôt a échoué : " + ex.Message;
+                lock (gate) { SourceFailure(ex); referenceError = (sourceReachable ? "Connexion Forgejo réussie. Le chargement du dépôt a échoué : " : "Forgejo indisponible pendant le chargement : ") + ex.Message; referenceErrorKind = ex is AccessFailure failure ? failure.Kind : "git-local"; }
                 Log(referenceError);
             }
         }
+    }
+    private async Task ConfigurePublicationAccess(JsonElement data)
+    {
+        var config = ForgejoConnection.FromAddress(Text(data, "repository"), "forgejo", "StarSeagulls-Patch");
+        var mode = Flag(data, "token") ? "token" : "password";
+        var login = Text(data, "user");
+        if (string.IsNullOrWhiteSpace(login) || login.Contains(':') || login.Any(char.IsControl)) throw new PublisherException("Indiquez le compte auquel appartient l'accès de publication.");
+        var secret = Text(data, "secret");
+        var session = secret.Length == 0 && publicationAccess?.Connection == config && publicationAccess.Login == login ? publicationAuthorization : null;
+        var saved = secret.Length == 0 && session == null ? WindowsCredentials.Read(PublicationAccessSettings.CredentialTarget(config)) : null;
+        var auth = secret.Length > 0 ? mode == "token" ? ForgejoAuthorization.Token(secret) : ForgejoAuthorization.Password(login, secret) :
+            session ?? (saved == null ? throw new PublisherException("Renseignez le jeton de publication ou le mot de passe choisi.") : ForgejoAuthorization.FromWindows(saved));
+        if (auth.IsPassword != (mode == "password")) throw new PublisherException("Le mode de l'accès mémorisé diffère. Saisissez le secret du mode choisi.");
+        using var client = CreateClient(config, auth);
+        await client.VerifyWebRepository(); // Read-only: never create a dummy release to test a token.
+        var settings = new PublicationAccessSettings(config, login, mode);
+        if (Flag(data, "remember"))
+        {
+            WindowsCredentials.Write(PublicationAccessSettings.CredentialTarget(config), auth.ForWindows());
+            File.WriteAllBytes(Path.Combine(profile, "forgejo-publication-access.json"), Json.Bytes(settings));
+        }
+        lock (gate)
+        {
+            publicationAccess = settings;
+            publicationAuthorization = auth;
+            publicationAccessStatus = Flag(data, "remember") ? "Accès au dépôt confirmé et mémorisé — écriture non testée" : "Accès au dépôt confirmé — non mémorisé, écriture non testée";
+        }
+        Log("Dépôt de publication vérifié en lecture. Aucun commit, tag ou paquet envoyé.");
     }
     private async Task Refresh()
     {
@@ -377,7 +436,7 @@ public sealed class Workspace : IDisposable
             var originals = BaselineChoices.From(references);
             lock (gate)
             {
-                Invalidate(1); refreshed = references; releases = found; baselines = originals; targetValidated = true; refreshedAt = references.At; referenceError = "";
+                Invalidate(1); refreshed = references; releases = found; baselines = originals; targetValidated = true; sourceReachable = true; refreshedAt = references.At; referenceError = ""; referenceErrorKind = "";
                 draft = draft with { Connection = connection, BaselineRef = originals.Any(b => b.Reference == draft.BaselineRef) ? draft.BaselineRef : "", ReleaseId = found.Any(r => r.Id == draft.ReleaseId) ? draft.ReleaseId : 0 };
                 if (draft.RememberRepository)
                 {
@@ -490,7 +549,16 @@ public sealed class Workspace : IDisposable
         return null;
     }
     public bool TryClose() { lock (gate) { if (busy) return false; closing = true; return true; } }
+    private void SourceFailure(Exception error)
+    {
+        if (error is AccessFailure failure && failure.Kind is "network" or "timeout" or "tls" or "authentication" or "server")
+        { sourceReachable = false; targetValidated = false; refreshed = null; Invalidate(1); }
+    }
     public void Reopen() { lock (gate) closing = false; }
-    public void Dispose() { if (disposed) return; disposed = true; access = null; owner.Dispose(); }
+    public void Dispose() { if (disposed) return; disposed = true; access = null; publicationAuthorization = null; owner.Dispose(); }
 }
 internal sealed record RememberedLogin(string Server, string Login);
+public sealed record PublicationAccessSettings(ForgejoConnection Connection, string Login, string Mode)
+{
+    public static string CredentialTarget(ForgejoConnection connection) => "StarSeagullsPublisher/ForgejoPublication/" + Json.Hash(Json.Bytes(connection.Validate()));
+}

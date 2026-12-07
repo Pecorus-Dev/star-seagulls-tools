@@ -92,6 +92,9 @@ header {
   display: flex;
   align-items: center;
   gap: 0.7rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
 }
 #connectivity {
   font-size: 0.85rem;
@@ -505,6 +508,29 @@ dialog {
 }
 dialog::backdrop {
   background: #172a4670;
+}
+.access-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1rem 0;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.65rem;
+}
+.access-tabs button {
+  flex: 1;
+  white-space: normal;
+}
+.access-tabs button[aria-selected="true"] {
+  background: #e9f1ff;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+#connection {
+  width: min(41.25rem, calc(100vw - 2rem));
+}
+#connection form[inert] input,
+#connection form[inert] button {
+  opacity: 0.55;
 }
 .dialog-actions {
   display: flex;

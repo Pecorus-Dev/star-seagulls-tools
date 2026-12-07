@@ -64,13 +64,40 @@
       </div>
     </footer>
     <dialog id="connection">
+      <div class="section-heading">
+        <h2>Accès Forgejo</h2>
+        <button type="button" id="close-connection" aria-label="Fermer">
+          ×
+        </button>
+      </div>
+      <div class="access-tabs" role="tablist" aria-label="Rôle de l'accès">
+        <button
+          type="button"
+          id="read-tab"
+          role="tab"
+          aria-selected="true"
+          aria-controls="connection-form"
+        >
+          Lecture des sources
+        </button>
+        <button
+          type="button"
+          id="publish-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="publication-form"
+        >
+          Écriture des patchs
+        </button>
+      </div>
       <form id="connection-form">
-        <div class="section-heading">
-          <h2>Connexion Forgejo</h2>
-          <button type="button" id="close-connection" aria-label="Fermer">
-            ×
-          </button>
-        </div>
+        <h3>Source — lecture uniquement</h3>
+        <p class="muted">
+          Dépôt source configuré : <code id="source-access-path"></code>
+        </p>
+        <p id="source-access-lock" class="muted" hidden>
+          Revenez à la sélection des sources pour modifier cet accès.
+        </p>
         <label for="server">Adresse du serveur</label
         ><input
           id="server"
@@ -80,30 +107,82 @@
           autocomplete="url"
         />
         <label class="check"
-          ><input type="checkbox" id="token-mode" /> Utiliser un jeton</label
+          ><input type="checkbox" id="token-mode" checked /> Utiliser un jeton
+          limité au dépôt (recommandé)</label
         >
         <div id="user-field">
           <label for="user">Identifiant</label
           ><input id="user" autocomplete="username" />
         </div>
-        <label id="secret-label" for="secret">Mot de passe</label
+        <label id="secret-label" for="secret"
+          >Jeton de lecture — read:repository</label
         ><input
           id="secret"
           type="password"
-          autocomplete="current-password"
+          autocomplete="off"
           placeholder="Vide pour réutiliser l’accès mémorisé"
         />
+        <p id="source-password-warning" class="muted" hidden>
+          Le mot de passe utilise les droits du compte. Préférez un jeton limité
+          au dépôt source.
+        </p>
+        <p id="connection-error" role="alert" class="blocker" hidden></p>
         <label class="check"
           ><input type="checkbox" id="remember-access" checked /> Mémoriser
           l’accès dans Windows</label
         >
         <p class="muted">
-          L’accès API permet de consulter les dépôts. Git/LFS utilise séparément
-          le même accès Web pour Git et LFS. Aucune clé SSH n’est nécessaire.
+          API, Git et LFS utilisent cet accès Web. Aucun droit read:user ni clé
+          SSH n’est nécessaire.
         </p>
         <div class="dialog-actions">
           <button type="button" id="forget">Oublier l’accès</button
           ><button type="submit" class="primary">Se connecter</button>
+        </div>
+      </form>
+      <form id="publication-form" hidden>
+        <h3>Destination — publication des patchs</h3>
+        <label for="publication-repository"
+          >Dépôt Patch — adresse complète</label
+        ><input
+          id="publication-repository"
+          type="url"
+          required
+          placeholder="http://10.0.0.7:3000/forgejo/StarSeagulls-Patch"
+          autocomplete="url"
+        />
+        <label for="publication-user">Identifiant du compte</label
+        ><input id="publication-user" autocomplete="username" required />
+        <label class="check"
+          ><input id="publication-token-mode" type="checkbox" checked />
+          Utiliser un jeton limité à ce dépôt (recommandé)</label
+        >
+        <label id="publication-secret-label" for="publication-secret"
+          >Jeton d’écriture — write:repository</label
+        ><input
+          id="publication-secret"
+          type="password"
+          autocomplete="off"
+          placeholder="Vide pour réutiliser l’accès de publication mémorisé"
+        />
+        <p id="publication-password-warning" class="muted" hidden>
+          Le mot de passe utilise les droits du compte. Préférez un jeton limité
+          au dépôt Patch.
+        </p>
+        <label class="check"
+          ><input id="publication-remember" type="checkbox" checked /> Mémoriser
+          séparément dans Windows</label
+        >
+        <p id="publication-access-status" role="status" class="muted"></p>
+        <p class="muted">
+          La vérification consulte le dépôt sans rien écrire. L’envoi des
+          commits, tags et paquets n’est pas encore raccordé ; le droit
+          d’écriture effectif n’est pas testé.
+        </p>
+        <div class="dialog-actions">
+          <button type="button" id="publication-forget">
+            Oublier cet accès</button
+          ><button type="submit" class="primary">Vérifier l’accès</button>
         </div>
       </form>
     </dialog>

@@ -182,6 +182,7 @@ Console.WriteLine($"FINAL: {checks} checks passed.");
 using (var authentication = new Workspace(Path.Combine(root, "authentication")))
 {
     var replies = new ConnectionFixture();
+    Check(authentication.State().GetProperty("sourceMode").GetString() == "token", "new source access defaults to token mode");
     authentication.CreateClient = (c, a) => new ForgejoClient(c, a, replies.Handler());
     authentication.VerifyTools = () => throw new PublisherException("Git fixture unavailable");
     async Task<JsonElement> SignIn(bool token = false)
@@ -199,28 +200,74 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     var tokenConnected = await SignIn(true);
     Check(tokenConnected.GetProperty("connected").GetBoolean() && tokenConnected.GetProperty("repositories").GetArrayLength() == 1, "repository-scoped token uses supplied login without profile permission");
     Check(replies.ProfileRequests == 0, "no read:user endpoint queried for connection or repository listing");
+    authentication.VerifyTools = () => throw new AccessFailure("network", "synthetic connection interrupted after login");
+    var interrupted = await SignIn(true);
+    Check(!interrupted.GetProperty("connected").GetBoolean() && interrupted.GetProperty("repositories").GetArrayLength() == 0 && interrupted.GetProperty("referenceErrorKind").GetString() == "network", "connection lost after login disables stale repository choices and retains network category");
+    authentication.VerifyTools = () => throw new PublisherException("Git fixture unavailable");
     replies.Reject = true;
     var rejected = await SignIn();
     Check(!rejected.GetProperty("connected").GetBoolean() && rejected.GetProperty("repositories").GetArrayLength() == 0, "failed reconnect clears previous account repository list");
     Check(!rejected.GetProperty("error").GetString()!.Contains("synthetic-password"), "authentication failure never exposes submitted password");
+    Check(rejected.GetProperty("errorKind").GetString() == "authentication", "401 is an authentication failure rather than a network error");
+    replies.Reject = false; await SignIn(true);
+    var beforeSource = authentication.State().GetProperty("connection").GetRawText();
+    var patchName = "patch-" + Guid.NewGuid().ToString("N");
+    var patch = new ForgejoConnection("http://fixture.invalid", "fixture", patchName);
+    var destinationTarget = PublicationAccessSettings.CredentialTarget(patch);
+    Check(destinationTarget != patch.CredentialTarget, "publication credential has its own role even for an identical repository");
+    async Task<JsonElement> ConfigurePatch(bool tokenMode, bool remember, string secret)
+    {
+        authentication.Start(new("publication-access", JsonSerializer.SerializeToElement(new { repository = patch.Server + "/" + patch.Owner + "/" + patch.Repository, user = "fixture", secret, token = tokenMode, remember })));
+        var deadline = DateTime.UtcNow.AddSeconds(5); JsonElement result;
+        do { await Task.Delay(20); result = authentication.State(); } while (result.GetProperty("busy").GetBoolean() && DateTime.UtcNow < deadline);
+        return result;
+    }
+    try
+    {
+        var destination = await ConfigurePatch(true, true, "synthetic-write-token");
+        Check(destination.GetProperty("error").GetString() == "" && destination.GetProperty("publicationAccessStatus").GetString()!.Contains("écriture non testée"), "destination verified without pretending write permission has been tested");
+        Check(StarSeagulls.Publisher.Windows.WindowsCredentials.Read(destinationTarget) == "token synthetic-write-token", "publication token stored under independent Windows credential");
+        Check(destination.GetProperty("connected").GetBoolean() && destination.GetProperty("connection").GetRawText() == beforeSource, "configuring publication never substitutes source connection");
+        Check(!destination.GetRawText().Contains("synthetic-write-token"), "publication secret absent from state and logs");
+        var settingsText = File.ReadAllText(Path.Combine(root, "authentication", "forgejo-publication-access.json"));
+        Check(!settingsText.Contains("synthetic-write-token") && settingsText.Contains(patchName), "only publication path, mode and login saved in settings");
+        var wrongMode = await ConfigurePatch(false, false, "");
+        Check(wrongMode.GetProperty("error").GetString() != "", "token is never silently reused as password mode");
+        replies.Status = HttpStatusCode.Forbidden;
+        var forbidden = await ConfigurePatch(true, false, "synthetic-write-token");
+        Check(forbidden.GetProperty("errorKind").GetString() == "permission" && forbidden.GetProperty("connected").GetBoolean(), "destination 403 distinguished from network without disconnecting source");
+        replies.Status = HttpStatusCode.OK; replies.NetworkFailure = true;
+        var offline = await SignIn(true);
+        Check(offline.GetProperty("errorKind").GetString() == "network", "network loss is distinguished from token rights");
+        replies.NetworkFailure = false;
+        Check(replies.Methods.All(m => m == HttpMethod.Get), "access verification never sends a commit, tag or release");
+    }
+    finally { StarSeagulls.Publisher.Windows.WindowsCredentials.Forget(destinationTarget); }
 }
 checks += await WebGitChecks.Run(root);
+checks += await AccessErrorChecks.Run();
 Console.WriteLine($"ALL: {checks} checks passed.");
 
 internal sealed class ConnectionFixture
 {
     internal bool Reject;
     internal int ProfileRequests;
+    internal HttpStatusCode Status = HttpStatusCode.OK;
+    internal bool NetworkFailure;
+    internal List<HttpMethod> Methods = [];
     internal HttpMessageHandler Handler() => new Reply(this);
     private sealed class Reply(ConnectionFixture fixture) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            fixture.Methods.Add(request.Method);
+            if (fixture.NetworkFailure) throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic network failure");
+            if (fixture.Status != HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(fixture.Status));
             if (request.RequestUri!.AbsolutePath == "/api/v1/user")
             { fixture.ProfileRequests++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
             if (fixture.Reject) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             var first = request.RequestUri!.Query.Contains("page=1&", StringComparison.Ordinal);
-            var json = request.RequestUri.AbsolutePath == "/api/v1/user" ? "{\"login\":\"fixture\"}" : first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";
+            var json = request.RequestUri.AbsolutePath.StartsWith("/api/v1/repos/") ? JsonSerializer.Serialize(new { full_name = request.RequestUri.AbsolutePath[14..] }) : first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
         }
     }

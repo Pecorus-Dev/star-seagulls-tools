@@ -122,10 +122,12 @@ public sealed class ForgejoClient : IDisposable
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new PublisherException("Connexion refusée. Vérifiez l'identifiant et le mot de passe ou le jeton. Si la double authentification est activée, activez Utiliser un jeton dans la partie connexion.");
-            if (response.StatusCode == HttpStatusCode.NotFound) throw new PublisherException("Dépôt ou publication introuvable, ou accès non autorisé.");
-            if (!response.IsSuccessStatusCode) throw new PublisherException($"Lecture Forgejo impossible (HTTP {(int)response.StatusCode}). Aucune actualisation n'est validée.");
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                throw new AccessFailure("authentication", "Identification refusée (401) : jeton invalide ou expiré, ou identifiant/mot de passe incorrect. Reconnectez-vous avec un accès valide.");
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+                throw new AccessFailure("permission", "Droits insuffisants (403) pour cette opération. Vérifiez les permissions du jeton et les dépôts auxquels il est limité.");
+            if (response.StatusCode == HttpStatusCode.NotFound) throw new AccessFailure("not-found-or-hidden", "Dépôt ou publication introuvable, ou masqué par les droits de cet accès (404). Vérifiez la cible et les dépôts autorisés du jeton.");
+            if (!response.IsSuccessStatusCode) throw new AccessFailure((int)response.StatusCode >= 500 ? "server" : "http", $"Le serveur Forgejo a répondu HTTP {(int)response.StatusCode}. Réessayez ou vérifiez son état ; cette réponse ne prouve pas un mauvais identifiant.");
             using var bytes = new MemoryStream(); using var stream = await response.Content.ReadAsStreamAsync(ct);
             var buffer = new byte[8192]; int read;
             while ((read = await stream.ReadAsync(buffer, ct)) != 0)
@@ -135,8 +137,8 @@ public sealed class ForgejoClient : IDisposable
             }
             return JsonDocument.Parse(bytes.ToArray(), new() { MaxDepth = 32 });
         }
-        catch (HttpRequestException) { throw new PublisherException("Connexion Forgejo impossible. Vérifiez l'adresse, le réseau et le certificat du serveur."); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new PublisherException("Forgejo n'a pas répondu à temps. Recommencez l'actualisation."); }
+        catch (HttpRequestException ex) { throw new AccessFailure(ex.HttpRequestError == HttpRequestError.SecureConnectionError ? "tls" : "network", ex.HttpRequestError == HttpRequestError.SecureConnectionError ? "Connexion TLS impossible : vérifiez le certificat du serveur. Aucun contournement de certificat n'est appliqué." : "Serveur Forgejo injoignable : vérifiez le réseau, le VPN et l'adresse. Cette erreur ne prouve pas un problème de jeton."); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new AccessFailure("timeout", "Le serveur Forgejo n'a pas répondu dans le délai prévu. Réessayez ; aucun refus d'identification n'a été reçu."); }
         catch (JsonException) { throw new PublisherException("Réponse Forgejo invalide : format JSON incompatible."); }
     }
     private static string Text(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : throw new PublisherException("Réponse Forgejo incompatible : champ texte manquant.");

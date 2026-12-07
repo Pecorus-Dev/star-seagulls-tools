@@ -44,4 +44,8 @@ public sealed record Acceptance(string ManifestSha256, string DistributedBetaInd
 public sealed record PublicationApproval(string ManifestSha256, string Channel, long Revision, string ApprovedBy);
 public sealed record PublicationReceipt(string Channel, string ManifestSha256, string IndexSha256, DateTimeOffset At, string ApprovedBy);
 
-public sealed class PublisherException(string message) : Exception(message);
+public class PublisherException(string message) : Exception(message);
+public sealed class AccessFailure(string kind, string message) : PublisherException(message)
+{
+    public string Kind { get; } = kind;
+}

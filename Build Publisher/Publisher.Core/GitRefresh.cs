@@ -14,9 +14,12 @@ public sealed partial class GitSource
         using var registration = ct.Register(() => { try { process.Kill(true); } catch (InvalidOperationException) { } });
         var error = process.StandardError.ReadToEndAsync(ct); using var output = new MemoryStream();
         await process.StandardOutput.BaseStream.CopyToAsync(output, ct); await process.WaitForExitAsync(ct);
-        if (process.ExitCode != 0) throw new PublisherException(httpAccess != null
-            ? "Lecture Git/LFS Web impossible. Vérifiez l'accès au dépôt et les droits du compte ou du jeton. Aucun accès SSH n'est utilisé."
-            : "Actualisation Git impossible. Vérifiez Forgejo, le VPN et l'accès SSH. " + await error);
+        if (process.ExitCode != 0)
+        {
+            var diagnostic = await error;
+            if (httpAccess != null) throw GitHttpAccess.Failure(diagnostic);
+            throw new PublisherException("Actualisation Git impossible. Vérifiez Forgejo, le VPN et l'accès SSH. " + diagnostic);
+        }
         return output.ToArray();
     }
     // The caller pins the selected target origin; the default preserves historical game workflows.

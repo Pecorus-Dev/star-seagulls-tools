@@ -33,4 +33,16 @@ public sealed class GitHttpAccess
         foreach (var name in new[] { "GIT_TRACE", "GIT_TRACE_PACKET", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF", "GIT_TRANSFER_TRACE" }) info.Environment[name] = "0";
     }
     public override string ToString() => "Forgejo Git Web access (redacted)";
+    public static AccessFailure Failure(string error)
+    {
+        var text = error.ToLowerInvariant();
+        bool Status(string value) => System.Text.RegularExpressions.Regex.IsMatch(text, @"(?:http(?:/\d+(?:\.\d+)?)?(?:\s+status)?|returned error|status(?:\s*code)?)\s*[:=]?\s*" + value + @"\b");
+        if (text.Contains("certificate") || text.Contains("ssl peer")) return new("tls", "Connexion TLS Git/LFS refusée : vérifiez le certificat du serveur.");
+        if (text.Contains("timed out") || text.Contains("timeout")) return new("timeout", "Délai de réponse Git/LFS dépassé. Réessayez lorsque le serveur répond.");
+        if (text.Contains("could not resolve") || text.Contains("failed to connect") || text.Contains("connection refused") || text.Contains("no such host") || text.Contains("connection reset")) return new("network", "Serveur Git/LFS injoignable ou connexion interrompue. Vérifiez le réseau et le VPN.");
+        if (Status("403")) return new("permission", "Droits insuffisants pour lire Git/LFS (403). Vérifiez la portée et les dépôts autorisés du jeton.");
+        if (Status("401") || text.Contains("authentication failed")) return new("authentication", "Identification Git/LFS refusée : jeton invalide ou expiré, ou identifiants incorrects.");
+        if (Status("404") || text.Contains("repository not found")) return new("not-found-or-hidden", "Dépôt Git/LFS introuvable ou masqué par les droits de cet accès (404).");
+        return new("git-web", "Lecture Git/LFS Web impossible. Consultez la cible et les prérequis locaux ; la cause ne permet pas de conclure à un mauvais jeton. Aucun SSH n'est utilisé.");
+    }
 }

@@ -48,7 +48,7 @@ internal static class WindowsCredentials
         var pointer = Marshal.StringToCoTaskMemUni(token);
         try
         {
-            var value = new Credential { Type = 1, TargetName = target, CredentialBlobSize = (uint)Encoding.Unicode.GetByteCount(token), CredentialBlob = pointer, Persist = 2, UserName = "Forgejo read access" };
+            var value = new Credential { Type = 1, TargetName = target, CredentialBlobSize = (uint)Encoding.Unicode.GetByteCount(token), CredentialBlob = pointer, Persist = 2, UserName = target.StartsWith("StarSeagullsPublisher/ForgejoPublication/", StringComparison.Ordinal) ? "Forgejo publication access" : "Forgejo read access" };
             if (!WriteNative(ref value, 0)) throw new PublisherException("Impossible de mémoriser l'autorisation dans Windows.");
         }
         finally { Marshal.ZeroFreeCoTaskMemUnicode(pointer); }

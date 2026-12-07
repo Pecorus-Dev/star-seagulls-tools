@@ -13,6 +13,10 @@ Le parcours Forgejo de cette interface utilise désormais **API, Git et LFS par
 HTTP(S), avec le même compte ou jeton**, sans OpenSSH ni clé SSH. Git/LFS restent
 embarqués. Les sections historiques Windows ci-dessous ne décrivent pas ce nouveau
 transport Web.
+Le panneau d'accès distingue maintenant les jetons de **lecture des sources**
+et d'**écriture des patchs**, avec mémorisation Windows indépendante et jeton
+par défaut. Le stockage de la destination n'active pas encore sa publication.
+Les erreurs réseau, authentification, droits, délai et certificat sont séparées.
 
 La [connexion Forgejo](docs/forgejo-connection-step.md) est intégrée au fil d'Ariane, avec choix du dépôt par liste API, propriétaire automatique, jeton visible et mémorisation facultative. Les sources affichent le nombre de publications et la date du dernier rafraîchissement ; les journaux identifient le patch par son tag.
 
