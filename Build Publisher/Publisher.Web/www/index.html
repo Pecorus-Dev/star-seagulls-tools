@@ -26,6 +26,7 @@
           <option value="150">150 %</option>
           <option value="175">175 %</option>
           <option value="200">200 %</option></select
+        ><button id="drafts">Brouillons…</button
         ><button id="packages">Paquets locaux…</button
         ><button id="settings">Connexion…</button
         ><button id="quit" class="quiet">Quitter Publisher</button>
@@ -227,6 +228,29 @@
         de travail.
       </p>
       <div id="package-list"></div>
+    </dialog>
+    <dialog id="patch-publications-dialog">
+      <div class="section-heading">
+        <h2>Publications du dépôt Patch</h2>
+        <button id="patch-publications-close" aria-label="Fermer">×</button>
+      </div>
+      <p class="muted">
+        Consultation Forgejo en lecture seule. Ces publications sont distinctes
+        des brouillons enregistrés sur ce poste.
+      </p>
+      <div id="patch-publications-list"></div>
+    </dialog>
+    <dialog id="draft-name-dialog">
+      <form id="draft-name-form" method="dialog">
+        <h2 id="draft-name-title">Nom du brouillon</h2>
+        <label for="draft-name">Nom</label
+        ><input id="draft-name" maxlength="80" required />
+        <p id="draft-name-error" role="alert" class="blocker" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" id="draft-name-cancel">Annuler</button
+          ><button type="submit" class="primary">Enregistrer</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="confirm">
       <form method="dialog">

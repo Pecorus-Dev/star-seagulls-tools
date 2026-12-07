@@ -143,7 +143,13 @@ fichiers modifiables correspondant aux filtres ; les exclusions protégées
 restent non modifiables. Le paquet complet inclut les modifications du serveur
 localhost, sans créer une édition Solo indépendante.
 
-Un seul `draft.json` est actualisé après les commandes validées. Les champs
+Les préparations sont désormais des **brouillons nommés**, conservés séparément
+dans `drafts/<identité>.json` dans le profil privé. Le menu **Brouillons** permet
+de créer, reprendre, renommer, archiver et restaurer chaque préparation. Créer
+un brouillon ne remplace plus les autres. Le précédent brouillon Web est copié
+dans ce catalogue au premier démarrage, sans effacer sa sauvegarde d'origine.
+`draft.json` demeure une copie de travail du brouillon actif pour la continuité
+avec les versions antérieures. Les champs
 visibles sont enregistrés avant un retour ou la commande Quitter de la page.
 Fermer simplement l'onglet ne valide pas ses saisies en cours : le dernier état
 validé demeure disponible dans le programme. La fermeture via l'icône conserve
@@ -158,6 +164,25 @@ elle retrouve l'étape enregistrée lorsque les décisions sont encore valides.
 Un rapport antérieur n'est jamais considéré comme vérifié après redémarrage.
 Le paquet conservé peut être consulté séparément ; le retour restaure tout le
 contexte du paquet associé au brouillon, sans substituer le paquet consulté.
+Si le brouillon possède déjà un export local et que sources, décisions, notes,
+version et empreintes correspondent encore, cet export est rétabli après
+contrôle, sans nouvelle fabrication ni faux conflit de version. **Modifier le
+brouillon associé** reprend au contraire les réglages après revérification des
+sources. Un export absent ou altéré n'est jamais réutilisé silencieusement.
+
+L'avertissement de version occupée propose **Archiver l'export et refaire cette
+version**. Les exports reconnus sont déplacés dans `.publisher-archives` sous
+le dossier de sortie choisi ; **Paquets locaux** permet leur restauration tant
+que la destination est libre. L'archivage ne supprime pas les fichiers et ne
+modifie pas de publication distante. Les dossiers sans manifeste Publisher,
+les sources, caches et installations du jeu sont refusés. Aucun écrasement
+n'est autorisé lors d'une restauration.
+
+**Publications Forgejo du Patch** consulte séparément les publications et leurs
+notes avec l'accès au dépôt Patch configuré. Cette consultation est en lecture
+seule, ne crée pas de brouillon à partir d'une publication et ne modifie aucun
+tag ou fichier distant. L'accès manquant est demandé uniquement à l'ouverture
+de cette consultation. L'envoi effectif vers Forgejo reste non raccordé.
 
 Le réglage de lecture de 90 à 200 % est conservé dans le profil. Le journal
 redimensionnable se trouve entre les commandes d'activité et Précédent/Suivant.

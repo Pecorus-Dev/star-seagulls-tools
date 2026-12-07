@@ -45,7 +45,8 @@ if (args.Length == 2 && args[0] is "--preview-file" or "--preview-stall-file" or
         await PreviewCommand("decision", new { paths = new[] { "data/strings.pak", "data/new.xml", "cloud/data/special_values.xml" }, usage = "shared" });
         await PreviewCommand("content", new { });
         await PreviewCommand("stash", new { version = "fixture.1", output, first = true, minLauncher = 1, notes = "Synthetic preview" });
-        Directory.CreateDirectory(Path.Combine(output, "fixture.1"));
+        await PreviewCommand("version", new { version = "fixture.1", output, first = true, minLauncher = 1, notes = "Synthetic preview" });
+        await PreviewCommand("analyze", new { }); await PreviewCommand("prepare", new { }); await PreviewCommand("go", new { step = 3 });
     }
     File.WriteAllBytes(args[1], Json.Bytes(new { url = host.LaunchUrl, original, modified, output, profile }));
     await quit.Task;
@@ -179,6 +180,7 @@ using (var reopened = new Workspace(profile))
     Check(reopened.State().GetProperty("package").GetRawText() == beforeConsultation, "return restores complete current package identity and status");
 }
 Console.WriteLine($"{checks} checks passed. Private synthetic fixtures retained at {root}");
+checks += await DraftChecks.Run(root, profile, output);
 
 // Exercise the real STA message loop, NotifyIcon, dispatcher and browser-quit callback.
 // The injected browser opener prevents opening or manipulating the user's browser.
@@ -279,6 +281,9 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
         Check(StarSeagulls.Publisher.Windows.WindowsCredentials.Read(destinationTarget) == "token synthetic-write-token", "publication token stored under independent Windows credential");
         Check(destination.GetProperty("connected").GetBoolean() && destination.GetProperty("connection").GetRawText() == beforeSource, "configuring publication never substitutes source connection");
         Check(!destination.GetRawText().Contains("synthetic-write-token"), "publication secret absent from state and logs");
+        authentication.Start(new("patch-publications", JsonSerializer.SerializeToElement(new { })));
+        while (authentication.State().GetProperty("busy").GetBoolean()) await Task.Delay(20);
+        Check(authentication.State().GetProperty("error").GetString() == "" && authentication.State().GetProperty("patchPublications").GetArrayLength() == 1 && authentication.State().GetProperty("connected").GetBoolean(), "Patch publication catalog is read separately without replacing source connection or draft");
         var settingsText = File.ReadAllText(Path.Combine(root, "authentication", "forgejo-publication-access.json"));
         var restartedProfile = Path.Combine(root, "remembered-only"); Directory.CreateDirectory(restartedProfile);
         File.WriteAllText(Path.Combine(restartedProfile, "forgejo-publication-access.json"), settingsText);
@@ -341,6 +346,7 @@ internal sealed class ConnectionFixture
             { fixture.ProfileRequests++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
             if (fixture.Reject) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             var first = request.RequestUri!.Query.Contains("page=1&", StringComparison.Ordinal);
+            if (request.RequestUri.AbsolutePath.EndsWith("/releases")) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(first ? "[{\"id\":1,\"name\":\"Published patch\",\"tag_name\":\"v1\",\"body\":\"Published notes\",\"published_at\":\"2026-12-01T10:00:00Z\",\"prerelease\":true,\"draft\":false}]" : "[]") });
             var json = request.RequestUri.AbsolutePath.StartsWith("/api/v1/repos/") ? JsonSerializer.Serialize(new { full_name = request.RequestUri.AbsolutePath[14..] }) : first ? "[{\"owner\":{\"login\":\"forgejo\"},\"name\":\"Star-Seagulls-Game\",\"full_name\":\"forgejo/Star-Seagulls-Game\",\"ssh_url\":\"ssh://git@fixture.invalid:22/forgejo/Star-Seagulls-Game.git\"}]" : "[]";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
         }

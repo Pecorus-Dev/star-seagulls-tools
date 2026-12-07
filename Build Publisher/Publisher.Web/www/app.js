@@ -31,6 +31,67 @@ let notesDirty = false;
 let lastStep = -1;
 let pollTask;
 let versionAvailable = null;
+let showArchivedDrafts = false,
+  draftNameTarget = null;
+$("drafts").addEventListener("click", async () => {
+  if (state.viewingRetained && !(await send("return"))) return;
+  if (await stash()) await send("home");
+});
+function nameDraft(id = null) {
+  $("draft-name-error").hidden = true;
+  draftNameTarget = id;
+  $("draft-name-title").textContent = id
+    ? "Renommer le brouillon"
+    : "Nouveau brouillon";
+  $("draft-name").value = id
+    ? state.savedPreparations.find((p) => p.id === id).name
+    : "Nouvelle préparation";
+  $("draft-name-dialog").showModal();
+}
+$("draft-name-cancel").addEventListener("click", () =>
+  $("draft-name-dialog").close(),
+);
+$("draft-name-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const action = draftNameTarget ? "rename-draft" : "new";
+  if (await send(action, { id: draftNameTarget, name: $("draft-name").value }))
+    $("draft-name-dialog").close();
+  else {
+    $("draft-name-error").textContent =
+      state.error || "Enregistrement impossible.";
+    $("draft-name-error").hidden = false;
+  }
+});
+$("patch-publications-close").addEventListener("click", () =>
+  $("patch-publications-dialog").close(),
+);
+async function showPatchPublications() {
+  if (!(await send("patch-publications"))) {
+    if (
+      ["publication-access-required", "authentication", "permission"].includes(
+        state.errorKind,
+      )
+    ) {
+      showConnection();
+      selectAccessTab(true);
+    }
+    return;
+  }
+  const list = $("patch-publications-list");
+  list.replaceChildren();
+  if (!state.patchPublications.length)
+    list.append(node("p", "Aucune publication trouvée dans le dépôt Patch."));
+  for (const release of state.patchPublications) {
+    const item = card(list, release.tag + " — " + release.title);
+    item.append(
+      node("p", new Date(release.publishedAt).toLocaleString("fr-FR"), {
+        className: "muted",
+      }),
+    );
+    item.append(node("p", release.notes, { className: "release-notes" }));
+  }
+  $("patch-publications-dialog").showModal();
+}
 $("reading-scale").addEventListener("change", async () => {
   const scale = Number($("reading-scale").value);
   if (state.viewingRetained || (await stash()))
@@ -38,6 +99,10 @@ $("reading-scale").addEventListener("change", async () => {
 });
 $("packages").addEventListener("click", async () => {
   if (!(await stash()) || !(await send("packages"))) return;
+  drawPackages();
+  $("package-dialog").showModal();
+});
+function drawPackages() {
   const list = $("package-list");
   list.replaceChildren();
   if (!state.catalog.length)
@@ -46,6 +111,16 @@ $("packages").addEventListener("click", async () => {
     );
   for (const p of state.catalog) {
     const item = card(list, p.version);
+    const associated = state.savedPreparations.find(
+      (d) => !d.archived && d.packageDirectory === p.directory,
+    );
+    if (associated)
+      item.append(
+        button("Modifier le brouillon associé", async () => {
+          if (await send("resume", { id: associated.id, edit: true }))
+            $("package-dialog").close();
+        }),
+      );
     add(
       item,
       node("p", "Build " + p.build, { className: "muted" }),
@@ -53,10 +128,38 @@ $("packages").addEventListener("click", async () => {
         if (await send("open-package", { directory: p.directory }))
           $("package-dialog").close();
       }),
+      button("Archiver l’export local", async () => {
+        if (
+          !(await confirmAction(
+            "Archiver cet export ?",
+            "L’export local sera déplacé dans les archives et sa version pourra être préparée à nouveau. Vous pourrez le restaurer. Aucune publication distante ne sera modifiée.",
+          ))
+        )
+          return;
+        if (
+          await send("archive-export", {
+            directory: p.directory,
+            output: state.draft.output,
+          })
+        ) {
+          await send("packages");
+          drawPackages();
+        }
+      }),
     );
   }
-  $("package-dialog").showModal();
-});
+  for (const archived of state.exportArchives || []) {
+    const item = card(list, archived.version + " — archive locale");
+    item.append(
+      button("Restaurer l’export", async () => {
+        if (await send("restore-export", { id: archived.id })) {
+          await send("packages");
+          drawPackages();
+        }
+      }),
+    );
+  }
+}
 $("close-packages").addEventListener("click", () =>
   $("package-dialog").close(),
 );
@@ -474,41 +577,68 @@ function render() {
       ),
     );
     const c = card(section, "Votre espace de travail");
-    if (state.saved)
-      c.append(
-        node(
-          "p",
-          (state.saved.version || "Version non définie") +
-            " · " +
-            titles[state.saved.step] +
-            (state.saved.savedAt
-              ? " · " + new Date(state.saved.savedAt).toLocaleString("fr-FR")
-              : ""),
-          { className: "muted" },
-        ),
-      );
     const actions = node("div", null, { className: "actions" });
-    if (state.hasDraft)
-      actions.append(
-        button("Reprendre ma préparation", () => send("resume"), "primary"),
-      );
     actions.append(
       button(
-        "Nouvelle préparation",
-        async () => {
-          if (
-            !state.hasDraft ||
-            (await confirmAction(
-              "Nouvelle préparation ?",
-              "Le brouillon Web précédent sera remplacé. Les paquets conservés restent intacts.",
-            ))
-          )
-            await send("new");
-        },
+        "Nouveau brouillon",
+        () => nameDraft(),
         state.hasDraft ? "" : "primary",
       ),
     );
     c.append(actions);
+    actions.append(
+      button("Publications Forgejo du Patch…", showPatchPublications),
+    );
+    c.append(
+      button(
+        showArchivedDrafts
+          ? "Masquer les brouillons archivés"
+          : "Afficher les brouillons archivés",
+        () => {
+          showArchivedDrafts = !showArchivedDrafts;
+          render();
+        },
+      ),
+    );
+    for (const saved of state.savedPreparations || []) {
+      if (saved.archived && !showArchivedDrafts) continue;
+      const item = card(c, saved.name + (saved.archived ? " — archivé" : ""));
+      item.append(
+        node(
+          "p",
+          `${saved.version || "Version non définie"} · ${titles[saved.step]} · ${new Date(saved.savedAt).toLocaleString("fr-FR")}${saved.hasPackage ? " · export local conservé" : ""}`,
+          { className: "muted" },
+        ),
+      );
+      const tools = node("div", null, { className: "toolbar" });
+      if (!saved.archived) {
+        tools.append(
+          button(
+            "Reprendre le brouillon",
+            () => send("resume", { id: saved.id }),
+            "primary",
+          ),
+        );
+        tools.append(button("Renommer", () => nameDraft(saved.id)));
+        tools.append(
+          button("Archiver le brouillon", async () => {
+            if (
+              await confirmAction(
+                "Archiver ce brouillon ?",
+                "Le brouillon restera restaurable. Ses exports locaux seront conservés.",
+              )
+            )
+              await send("archive-draft", { id: saved.id });
+          }),
+        );
+      } else
+        tools.append(
+          button("Restaurer le brouillon", () =>
+            send("restore-draft", { id: saved.id }),
+          ),
+        );
+      item.append(tools);
+    }
     add(
       section,
       node(
@@ -911,6 +1041,28 @@ function version(section) {
     { role: "status", className: "muted" },
   );
   c.append(availability);
+  const replaceExport = button(
+    "Archiver l’export et refaire cette version",
+    async () => {
+      if (
+        !(await confirmAction(
+          "Refaire cet export local ?",
+          "L’export existant sera conservé dans les archives. La même version pourra être préparée à nouveau localement. Les publications distantes restent inchangées.",
+        ))
+      )
+        return;
+      if (!(await stash())) return;
+      if (
+        await send("archive-export", {
+          version: versionField.value,
+          output: outputField.value,
+        })
+      )
+        render();
+    },
+  );
+  replaceExport.hidden = true;
+  c.append(replaceExport);
   versionField.setAttribute("aria-describedby", "version-availability");
   availability.id = "version-availability";
   const notes = field(
@@ -983,12 +1135,14 @@ function version(section) {
       if (query !== availabilityQuery || !versionField.isConnected) return;
       availability.textContent = result.message;
       availability.className = result.available ? "muted" : "blocker";
+      replaceExport.hidden = !result.occupied;
       versionAvailable = result.available;
       $("next").disabled = !versionAvailable;
     } catch (e) {
       if (query !== availabilityQuery || !versionField.isConnected) return;
       availability.textContent = "Disponibilité non vérifiée : " + e.message;
       availability.className = "blocker";
+      replaceExport.hidden = true;
       versionAvailable = false;
       $("next").disabled = true;
     }
@@ -1002,6 +1156,7 @@ function version(section) {
       availability.textContent =
         "Vérification de la disponibilité de cette version…";
       availability.className = "muted";
+      replaceExport.hidden = true;
       availabilityTimer = setTimeout(checkAvailability, 250);
     });
   checkAvailability();
@@ -1218,6 +1373,9 @@ function paintActivity() {
   $("connection-error").hidden =
     !state.error || state.errorAction !== "connect";
   $("publication-access-status").textContent = state.publicationAccessStatus;
+  $("save-state").textContent = state.home
+    ? "Brouillons enregistrés sur ce poste"
+    : `Brouillon « ${state.activePreparationName} » — sauvegarde automatique`;
   const sourceLocked = !state.home && state.draft.step > 1;
   $("connection-form").inert = state.busy || sourceLocked;
   $("source-access-lock").hidden = !sourceLocked;
@@ -1245,6 +1403,8 @@ async function refreshState() {
       next.refreshedAt,
       next.catalog,
       next.viewingRetained,
+      next.home ? next.savedPreparations : null,
+      next.activePreparationId,
       next.home ? next.saved : null,
     ]);
     state = next;
@@ -1256,6 +1416,7 @@ async function refreshState() {
     $("connection-form").querySelector("button[type=submit]").disabled =
       state.busy;
     $("settings").disabled = state.busy;
+    $("drafts").disabled = state.busy;
     $("packages").disabled = state.busy || state.viewingRetained;
     $("quit").disabled = state.busy;
     if (!state.busy && !state.home) {
