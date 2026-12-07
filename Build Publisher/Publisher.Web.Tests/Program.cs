@@ -7,6 +7,7 @@ using StarSeagulls.Publisher.Web;
 
 var root = Path.Combine(Path.GetTempPath(), "PublisherWebTests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
+if (args.Length == 2 && args[0] == "--preview-publication-file") { await PublicationChecks.Run(root, args[1]); return; }
 var checks = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS " + name); }
 void Write(string folder, string path, string value) { var destination = Path.Combine(folder, path); Directory.CreateDirectory(Path.GetDirectoryName(destination)!); File.WriteAllText(destination, value, new UTF8Encoding(false)); }
@@ -321,6 +322,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
 }
 checks += await WebGitChecks.Run(root);
 checks += await AccessErrorChecks.Run();
+checks += await PublicationChecks.Run(root);
 Console.WriteLine($"ALL: {checks} checks passed.");
 
 internal sealed class ConnectionFixture

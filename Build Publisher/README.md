@@ -5,8 +5,8 @@ Une [première interface Web locale](docs/local-web-interface.md) est disponible
 `./publish-web.ps1` produit `Publisher.Web.exe` : navigateur local, icône Windows
 pour rouvrir/quitter, brouillon séparé, lecture de 90 à 200 %, journal redimensionnable
 et préparation via le moteur existant. Fermer l'onglet laisse le programme actif ;
-Quitter l'arrête. Les transferts Forgejo Patch/Web et la promotion ne sont pas encore
-raccordés dans cette première interface. L'ancien programme et son brouillon restent
+Quitter l'arrête. La [publication Forgejo et la distribution signée](docs/web-publication.md)
+sont accessibles depuis l'écran final, avec contrôle et confirmation séparés. L'ancien programme et son brouillon restent
 intacts. Voir le document lié pour les prérequis, commandes, essais et limites.
 
 Le parcours Forgejo de cette interface utilise désormais **API, Git et LFS par
@@ -15,7 +15,7 @@ embarqués. Les sections historiques Windows ci-dessous ne décrivent pas ce nou
 transport Web.
 Le panneau d'accès distingue maintenant les jetons de **lecture des sources**
 et d'**écriture des patchs**, avec mémorisation Windows indépendante et jeton
-par défaut. Le stockage de la destination n'active pas encore sa publication.
+par défaut. La vérification d'accès seule ne publie rien ; l'envoi exige une confirmation du paquet précis.
 Les erreurs réseau, authentification, droits, délai et certificat sont séparées.
 
 La [connexion Forgejo](docs/forgejo-connection-step.md) est intégrée au fil d'Ariane, avec choix du dépôt par liste API, propriétaire automatique, jeton visible et mémorisation facultative. Les sources affichent le nombre de publications et la date du dernier rafraîchissement ; les journaux identifient le patch par son tag.

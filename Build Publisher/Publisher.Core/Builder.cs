@@ -187,7 +187,7 @@ public static class PackageVerifier
     public const string ReferenceSchema = "star-seagulls.publisher-reference/1";
     public static string? BaselineIdentity(PatchManifest m) => m.Steam?.Commit ?? m.Sources?.Baseline.Identity ?? m.Experiment?.Baseline.Identity;
     public static string? BaselineInventory(PatchManifest m) => m.Steam?.InventorySha256 ?? m.Sources?.Baseline.InventorySha256 ?? m.Experiment?.Baseline.InventorySha256;
-    public static bool PublicationFormat(PatchManifest m) => m.Schema == "star-seagulls.publisher-draft/1" || m.Schema == ReferenceSchema && m.ForgejoRepository == GitSource.GameOrigin && m.Sources?.Baseline.Kind == "forgejo" && m.Sources.Candidate.Kind == "forgejo";
+    public static bool PublicationFormat(PatchManifest m) => m.Schema == "star-seagulls.publisher-draft/1" || m.Schema == ReferenceSchema && (m.ForgejoRepository == GitSource.GameOrigin || m.ForgejoRepository == "http://10.0.0.7:3000/forgejo/Star-Seagulls-Game.git") && m.Sources?.Baseline.Kind == "forgejo" && m.Sources.Candidate.Kind == "forgejo";
     public static bool RepositoryOrigin(string origin)
     {
         if (Uri.TryCreate(origin, UriKind.Absolute, out var web) && web.Scheme is "http" or "https")

@@ -121,7 +121,8 @@ persistés dans `forgejo-publication-access.json` sont le serveur/dépôt, le no
 de compte et le mode ; aucun secret n'y figure. **Vérifier l'accès** consulte
 uniquement les métadonnées du dépôt. Cette lecture ne prouve pas le droit
 d'écriture effectif du jeton : aucun commit/tag/publication de test n'est créé.
-Le statut le rappelle et l'envoi demeure non raccordé.
+Le statut le rappelle. L'envoi effectif est une action distincte dans l'écran final,
+décrite dans [Publication Web](web-publication.md).
 
 En mode mot de passe, le nom du compte peut être mémorisé comme paramètre non secret, séparément du
 jeton conservé dans Windows. Les secrets restent dans l'environnement des processus enfants,
@@ -203,7 +204,7 @@ n'est autorisé lors d'une restauration.
 notes avec l'accès au dépôt Patch configuré. Cette consultation est en lecture
 seule, ne crée pas de brouillon à partir d'une publication et ne modifie aucun
 tag ou fichier distant. L'accès manquant est demandé uniquement à l'ouverture
-de cette consultation. L'envoi effectif vers Forgejo reste non raccordé.
+de cette consultation. L'envoi effectif vers Forgejo est disponible dans l'écran final.
 
 Le réglage de lecture de 90 à 200 % est conservé dans le profil. Le journal
 redimensionnable se trouve entre les commandes d'activité et Précédent/Suivant.
@@ -224,7 +225,8 @@ Le contrôle de disponibilité ne crée aucun dossier ni paquet ; il ne remplace
 pas le futur contrôle des versions publiées dans Forgejo.
 La lecture Forgejo est revérifiée à l'ouverture d'une préparation qui en a besoin ; l'accès au
 dépôt Patch n'est pas exigé pour comparer les sources ou fabriquer un paquet
-local. Les fonctions de publication réelles restent non raccordées.
+local. Les fonctions de publication sont séparées de cette préparation et exigent
+un contrôle puis une confirmation explicite.
 Lorsqu'un accès Patch est déjà mémorisé ou disponible dans la session, il est
 également revérifié en lecture sans afficher de demande de secret. Son absence
 ou son échec laisse la préparation des sources disponible ; il devra être
@@ -253,14 +255,12 @@ anciens paquets sont conservés sans déplacement ni suppression automatique.
 ## Limites de cette tranche
 
 Cette migration réutilise `Publisher.Core` et ses formats sans modifier les
-contrats Launcher/Web. Elle prépare des paquets locaux vérifiés. Les fonctions
-de publication bêta, signature, promotion stable et transfert réel ne sont pas
-exposées dans cette première interface Web. Aucun accès d'écriture Forgejo ou
-SFTP n'est utilisé. Le dépôt Forgejo Patch, l'historique distant automatique,
-les variantes serveur et ZIP restent des raccordements distincts à réaliser.
-L'historique local exige encore un manifeste précédent vérifié ou la
-confirmation explicite d'un premier paquet ; son absence ne prouve pas une
-première publication.
+contrats Launcher/Web. Le [raccordement de publication](web-publication.md)
+expose maintenant Forgejo (commit, tag, ZIP, release), l'historique distant,
+la distribution signée et la promotion stable. Les contrats réellement adoptés,
+clés et validations restent nécessaires pour l'annonce Web. Les variantes
+serveur ne sont pas générées. Sans historique Forgejo configuré, le parcours
+local conserve le manifeste précédent ou la déclaration explicite du premier paquet.
 
 L'ancien exécutable Windows est conservé pendant la migration. Ce document
 ne présente pas la nouvelle interface comme un remplacement fonctionnel de

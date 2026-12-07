@@ -97,6 +97,9 @@ public sealed partial class Workspace : IDisposable
         if (File.Exists(publicationFile))
         { try { publicationAccess = Json.Read<PublicationAccessSettings>(publicationFile); publicationAccess.Connection.Validate(); publicationAccessStatus = "Accès mémorisé — à revérifier"; } catch (Exception ex) when (ex is IOException or JsonException or PublisherException) { publicationAccess = null; } }
         InitializeSourceSettings(); InitializeDrafts();
+        var websitePathFile = Path.Combine(this.profile, "website-settings-path.json");
+        if (File.Exists(websitePathFile))
+        { try { websiteSettingsPath = Json.Read<string>(websitePathFile); } catch (Exception ex) when (ex is IOException or JsonException) { } }
     }
     private WebDraft Defaults() => new("star-seagulls.publisher-web/1", 1, sourcePreferences.BaselineMode, sourcePreferences.CandidateMode, "", "", "", 0, "", "",
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarSeagullsPublisher", "packages"), "", false, 1, [], null, null, null, true);
@@ -109,7 +112,7 @@ public sealed partial class Workspace : IDisposable
             return JsonSerializer.SerializeToElement(new
         {
             home = retainedPackage == null && home, busy, canCancel, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode,
-            publicationAccess, publicationAccessStatus, publicationAccessVerified, patchPublications, sourcePreferences, sourcesConfigured, errorKind, referenceErrorKind, errorAction,
+            publicationAccess, publicationAccessStatus, publicationAccessVerified, patchPublications, publicationReview, websiteSettingsPath, publicationStatus = PublicationStatus(displayed), sourcePreferences, sourcesConfigured, errorKind, referenceErrorKind, errorAction,
             verifiedAccessCount = (access != null && sourceReachable ? 1 : 0) + (publicationAccessVerified ? 1 : 0),
             savedPreparations = preparations.Select(p => new { p.Id, p.Name, p.SavedAt, p.Archived, p.Data.Version, p.Data.Step, p.Data.Connection, packageDirectory = p.Data.Package, hasPackage = p.Data.Package != null }).ToArray(), activePreparationId, activePreparationName, exportArchives,
             hasDraft = preparations.Any(p => !p.Archived), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null && sourceReachable, targetValidated,
@@ -139,10 +142,11 @@ public sealed partial class Workspace : IDisposable
         lock (gate)
         {
             if (busy || closing) throw new PublisherException("Attendez la fin de l'opération en cours.");
-            if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget" or "archive-export")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
+            destinationFailure = false;
+            if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget" or "archive-export" or "publication-review" or "publication-confirm")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
             busy = true; error = ""; errorKind = ""; errorAction = ""; percentage = null; detail = ""; started = DateTimeOffset.UtcNow;
             operationCancellation = new();
-            canCancel = command.Action is "inspect" or "refresh" or "target" or "connect" or "repositories" or "source-check" or "publication-access" or "patch-publications";
+            canCancel = command.Action is "inspect" or "refresh" or "target" or "connect" or "repositories" or "source-check" or "publication-access" or "patch-publications" or "analyze" or "publication-review";
             if (command.Action == "patch-publications") { patchPublications = []; publicationAccessVerified = false; }
             if (command.Action == "publication-access") { patchPublications = []; publicationAccessVerified = false; publicationAccessStatus = "Vérification en cours"; }
             activity = command.Action switch
@@ -150,14 +154,14 @@ public sealed partial class Workspace : IDisposable
                 "patch-publications" => "Consultation des publications du dépôt Patch", "connect" => "Connexion à Forgejo", "source-check" => "Vérification de l'accès en lecture", "repositories" => "Lecture des dépôts", "target" => "Validation du dépôt",
                 "refresh" => "Actualisation des références", "inspect" => "Vérification des sources", "analyze" => "Vérification du paquet",
                 "prepare" => "Préparation du paquet", "resume" => "Reprise de la préparation", "display" => "Réglage de lecture", "go" => "Navigation",
-                "decision" => "Enregistrement des décisions", "origins" => "Choix des origines", "version" => "Validation de la version", "content" => "Validation du contenu", "publication-access" => "Vérification de l'accès au dépôt Patch", _ => "Enregistrement des choix"
+                "decision" => "Enregistrement des décisions", "origins" => "Choix des origines", "version" => "Validation de la version", "content" => "Validation du contenu", "publication-review" => "Contrôle des prérequis de publication", "publication-confirm" => "Publication du paquet", "publication-access" => "Vérification de l'accès au dépôt Patch", _ => "Enregistrement des choix"
             };
             Log(activity);
         }
         // Independent of a browser request or tab lifetime; no UI thread performs Git/hash work.
         _ = Task.Run(async () =>
         {
-            using var heartbeat = new System.Threading.Timer(_ => { lock (gate) { if (busy && canCancel) Log("Traitement toujours en cours — " + (detail.Length > 0 ? detail : activity)); } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+            using var heartbeat = new System.Threading.Timer(_ => { lock (gate) { if (busy) Log("Traitement toujours en cours — " + (detail.Length > 0 ? detail : activity)); } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
             try { await Execute(command); OperationToken.ThrowIfCancellationRequested(); lock (gate) { if (!home) Save(); Log("Opération terminée"); } }
             catch (Exception ex)
             {
@@ -168,7 +172,10 @@ public sealed partial class Workspace : IDisposable
                     errorKind = cancelled ? "cancelled" : ex is AccessFailure failure ? failure.Kind : "validation";
                     errorAction = command.Action;
                     if (cancelled && command.Action == "inspect") Invalidate(1);
-                    if (!cancelled && command.Action is not ("publication-access" or "publication-forget" or "patch-publications")) SourceFailure(ex);
+                    if (cancelled && command.Action == "analyze") { analysis = null; package = null; }
+                    if ((destinationFailure || command.Action is "publication-review" or "publication-confirm") && ex is AccessFailure)
+                    { publicationAccessVerified = false; publicationAccessStatus = "Dernière vérification en échec — " + error; }
+                    if (!cancelled && !destinationFailure && command.Action is not ("publication-access" or "publication-forget" or "patch-publications" or "publication-review" or "publication-confirm")) SourceFailure(ex);
                     if (command.Action == "publication-access") publicationAccessStatus = "Dernière vérification en échec — " + error;
                     Log(error);
                 }
@@ -243,6 +250,8 @@ public sealed partial class Workspace : IDisposable
                 var publicationFile = Path.Combine(profile, "forgejo-publication-access.json");
                 if (File.Exists(publicationFile)) File.WriteAllBytes(publicationFile, Json.Bytes<PublicationAccessSettings?>(null));
                 break;
+            case "publication-review": await ReviewPublication(data); break;
+            case "publication-confirm": await ConfirmPublication(data); break;
             case "packages":
                 var packages = new List<HistoryCandidate>();
                 if (Directory.Exists(draft.Output)) foreach (var directory in Directory.EnumerateDirectories(draft.Output))
@@ -396,7 +405,7 @@ public sealed partial class Workspace : IDisposable
                 if (available < 4 || baselineSource == null || candidateSource == null || baseline == null || candidate == null) throw new PublisherException("Complétez les étapes précédentes.");
                 PackagePlanning.RequireAvailableVersion(draft.Output, draft.Version);
                 await VerifyRelease();
-                var previous = Previous();
+                var previous = await ResolvePrevious();
                 var rulesFile = Path.Combine(profile, "content-rules.json"); var notesFile = Path.Combine(profile, "release-notes.md");
                 File.WriteAllBytes(rulesFile, Json.Bytes(draft.Rules)); File.WriteAllText(notesFile, draft.Notes);
                 var build = previous == null ? 1 : checked(PackageVerifier.ReadManifest(previous).Build + 1);

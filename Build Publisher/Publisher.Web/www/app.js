@@ -1168,10 +1168,22 @@ function version(section) {
   history.append(
     node(
       "p",
-      "Le raccordement à l’historique Forgejo Patch fera l’objet d’une étape distincte. Cette version conserve le contrôle explicite de l’historique.",
+      state.publicationAccess &&
+        d.baselineMode === "forgejo" &&
+        d.candidateMode === "forgejo"
+        ? "L’historique sera récupéré automatiquement dans le dépôt Patch lors de la vérification. Le premier paquet sera déterminé par cette lecture complète."
+        : "Sans dépôt Patch configuré, choisissez un manifeste local précédent ou confirmez le premier paquet.",
       { className: "muted" },
     ),
   );
+  if (
+    state.publicationAccess &&
+    d.baselineMode === "forgejo" &&
+    d.candidateMode === "forgejo"
+  ) {
+    $("previous").closest(".field").hidden = true;
+    $("first").closest("label").hidden = true;
+  }
   const details = node("details");
   details.append(
     node("summary", "Dossier de sortie et compatibilité launcher"),
@@ -1318,6 +1330,7 @@ function report(section) {
     section.append(wrap);
   }
 }
+let websiteSettingsPath = "";
 function packagePage(section) {
   const p = state.package;
   if (!p) {
@@ -1328,7 +1341,7 @@ function packagePage(section) {
     section,
     p.experimental
       ? "Essai privé — publication indisponible"
-      : "Paquet préparé localement",
+      : "Paquet prêt à publier",
   );
   const stats = node("div", null, { className: "report-summary" });
   for (const [value, label] of [
@@ -1341,24 +1354,180 @@ function packagePage(section) {
     stats.append(x);
   }
   c.append(stats);
-  c.append(
-    node(
-      "p",
-      "Le paquet est conservé. Aucune transmission à Forgejo, au site Web ou au launcher n’a été effectuée.",
-      { className: "muted" },
-    ),
-  );
+  const status = state.publicationStatus;
+  if (status?.forgejo) {
+    const r = status.forgejo;
+    c.append(
+      node(
+        "p",
+        `Forgejo : publication ${r.channel} confirmée le ${new Date(r.at).toLocaleString("fr-FR")} dans ${r.repository}.`,
+        { className: "connected" },
+      ),
+    );
+  } else
+    c.append(
+      node("p", "Aucune publication Forgejo confirmée pour ce manifeste.", {
+        className: "muted",
+      }),
+    );
+  for (const r of status?.website || [])
+    c.append(
+      node(
+        "p",
+        `Launcher : annonce ${r.channel} confirmée le ${new Date(r.at).toLocaleString("fr-FR")}.`,
+        { className: "connected" },
+      ),
+    );
+  if (!status?.website?.length)
+    c.append(
+      node(
+        "p",
+        "Aucune distribution au launcher confirmée pour ce manifeste.",
+        { className: "muted" },
+      ),
+    );
   const details = node("details");
   details.append(node("summary", "Emplacement et empreinte du manifeste"));
   add(details, node("p", p.directory), node("code", p.manifestSha256));
   c.append(details);
-  section.append(
+  if (p.experimental) {
+    c.append(
+      node(
+        "p",
+        "Cet essai reste privé. Préparez une publication distincte pour distribuer son contenu.",
+      ),
+    );
+    return;
+  }
+  const f = card(section, "1. Publication dans Forgejo");
+  const target = state.publicationAccess?.connection;
+  f.append(
     node(
-      "div",
-      "Publication bêta et promotion stable indisponibles dans cette première interface Web : le raccordement des destinations et ses validations restent à réaliser.",
-      { className: "blocker" },
+      "p",
+      target
+        ? `${target.server}/${target.owner}/${target.repository}`
+        : "Choisissez le dépôt Patch avec son accès d’écriture.",
     ),
   );
+  f.append(
+    node(
+      "p",
+      "Un commit conserve le manifeste et les notes. Le tag identifie cette version et la publication contient le ZIP du patch. Cela ne met pas à jour le launcher.",
+      { className: "muted" },
+    ),
+  );
+  f.append(
+    button("Configurer l’accès d’écriture…", () => {
+      showConnection();
+      selectAccessTab(true);
+    }),
+  );
+  const channel = select(
+    "forgejo-channel",
+    [
+      { value: "beta", label: "Bêta" },
+      { value: "stable", label: "Stable" },
+    ],
+    status?.forgejo?.channel ||
+      (/beta|alpha|rc|test/i.test(p.version) ? "beta" : "stable"),
+  );
+  add(
+    f,
+    node("label", "Canal Forgejo", { htmlFor: "forgejo-channel" }),
+    channel,
+  );
+  f.append(
+    button(
+      "Contrôler la publication Forgejo",
+      async () => {
+        if (
+          !(await send("publication-review", {
+            kind: "forgejo",
+            channel: channel.value,
+          }))
+        ) {
+          if (
+            [
+              "publication-access-required",
+              "authentication",
+              "permission",
+            ].includes(state.errorKind)
+          ) {
+            showConnection();
+            selectAccessTab(true);
+          }
+          return;
+        }
+        await confirmPublication();
+      },
+      "primary",
+    ),
+  );
+  const w = card(section, "2. Distribution au launcher");
+  w.append(
+    node(
+      "p",
+      "Les fichiers sont transférés vers le stockage du site, contrôlés par HTTPS, puis annoncés dans le canal signé. La promotion stable exige la recette de la bêta distribuée.",
+      { className: "muted" },
+    ),
+  );
+  const webChannel = select(
+    "website-channel",
+    [
+      { value: "beta", label: "Publier en bêta" },
+      { value: "stable", label: "Promouvoir en stable" },
+    ],
+    "beta",
+  );
+  add(
+    w,
+    node("label", "Canal du patch", { htmlFor: "website-channel" }),
+    webChannel,
+  );
+  const path = field(
+    w,
+    "Configuration privée de distribution (fichier JSON)",
+    "website-settings",
+    websiteSettingsPath || state.websiteSettingsPath || "",
+  );
+  path.addEventListener("input", () => (websiteSettingsPath = path.value));
+  const help = node("details");
+  help.append(node("summary", "Prérequis de distribution"));
+  help.append(
+    node(
+      "p",
+      "Ce fichier référence le contrat adopté, les validations du paquet précis et les clés privées conservées hors Git. Le transfert au site utilise son accès SSH dédié ; Forgejo utilise uniquement l’API Web. Aucun secret n’est affiché dans le journal.",
+    ),
+  );
+  w.append(help);
+  w.append(
+    button(
+      "Contrôler la distribution",
+      async () => {
+        if (
+          await send("publication-review", {
+            kind: "website",
+            channel: webChannel.value,
+            settings: path.value,
+          })
+        )
+          await confirmPublication();
+      },
+      "primary",
+    ),
+  );
+}
+async function confirmPublication() {
+  const r = state.publicationReview;
+  if (!r) return;
+  if (
+    !(await confirmAction(
+      "Confirmer l’envoi réel ?",
+      `Version : ${r.version}\nCanal : ${r.channel}\nDestination : ${r.destination}\nManifeste : ${r.manifestSha256}\n${r.kind === "forgejo" ? "Le commit, le tag et la publication Patch seront créés. Le launcher reste inchangé." : "Les fichiers seront transférés puis le canal du launcher sera mis à jour."}`,
+    ))
+  )
+    return;
+  await send("publication-confirm", { reviewId: r.id, confirmed: true });
 }
 function paintActivity() {
   if (!state) return;
@@ -1380,7 +1549,7 @@ function paintActivity() {
   $("connectivity").title =
     `Lecture des sources : ${state.connected ? "validée" : "à vérifier"}. ` +
     `Accès au dépôt Patch : ${state.publicationAccessVerified ? "validé" : "à vérifier"}. ` +
-    "Le droit d’écriture effectif n’a pas été testé.";
+    state.publicationAccessStatus;
   if (!state.connected) {
     // Drop old options immediately, including while a new sign-in is still in flight.
     for (const id of ["repository", "baseline-ref", "release-ref"]) {
@@ -1472,6 +1641,9 @@ async function refreshState() {
       next.baselines,
       next.report,
       next.package,
+      next.publicationStatus,
+      next.publicationReview,
+      next.publicationAccess,
       next.refreshedAt,
       next.catalog,
       next.viewingRetained,
