@@ -40,9 +40,18 @@ La sortie dépendante du framework nécessite les runtimes **.NET Desktop 8** et
 ```
 
 La variante autonome n'est pas attestée tant qu'elle n'a pas été compilée et
-testée séparément. Git, Git LFS et SSH restent des prérequis locaux ; le script
-écrit les chemins Git/SSH dans `publisher-tools.json` de la sortie. Il ne change
-pas le PATH partagé. Aucun serveur Web public n'est requis.
+testée séparément. Pour compiler, Git, Git LFS et SSH doivent être disponibles.
+Le script copie la distribution Git complète (outils auxiliaires, LFS et notices
+de licence compris) dans `tools/git` du paquet privé. `publisher-tools.json`
+référence ce Git relativement à son propre dossier : une mise à jour de Codex
+ou un déplacement du paquet ne périme plus un chemin de runtime versionné.
+Conserver le dossier de livraison complet, pas seulement l'exécutable.
+SSH reste fourni par le client OpenSSH Windows local. Le script ne change pas
+le PATH partagé. Aucun serveur Web public n'est requis.
+
+L'authentification HTTP du compte Forgejo est distincte du chargement Git/SSH
+des références. Les prérequis Git/SSH sont contrôlés avant la création du cache ;
+une erreur d'outil local ne doit pas être interprétée comme un refus du mot de passe.
 
 Profil par défaut : `%LOCALAPPDATA%/StarSeagullsPublisher/web`. Un profil isolé
 peut être choisi avec `--data-directory <chemin absolu>`. Il doit rester privé,

@@ -330,6 +330,9 @@ public sealed class Workspace : IDisposable
     {
         try
         {
+            // A successful HTTP sign-in does not prove that the local Git/SSH tools are available.
+            // Check before creating a cache or issuing repository operations.
+            _ = ExternalTools.ResolveGit(); _ = ExternalTools.ResolveSsh();
             using var client = Client();
             Progress("Lecture du dépôt cible"); var identity = await client.TestSelectedRepository();
             Progress("Chargement des publications et des références Git");
