@@ -26,6 +26,7 @@ public sealed class Workspace : IDisposable
     private PublicationAccessSettings? publicationAccess;
     private ForgejoAuthorization? publicationAuthorization;
     private string publicationAccessStatus = "Non configuré";
+    private bool publicationAccessVerified;
     private bool rememberAccess;
     private bool sourceReachable;
     private ForgejoConnection? connection;
@@ -101,7 +102,8 @@ public sealed class Workspace : IDisposable
             return JsonSerializer.SerializeToElement(new
         {
             home = retainedPackage == null && home, busy, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode,
-            publicationAccess, publicationAccessStatus, errorKind, referenceErrorKind, errorAction,
+            publicationAccess, publicationAccessStatus, publicationAccessVerified, errorKind, referenceErrorKind, errorAction,
+            verifiedAccessCount = (access != null && sourceReachable ? 1 : 0) + (publicationAccessVerified ? 1 : 0),
             hasDraft = File.Exists(draftPath), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null && sourceReachable, targetValidated,
             viewingRetained = retainedPackage != null,
             saved = savedDraft == null ? null : new { savedDraft.Version, savedDraft.Step, savedDraft.Connection, savedAt },
@@ -125,7 +127,7 @@ public sealed class Workspace : IDisposable
             if (busy || closing) throw new PublisherException("Attendez la fin de l'opération en cours.");
             if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
             busy = true; error = ""; errorKind = ""; errorAction = ""; percentage = null; detail = ""; started = DateTimeOffset.UtcNow;
-            if (command.Action == "publication-access") publicationAccessStatus = "Vérification en cours";
+            if (command.Action == "publication-access") { publicationAccessVerified = false; publicationAccessStatus = "Vérification en cours"; }
             activity = command.Action switch
             {
                 "connect" => "Connexion à Forgejo", "repositories" => "Lecture des dépôts", "target" => "Validation du dépôt",
@@ -187,7 +189,7 @@ public sealed class Workspace : IDisposable
                 await ConfigurePublicationAccess(data); break;
             case "publication-forget":
                 if (publicationAccess != null) WindowsCredentials.Forget(PublicationAccessSettings.CredentialTarget(publicationAccess.Connection));
-                lock (gate) { publicationAccess = null; publicationAuthorization = null; publicationAccessStatus = "Accès oublié"; }
+                lock (gate) { publicationAccess = null; publicationAuthorization = null; publicationAccessVerified = false; publicationAccessStatus = "Accès oublié"; }
                 var publicationFile = Path.Combine(profile, "forgejo-publication-access.json");
                 if (File.Exists(publicationFile)) File.WriteAllBytes(publicationFile, Json.Bytes<PublicationAccessSettings?>(null));
                 break;
@@ -409,6 +411,7 @@ public sealed class Workspace : IDisposable
         {
             publicationAccess = settings;
             publicationAuthorization = auth;
+            publicationAccessVerified = true;
             publicationAccessStatus = Flag(data, "remember") ? "Accès au dépôt confirmé et mémorisé — écriture non testée" : "Accès au dépôt confirmé — non mémorisé, écriture non testée";
         }
         Log("Dépôt de publication vérifié en lecture. Aucun commit, tag ou paquet envoyé.");

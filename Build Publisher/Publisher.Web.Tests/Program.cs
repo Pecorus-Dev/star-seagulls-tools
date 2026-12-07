@@ -182,6 +182,7 @@ Console.WriteLine($"FINAL: {checks} checks passed.");
 using (var authentication = new Workspace(Path.Combine(root, "authentication")))
 {
     var replies = new ConnectionFixture();
+    Check(authentication.State().GetProperty("verifiedAccessCount").GetInt32() == 0, "neither access is trusted before verification");
     Check(authentication.State().GetProperty("sourceMode").GetString() == "token", "new source access defaults to token mode");
     authentication.CreateClient = (c, a) => new ForgejoClient(c, a, replies.Handler());
     authentication.VerifyTools = () => throw new PublisherException("Git fixture unavailable");
@@ -194,6 +195,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     }
     Check(authentication.State().GetProperty("repositories").GetArrayLength() == 0, "no repositories displayed before authenticated account query");
     var connected = await SignIn();
+    Check(connected.GetProperty("verifiedAccessCount").GetInt32() == 1 && !connected.GetProperty("publicationAccessVerified").GetBoolean(), "source alone gives one verified access");
     Check(connected.GetProperty("connected").GetBoolean() && connected.GetProperty("repositories").GetArrayLength() == 1, "repositories come from successful API authentication");
     Check(connected.GetProperty("error").GetString() == "" && connected.GetProperty("referenceError").GetString()!.Contains("Git fixture"), "Git failure does not invalidate HTTP sign-in or request another password");
     Check(!connected.GetProperty("targetValidated").GetBoolean() && connected.GetProperty("baselines").GetArrayLength() == 0, "unverified references stay unavailable after Git failure");
@@ -225,22 +227,33 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
     try
     {
         var destination = await ConfigurePatch(true, true, "synthetic-write-token");
+        Check(destination.GetProperty("verifiedAccessCount").GetInt32() == 2 && destination.GetProperty("publicationAccessVerified").GetBoolean(), "both successful verifications give two validated accesses");
         Check(destination.GetProperty("publicationAccess").GetProperty("login").GetString() == "", "publication token needs no account login");
         Check(destination.GetProperty("error").GetString() == "" && destination.GetProperty("publicationAccessStatus").GetString()!.Contains("écriture non testée"), "destination verified without pretending write permission has been tested");
         Check(StarSeagulls.Publisher.Windows.WindowsCredentials.Read(destinationTarget) == "token synthetic-write-token", "publication token stored under independent Windows credential");
         Check(destination.GetProperty("connected").GetBoolean() && destination.GetProperty("connection").GetRawText() == beforeSource, "configuring publication never substitutes source connection");
         Check(!destination.GetRawText().Contains("synthetic-write-token"), "publication secret absent from state and logs");
         var settingsText = File.ReadAllText(Path.Combine(root, "authentication", "forgejo-publication-access.json"));
+        var restartedProfile = Path.Combine(root, "remembered-only"); Directory.CreateDirectory(restartedProfile);
+        File.WriteAllText(Path.Combine(restartedProfile, "forgejo-publication-access.json"), settingsText);
+        using (var restarted = new Workspace(restartedProfile))
+            Check(restarted.State().GetProperty("verifiedAccessCount").GetInt32() == 0 && !restarted.State().GetProperty("publicationAccessVerified").GetBoolean(), "remembered destination never restores a verified flag after restart");
         Check(!settingsText.Contains("synthetic-write-token") && settingsText.Contains(patchName), "only publication path, mode and login saved in settings");
         var wrongMode = await ConfigurePatch(false, false, "");
+        Check(wrongMode.GetProperty("verifiedAccessCount").GetInt32() == 1, "failed destination recheck removes its previous validation");
         Check(wrongMode.GetProperty("error").GetString() != "", "token is never silently reused as password mode");
         replies.Status = HttpStatusCode.Forbidden;
         var forbidden = await ConfigurePatch(true, false, "synthetic-write-token");
+        Check(forbidden.GetProperty("verifiedAccessCount").GetInt32() == 1 && !forbidden.GetProperty("publicationAccessVerified").GetBoolean(), "destination permission denial retains only source validation");
         Check(forbidden.GetProperty("errorKind").GetString() == "permission" && forbidden.GetProperty("connected").GetBoolean(), "destination 403 distinguished from network without disconnecting source");
-        replies.Status = HttpStatusCode.OK; replies.NetworkFailure = true;
+        replies.Status = HttpStatusCode.OK; await ConfigurePatch(true, false, "synthetic-write-token"); replies.NetworkFailure = true;
         var offline = await SignIn(true);
+        Check(offline.GetProperty("verifiedAccessCount").GetInt32() == 1 && offline.GetProperty("publicationAccessVerified").GetBoolean() && !offline.GetProperty("connected").GetBoolean(), "source failure retains independently verified destination only");
         Check(offline.GetProperty("errorKind").GetString() == "network", "network loss is distinguished from token rights");
         replies.NetworkFailure = false;
+        authentication.Start(new("publication-forget", JsonSerializer.SerializeToElement(new { })));
+        while (authentication.State().GetProperty("busy").GetBoolean()) await Task.Delay(20);
+        Check(authentication.State().GetProperty("verifiedAccessCount").GetInt32() == 0, "forgetting last verified access clears global validation");
         Check(replies.Methods.All(m => m == HttpMethod.Get), "access verification never sends a commit, tag or release");
     }
     finally { StarSeagulls.Publisher.Windows.WindowsCredentials.Forget(destinationTarget); }

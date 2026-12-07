@@ -103,6 +103,9 @@ header {
 #connectivity.connected {
   color: #17643c;
 }
+#connectivity.partial {
+  color: #9a4d00;
+}
 nav {
   display: flex;
   gap: 0.4rem;

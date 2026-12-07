@@ -17,7 +17,8 @@
         </div>
       </div>
       <div class="top-actions">
-        <span id="connectivity" role="status">Forgejo déconnecté</span
+        <span id="connectivity" role="status"
+          >Forgejo déconnecté — 0/2 accès validé</span
         ><select id="reading-scale" aria-label="Taille de lecture">
           <option value="90">90 %</option>
           <option value="100" selected>100 %</option>
@@ -136,7 +137,7 @@
         <p id="connection-error" role="alert" class="blocker" hidden></p>
         <label class="check"
           ><input type="checkbox" id="remember-access" checked /> Mémoriser
-          l’accès dans Windows</label
+          l’accès</label
         >
         <p class="muted">
           API, Git et LFS utilisent cet accès Web. Aucun droit read:user ni clé
@@ -196,7 +197,7 @@
         </p>
         <label class="check"
           ><input id="publication-remember" type="checkbox" checked /> Mémoriser
-          séparément dans Windows</label
+          l’accès</label
         >
         <p id="publication-access-status" role="status" class="muted"></p>
         <p class="muted">

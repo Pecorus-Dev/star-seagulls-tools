@@ -95,6 +95,12 @@ serveur local. La validation Git/LFS sur le Forgejo réel avec un jeton du
 mainteneur reste à effectuer ; un succès avec le mot de passe ne la remplace pas.
 L'accès source est verrouillé après la sélection des sources ; revenir en
 arrière pour le modifier. Le réglage de destination reste accessible.
+Les deux cases portent le libellé **Mémoriser l'accès**. Le bandeau global
+compte les accès vérifiés pendant cette session : 0/2 en rouge, 1/2 en orange
+avec le rôle validé, 2/2 en vert. La mémorisation seule ne vaut pas validation.
+Une nouvelle vérification du dépôt Patch retire son ancien état validé
+jusqu'au succès ; un échec ne conserve pas un faux statut vert. La validation
+du dépôt Patch reste une lecture de métadonnées, sans preuve du droit d'écriture.
 
 L'accès de publication dispose de son propre espace Windows
 `StarSeagullsPublisher/ForgejoPublication/…`, distinct de celui de lecture même

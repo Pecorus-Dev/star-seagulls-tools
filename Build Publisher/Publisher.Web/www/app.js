@@ -1064,10 +1064,19 @@ function paintActivity() {
   $("main").inert = state.busy;
   for (const id of ["next", "back", "settings", "quit"])
     if (state.busy) $(id).disabled = true;
-  $("connectivity").textContent = state.connected
-    ? "Forgejo connecté"
-    : "Forgejo déconnecté";
-  $("connectivity").className = state.connected ? "connected" : "";
+  const accessCount = state.verifiedAccessCount;
+  $("connectivity").textContent =
+    accessCount === 2
+      ? "Forgejo connecté — 2/2 accès validés"
+      : accessCount === 1
+        ? `Forgejo — 1/2 accès validé (${state.connected ? "lecture" : "dépôt Patch"})`
+        : "Forgejo déconnecté — 0/2 accès validé";
+  $("connectivity").className =
+    accessCount === 2 ? "connected" : accessCount === 1 ? "partial" : "";
+  $("connectivity").title =
+    `Lecture des sources : ${state.connected ? "validée" : "à vérifier"}. ` +
+    `Accès au dépôt Patch : ${state.publicationAccessVerified ? "validé" : "à vérifier"}. ` +
+    "Le droit d’écriture effectif n’a pas été testé.";
   if (!state.connected) {
     // Drop old options immediately, including while a new sign-in is still in flight.
     for (const id of ["repository", "baseline-ref", "release-ref"]) {
