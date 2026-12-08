@@ -111,6 +111,18 @@ nav button {
 }
 .settings-menu {
   position: relative;
+  margin: 0;
+}
+.top-actions > button,
+.top-actions > #reading-scale,
+.top-actions > .settings-menu > summary {
+  height: 2.6rem;
+  min-height: 2.6rem;
+}
+.top-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .settings-menu summary {
   cursor: pointer;
