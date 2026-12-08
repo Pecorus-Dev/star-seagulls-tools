@@ -22,6 +22,7 @@ public sealed partial class Workspace
     private void ApplySourceSettings(JsonElement data)
     {
         var settings = new SourceOriginSettings(Text(data, "baselineMode"), Text(data, "candidateMode")); ValidateOrigins(settings);
+        if (!home && (draft.BaselineMode != settings.BaselineMode || draft.CandidateMode != settings.CandidateMode)) RequireSourceChange(data);
         if (home || Flag(data, "remember"))
             RememberSourceSettings(settings);
         if (!home && (draft.BaselineMode != settings.BaselineMode || draft.CandidateMode != settings.CandidateMode))

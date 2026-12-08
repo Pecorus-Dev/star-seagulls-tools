@@ -37,8 +37,12 @@ internal static class DraftChecks
         await Run("home", new { });
         await Run("new", new { name = "Essai suivant" });
         var secondId = workspace.State().GetProperty("activePreparationId").GetString()!;
+        Check(workspace.State().GetProperty("savedPreparations").EnumerateArray().Single(p => p.GetProperty("id").GetString() == secondId).GetProperty("resumeKind").GetString() == "empty", "empty draft does not advertise a useful resume");
+        await Run("resume", new {id = secondId}, false);
+        Check(workspace.State().GetProperty("activePreparationId").GetString() == secondId, "empty draft rejection leaves current preparation intact");
         var savedOrigins = await Run("source-settings", new { baselineMode = "local", candidateMode = "local", remember = false });
         Check(savedOrigins.GetProperty("draft").GetProperty("step").GetInt32() == 1 && savedOrigins.GetProperty("draft").GetProperty("baselineMode").GetString() == "local", "source settings open selection directly without an origin step");
+        Check(!workspace.State().GetProperty("sourcesVerified").GetBoolean() && workspace.State().GetProperty("report").ValueKind == JsonValueKind.Null && workspace.State().GetProperty("package").ValueKind == JsonValueKind.Null, "new draft never inherits earlier runtime sources or prepared artifact");
         Check(firstId != secondId && workspace.State().GetProperty("savedPreparations").GetArrayLength() >= 2, "new named draft preserves earlier preparation");
         await Run("home", new { });
         await Run("archive-draft", new { id = firstId });

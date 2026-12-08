@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text;
 
 namespace StarSeagulls.Publisher.Web;
@@ -7,6 +8,34 @@ public sealed record SavedPreparation(string Id, string Name, DateTimeOffset Sav
 public sealed partial class Workspace
 {
     private List<SavedPreparation> preparations = [];
+    private readonly Dictionary<string, (string Kind, string Reason)> resumeStatuses = [];
+    private (string Kind, string Reason) ResumeStatus(SavedPreparation preparation)
+    {
+        if (resumeStatuses.TryGetValue(preparation.Id, out var cached)) return cached;
+        var d = preparation.Data;
+        var meaningful = d.Version.Length > 0 || d.Notes.Length > 0 || d.BaselineRef.Length > 0 || d.ReleaseId != 0 ||
+            d.BaselineLocal.Length > 0 || d.CandidateLocal.Length > 0 || d.Rules.Count > 0 || d.Package != null || d.Previous.Length > 0 || d.First;
+        var result = (Kind: meaningful ? "recover" : "empty", Reason: meaningful ? "Choix enregistrés récupérables ; sources à vérifier avant de poursuivre." : "Aucun choix de source, de contenu ou de version enregistré.");
+        if (meaningful && File.Exists(CheckpointFile(preparation.Id)))
+        {
+            try
+            {
+                SafePaths.RejectLinks(CheckpointFile(preparation.Id));
+                var point = Json.Read<DraftCheckpoint>(CheckpointFile(preparation.Id));
+                if (point.Schema == "star-seagulls.publisher-checkpoint/1" && point.Fingerprint == Fingerprint(d) && CheckpointPresent(point.Baseline) && CheckpointPresent(point.Candidate)) result = ("resume", "Reprise à l’étape enregistrée après contrôle des sources figées.");
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or PublisherException or UnauthorizedAccessException) { }
+        }
+        resumeStatuses[preparation.Id] = result; return result;
+    }
+    private static bool CheckpointPresent(SourceCheckpoint point)
+    {
+        if (!Directory.Exists(point.Repository)) return false;
+        if (point.Kind != "local") return point.Kind == "forgejo";
+        if (!point.Snapshot.Commit.StartsWith("local-sha256:", StringComparison.Ordinal)) return false;
+        var identity = point.Snapshot.Commit[13..]; Builder.Hash(identity);
+        return File.Exists(SafePaths.Under(point.Repository, "snapshots/" + identity + ".json"));
+    }
     private string activePreparationId = "", activePreparationName = "";
     private (string Directory, string Hash)? resumePackage;
     private string DraftStore => Path.Combine(profile, "drafts");
@@ -24,6 +53,7 @@ public sealed partial class Workspace
     }
     private void WritePreparation(SavedPreparation preparation)
     {
+        resumeStatuses.Remove(preparation.Id);
         var path = DraftFile(preparation.Id); SafePaths.RejectLinks(path);
         File.WriteAllBytes(path + ".pending", Json.Bytes(preparation)); File.Move(path + ".pending", path, true);
         lock (gate) preparations = preparations.Where(p => p.Id != preparation.Id).Append(preparation).OrderByDescending(p => p.SavedAt).ToList();

@@ -577,6 +577,18 @@ progress {
   font-size: 0.78rem;
   margin: 0;
 }
+.journal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 1.7rem;
+}
+#follow-log {
+  min-height: 1.6rem;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.75rem;
+}
 #log {
   height: calc(100% - 1.7rem);
   min-height: 60px;
@@ -641,6 +653,48 @@ dialog {
 }
 dialog::backdrop {
   background: #172a4670;
+}
+#confirm {
+  width: min(42rem, calc(100vw - 2rem));
+}
+#confirm form,
+#confirm-message {
+  min-width: 0;
+  max-width: 100%;
+}
+#confirm-message {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#confirm-message p {
+  margin: 0.75rem 0;
+}
+.confirm-facts {
+  margin: 0.8rem 0;
+  display: grid;
+  gap: 0.65rem;
+}
+.confirm-facts > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
+  gap: 0.75rem;
+}
+.confirm-facts dt {
+  font-weight: 600;
+}
+.confirm-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#confirm .dialog-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .confirm-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
 }
 .access-tabs {
   display: flex;

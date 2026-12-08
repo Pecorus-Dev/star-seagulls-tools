@@ -57,8 +57,13 @@
       </div>
       <div id="detail" class="operation-detail"></div>
       <div id="journal" hidden>
-        <label for="log">Journal de cette session</label
-        ><textarea
+        <div class="journal-heading">
+          <label for="log">Journal de cette session</label
+          ><button id="follow-log" type="button" hidden>
+            Reprendre le suivi
+          </button>
+        </div>
+        <textarea
           id="log"
           readonly
           spellcheck="false"
@@ -283,7 +288,7 @@
     <dialog id="confirm">
       <form method="dialog">
         <h2 id="confirm-title"></h2>
-        <p id="confirm-message"></p>
+        <div id="confirm-message"></div>
         <div class="dialog-actions">
           <button value="cancel">Annuler</button
           ><button value="yes" class="primary">Confirmer</button>

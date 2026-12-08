@@ -57,7 +57,7 @@ public sealed class LoopbackHost : IAsyncDisposable
         foreach (var entry in new[] { ("/", "index.html", "text/html; charset=utf-8"), ("/app.js", "app.js", "text/javascript; charset=utf-8"), ("/app.css", "app.css", "text/css; charset=utf-8") })
             app.MapGet(entry.Item1, () => Results.Stream(typeof(LoopbackHost).Assembly.GetManifestResourceStream("Publisher.Web.www." + entry.Item2)!, entry.Item3));
         app.MapGet("/api/state", () => workspace.State());
-        app.MapPost("/api/version-check", (VersionCheck request) => Results.Json(Workspace.CheckVersion(request)));
+        app.MapPost("/api/version-check", (VersionCheck request) => Results.Json(workspace.CheckVersionForDraft(request)));
         app.MapPost("/api/cancel", () => workspace.Cancel() ? Results.Accepted() : Results.Conflict(new { error = "Aucun traitement annulable en cours." }));
         app.MapPost("/api/command", (Command command) => { workspace.Start(command); return Results.Accepted(); });
         app.MapPost("/api/quit", () =>

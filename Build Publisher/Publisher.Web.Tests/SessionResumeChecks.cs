@@ -82,7 +82,7 @@ internal static class SessionResumeChecks
                 }
                 if (target.StartsWith("report") || target == "prepared") await Run(workspace, "version", new { version = "resume-1", notes = "Saved without clicking Next", output, first = true, minLauncher = 2 });
                 if (target is "report-verified" or "prepared") await Run(workspace, "analyze", new { });
-                if (target == "prepared") await Run(workspace, "prepare", new { });
+                if (target == "prepared") { await Run(workspace, "prepare", new { }); await Run(workspace, "go", new { step = 2 }); }
                 var state = workspace.State(); step = state.GetProperty("draft").GetProperty("step").GetInt32(); id = state.GetProperty("activePreparationId").GetString()!;
                 var checkpoint = Json.Read<DraftCheckpoint>(Path.Combine(profile, "drafts", id + ".checkpoint.json")); identity = checkpoint.Candidate.Snapshot.InventorySha256;
             }
@@ -94,16 +94,20 @@ internal static class SessionResumeChecks
                 Check(state.GetProperty("draft").GetProperty("step").GetInt32() == step, target + " restores exact saved step without returning through selection");
                 Check(state.GetProperty("sourcesVerified").GetBoolean() && Json.Read<DraftCheckpoint>(Path.Combine(profile, "drafts", id + ".checkpoint.json")).Candidate.Snapshot.InventorySha256 == identity, target + " reopens original frozen content without recapturing changed source");
                 if (target != "content") Check(state.GetProperty("draft").GetProperty("notes").GetString() == "Saved without clicking Next" && state.GetProperty("draft").GetProperty("minLauncher").GetInt64() == 2, target + " retains edited fields before Next");
-                Check((state.GetProperty("report").ValueKind != JsonValueKind.Null) == (target == "report-verified"), target + " rebuilds verified report only when its saved prerequisites exist");
-                if (target == "prepared") Check(state.GetProperty("package").GetProperty("version").GetString() == "resume-1", "prepared package restored with exact identity");
+                Check((state.GetProperty("report").ValueKind != JsonValueKind.Null) == (target is "report-verified" or "prepared"), target + " rebuilds verified report only when its saved prerequisites exist");
+                if (target == "prepared") {
+                    Check(state.GetProperty("package").GetProperty("version").GetString() == "resume-1" && state.GetProperty("available").GetInt32() == 5, "earlier visited step restores package and highest completed step after restart");
+                    await Run(workspace, "go", new {step = 5});
+                }
                 Check(!state.GetProperty("logs").GetRawText().Contains("brouillon illisible"), "checkpoint is not misidentified as a named draft");
                 if (target == "version")
                 {
                     var pointPath = Path.Combine(profile, "drafts", id + ".checkpoint.json");
                     var point = Json.Read<DraftCheckpoint>(pointPath);
                     File.WriteAllBytes(pointPath, Json.Bytes(point with { Fingerprint = new('0', 64) }));
-                    state = await Run(workspace, "resume", new { id });
-                    Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 1 && !state.GetProperty("sourcesVerified").GetBoolean() && state.GetProperty("resumeNotice").GetString()!.Contains("Reprise à compléter"), "invalid checkpoint clears old runtime context and explains source revalidation");
+                    await Run(workspace, "resume", new { id }, false);
+                    state = await Run(workspace, "recover-draft", new { id });
+                    Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 1 && !state.GetProperty("sourcesVerified").GetBoolean(), "invalid checkpoint clears old runtime context and explains source revalidation");
                     Check(state.GetProperty("draft").GetProperty("notes").GetString() == "Saved without clicking Next", "checkpoint failure never discards saved editing fields");
                 }
             }

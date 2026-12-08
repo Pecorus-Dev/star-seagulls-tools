@@ -69,10 +69,19 @@ ramène à la sélection avec une explication ; le programme ne conserve pas le
 contexte d’un autre brouillon. Une modification du manifeste précédent invalide
 le rapport, sans jeter les sources et réglages déjà rétablis.
 
-Les brouillons créés avant cette évolution ne disposent pas de ces informations.
-Ils gardent tous leurs champs mais nécessitent une première revérification des
-sources. Un message l’explique ; les sauvegardes suivantes deviennent directement
-reprenables. Les paquets publiés ne sont jamais modifiés par une reprise.
+L’accueil distingue les brouillons reprenables, les choix récupérables et les
+brouillons vides. **Reprendre le brouillon** n’est proposé que si l’état correspond
+aux choix sauvegardés et si ses caches/reçus existent. Le contrôle intégral des
+contenus et des identités distantes reste exécuté à la reprise : une disponibilité
+constatée à l’accueil ne garantit pas que les fichiers ou droits n’ont pas changé
+entre-temps.
+
+Sans état complet mais avec des informations utiles, **Récupérer les choix**
+ramène volontairement à la sélection des sources ; cette limite est expliquée
+sur la fiche avant le clic, sans alerte tardive d’« ancien brouillon ». Un brouillon
+vide conserve Renommer et Archiver, mais sa reprise est désactivée. Aucune donnée
+n’est supprimée automatiquement. Les paquets publiés ne sont jamais modifiés par
+une reprise.
 
 ## Présentation et recette
 
@@ -103,3 +112,55 @@ protocole par le launcher et les preuves de confiance restent à démontrer.
 
 Ce chantier d’interface n’a effectué ni transfert ni intervention serveur.
 Les validations de publication restent celles de [Publication Web](web-publication.md).
+
+## Retours arrière, journal et confirmation — correction du 8 décembre 2026
+
+La page visitée et la dernière étape validée sont désormais enregistrées séparément.
+Fermer après un retour aux sources ou au contenu ne fait pas perdre l’accès au
+rapport ni au paquet vérifié. Précédent et le bandeau consultent les étapes sans
+invalidation. Suivant sur les mêmes sources conserve les instantanés, sans copie
+locale ni téléchargement Git/LFS ; les mêmes décisions et paramètres ne détruisent
+pas les résultats. Un paquet propre au brouillon reste consultable même si sa
+version est naturellement déjà occupée sur disque ; il n’est jamais réécrit.
+
+Les champs sources et version/notes déjà contrôlés sont protégés en consultation.
+Une commande explicite autorise la modification avec une explication de ses effets.
+L’ouverture puis l’annulation de cette modification ne change aucun résultat.
+Les propositions de sources ne sont pas autosauvegardées avant validation ; une
+navigation qui les abandonne demande confirmation. Modifier réellement une décision
+après vérification demande aussi confirmation. Les recalculs concernent les étapes
+dépendantes ; les exports conservés ne sont jamais supprimés par cette invalidation.
+
+Lister les autres dépôts ne change pas la cible et peut être annulé. Une actualisation
+inchangée conserve les sources figées et les calculs. Des références déplacées ou
+disparues sont signalées ; leur adoption demande une modification explicite. Une
+panne réseau ne jette pas le travail local. Les gardes d’identité/intégrité avant
+préparation et publication restent actives.
+
+Pendant l’inspection, le compteur de fichiers ne remplace plus le chemin courant
+par un simple nom de phase. Le journal suit les nouvelles lignes tant qu’on ne le
+consulte pas. Un défilement vers le haut, une interaction clavier ou une sélection
+suspendent le suivi : le texte affiché reste figé pour permettre lecture et copie,
+même quand le tampon de session tourne. **Reprendre le suivi** affiche les dernières
+lignes reçues et revient en bas. Le tampon demeure borné (500 lignes côté session,
+200 transmises à l’interface) ; il ne constitue pas un historique disque illimité.
+
+La confirmation d’envoi sépare Version, Canal, Destination et Manifeste SHA-256.
+Les longues valeurs reviennent à la ligne ; la largeur du dialogue reste bornée
+par la fenêtre et les actions peuvent passer à la ligne. Aucun format signé ni
+contrat de distribution n’est modifié.
+
+Principes consultés : [GOV.UK, Check answers](https://design-system.service.gov.uk/patterns/check-answers/)
+et [Microsoft, Confirmations](https://learn.microsoft.com/en-us/windows/win32/uxguide/mess-confirm).
+Le guide Microsoft est ancien et utilisé pour ses principes de confirmation,
+pas comme certification visuelle actuelle. La consultation conserve les saisies ;
+les confirmations annoncent une conséquence importante, sans délai artificiel.
+
+Recette ajoutée : aller-retour sources/contenu/version/rapport/paquet sans changement,
+refus d’une modification non confirmée, annulation de modification, nouveau brouillon
+isolé, fermeture sur une étape antérieure puis restauration de la progression,
+actualisation Forgejo inchangée et absence de fetch Git/LFS sur Suivant inchangé.
+Le contrôle visuel synthétique a vérifié la pause/reprise du journal avec ajout
+continu de lignes, la conservation du paquet après les retours, et la confirmation
+sans défilement horizontal à 650×720 (100 %) et 1100×900 (200 %).
+Aucune publication réelle n’a été effectuée pendant cette recette.

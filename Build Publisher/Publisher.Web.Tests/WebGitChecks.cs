@@ -157,6 +157,17 @@ internal static class WebGitChecks
             await Run(workspace, "inspect", new { baselineRef = BaselineChoices.OriginalPrefix + "fixture", releaseId = 1 });
             await Run(workspace, "decision", new { paths = new[] { "data/lfs.bin" }, usage = "shared" });
             await Run(workspace, "content", new { });
+            var frozenState = workspace.State();
+            await Run(workspace, "repositories", new { });
+            Check(workspace.State().GetProperty("sourcesVerified").GetBoolean() && workspace.State().GetProperty("available").GetInt32() == 3, "browsing repository choices does not discard verified sources or later steps");
+            await Run(workspace, "cancel-target-edit", new { });
+            await Run(workspace, "refresh", new { });
+            Check(workspace.State().GetProperty("sourcesVerified").GetBoolean() && !workspace.State().GetProperty("referencesChanged").GetBoolean() && workspace.State().GetProperty("available").GetInt32() == 3, "unchanged reference refresh retains comparison and navigation frontier");
+            var beforeNoOp = authenticated;
+            await Run(workspace, "go", new {step=1});
+            await Run(workspace, "inspect", new {baselineRef = BaselineChoices.OriginalPrefix + "fixture", releaseId = 1});
+            Check(authenticated == beforeNoOp && workspace.State().GetProperty("available").GetInt32() == 3, "unchanged source Next never fetches Git or LFS and retains completed steps");
+            await Run(workspace, "go", new {step=3});
         }
         var networkBeforeResume = authenticated;
         using (var workspace = new Workspace(resumeProfile))

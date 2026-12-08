@@ -5,7 +5,7 @@ namespace StarSeagulls.Publisher.Web;
 public sealed record SourceCheckpoint(string Kind, string Repository, string Original, Snapshot Snapshot);
 public sealed record DraftCheckpoint(string Schema, string Fingerprint, SourceCheckpoint Baseline, SourceCheckpoint Candidate,
     RefreshedSources? References, List<ForgejoRelease> Releases, List<BaselineSelection> Baselines,
-    bool Analyzed, long Build, string? Previous, string? PreviousHash, string? Package, string? PackageHash);
+    bool Analyzed, long Build, string? Previous, string? PreviousHash, string? Package, string? PackageHash, int Available = 0);
 
 public sealed partial class Workspace
 {
@@ -25,7 +25,8 @@ public sealed partial class Workspace
         var checkpoint = new DraftCheckpoint("star-seagulls.publisher-checkpoint/1", Fingerprint(data),
             Point(baselineSource, baseline, data.BaselineLocal), Point(candidateSource, candidate, data.CandidateLocal),
             refreshed, releases, baselines, analysis != null, analysis?.Manifest.Build ?? 0, analysisPrevious,
-            analysisPrevious == null ? null : Json.FileHash(analysisPrevious), data.Package, data.PackageHash);
+            analysisPrevious == null ? null : Json.FileHash(analysisPrevious), data.Package, data.PackageHash, available);
+        resumeStatuses.Remove(activePreparationId);
         var path = CheckpointFile(activePreparationId); var bytes = Json.Bytes(checkpoint);
         if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) return;
         File.WriteAllBytes(path + ".pending", bytes); File.Move(path + ".pending", path, true);
@@ -77,28 +78,29 @@ public sealed partial class Workspace
             var original = ReopenSource(checkpoint.Baseline, saved.BaselineMode, saved.BaselineLocal);
             var modified = ReopenSource(checkpoint.Candidate, saved.CandidateMode, saved.CandidateLocal);
             var totalA = Count(original, checkpoint.Baseline.Snapshot.Commit); var total = totalA + Count(modified, checkpoint.Candidate.Snapshot.Commit);
-            var reanalyze = !edit && (saved.ResumeStep ?? saved.Step) == 4 && checkpoint.Analyzed;
+            var reanalyze = !edit && checkpoint.Analyzed;
             var range = reanalyze ? 70 : 95;
             var a = Read(original, checkpoint.Baseline.Snapshot.Commit, "Reprise : original de référence", 0, total, range);
             var b = Read(modified, checkpoint.Candidate.Snapshot.Commit, "Reprise : patch", totalA, total, range);
             if (a.InventorySha256 != checkpoint.Baseline.Snapshot.InventorySha256 || b.InventorySha256 != checkpoint.Candidate.Snapshot.InventorySha256) throw new PublisherException("Les contenus enregistrés ont changé.");
             var rules = ContentDecisions.Reconcile(a, b, saved.Rules).Select(ContentDecisions.Restored).ToList();
+            var frontier = checkpoint.Available > 0 ? checkpoint.Available : checkpoint.Package != null ? 5 : checkpoint.Analyzed ? 4 : 3;
             var target = edit ? 3 : Math.Clamp(saved.ResumeStep ?? saved.Step, 1, 5);
-            if (rules.Any(r => r.Usage == "review")) target = Math.Min(target, 2);
+            if (rules.Any(r => r.Usage == "review")) { target = Math.Min(target, 2); frontier = 2; }
             lock (gate)
             {
                 baselineSource = original; candidateSource = modified; baseline = a; candidate = b;
                 refreshed = checkpoint.References; releases = checkpoint.Releases; baselines = checkpoint.Baselines;
                 targetValidated = !NeedsForgejo || refreshed != null; refreshedAt = refreshed?.At;
                 draft = saved with { Rules = rules, Step = Math.Min(target, 4), ResumeStep = null };
-                available = draft.Step; resumeAt = 0;
+                available = Math.Max(draft.Step, Math.Min(frontier, 4)); resumeAt = 0;
             }
-            if (target == 5 && (saved.Package ?? checkpoint.Package) is { } packagePath && (saved.PackageHash ?? checkpoint.PackageHash) is { } packageHash)
+            if (!edit && frontier == 5 && (saved.Package ?? checkpoint.Package) is { } packagePath && (saved.PackageHash ?? checkpoint.PackageHash) is { } packageHash)
             {
                 resumePackage = (packagePath, packageHash);
                 if (!TryRestorePreparedPackage(a, b, rules)) resumeNotice = "Le paquet conservé est indisponible ; les choix du brouillon ont été restaurés.";
             }
-            else if (target >= 4 && checkpoint.Analyzed)
+            if (!edit && frontier >= 4 && checkpoint.Analyzed)
             {
                 if (checkpoint.Previous != null && (!File.Exists(checkpoint.Previous) || Json.FileHash(checkpoint.Previous) != checkpoint.PreviousHash))
                     throw new PublisherException("Le manifeste précédent a changé ; relancez la vérification du paquet.");
@@ -112,6 +114,7 @@ public sealed partial class Workspace
                 if (rebuilt.Report.Blockers.Count > 0) throw new PublisherException(string.Join("\n", rebuilt.Report.Blockers));
                 lock (gate) { analysis = rebuilt; analysisPrevious = checkpoint.Previous; }
             }
+            lock (gate) { draft = draft with { Step = Math.Min(target, available) }; sourcesEditing = targetEditing = versionEditing = referencesChanged = false; }
             Progress("Reprise du brouillon terminée", 100);
             Log(resumeNotice.Length == 0 ? "Reprise à l’étape enregistrée après contrôle des sources figées." : resumeNotice); return true;
         }
@@ -122,6 +125,7 @@ public sealed partial class Workspace
                 resumeNotice = "Reprise à compléter : " + ex.Message;
                 if (baseline == null || candidate == null)
                 { draft = saved with { Step = 1 }; resumeAt = Math.Max(1, saved.ResumeStep ?? saved.Step); available = 1; baselineSource = null; candidateSource = null; }
+                else { available = Math.Min(available, 3); draft = draft with { Step = Math.Min(draft.Step, 3), Package = null, PackageHash = null }; }
                 analysis = null; package = null;
             }
             Log(resumeNotice);

@@ -74,7 +74,7 @@ internal static class PublicationChecks
             if (state.GetProperty("busy").GetBoolean() || (state.GetProperty("error").GetString() == "") != success) throw new Exception(action + ": " + state.GetProperty("error").GetString());
             return state;
         }
-        await Run("resume", new { }); await Run("packages", new { }); await Run("open-package", new { directory });
+        await Run("recover-draft", new { }); await Run("packages", new { }); await Run("open-package", new { directory });
         await Run("publication-confirm", new { confirmed = true }, false);
         Check(true, "Web publication cannot execute without a reviewed plan");
         var webFixture = new PublicationFixture(config);
@@ -86,6 +86,7 @@ internal static class PublicationChecks
             var quit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             await using var host = await LoopbackHost.Start(workspace, () => quit.SetResult());
             File.WriteAllBytes(previewFile, Json.Bytes(new { url = host.LaunchUrl, directory, profile }));
+            _ = PreviewJournal.Append(workspace, quit.Task);
             await quit.Task; return count;
         }
         var reviewed = await Run("publication-review", new { kind = "forgejo", channel = "beta" });

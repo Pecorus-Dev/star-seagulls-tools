@@ -114,7 +114,7 @@ public sealed partial class Workspace : IDisposable
             home = retainedPackage == null && home, busy, canCancel, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode, startupChecking, sourceAccessStatus, resumeNotice,
             publicationAccess, publicationAccessStatus, publicationAccessVerified, patchPublications, publicationReview, websiteSettingsPath, publicationStatus = PublicationStatus(displayed), sourcePreferences, sourcesConfigured, errorKind, referenceErrorKind, errorAction,
             verifiedAccessCount = (access != null && sourceReachable ? 1 : 0) + (publicationAccessVerified ? 1 : 0),
-            savedPreparations = preparations.Select(p => new { p.Id, p.Name, p.SavedAt, p.Archived, p.Data.Version, Step = p.Data.ResumeStep ?? p.Data.Step, p.Data.Connection, packageDirectory = p.Data.Package, hasPackage = p.Data.Package != null }).ToArray(), activePreparationId, activePreparationName, exportArchives, savedAt,
+            savedPreparations = preparations.Select(p => new { p.Id, p.Name, p.SavedAt, p.Archived, p.Data.Version, resumeKind = ResumeStatus(p).Kind, resumeReason = ResumeStatus(p).Reason, Step = p.Data.ResumeStep ?? p.Data.Step, p.Data.Connection, packageDirectory = p.Data.Package, hasPackage = p.Data.Package != null }).ToArray(), activePreparationId, activePreparationName, exportArchives, savedAt,
             hasDraft = preparations.Any(p => !p.Archived), draft = retainedPackage == null ? draft : draft with { Step = 5 }, connected = access != null && sourceReachable, targetValidated,
             viewingRetained = retainedPackage != null,
             saved = savedDraft == null ? null : new { savedDraft.Version, savedDraft.Step, savedDraft.Connection, savedAt },
@@ -122,7 +122,7 @@ public sealed partial class Workspace : IDisposable
             connection = connection ?? draft.Connection,
             repositories = access == null || !sourceReachable ? [] : repositories,
             releases = targetValidated ? releases : [], baselines = targetValidated ? baselines : [], refreshedAt,
-            sourcesVerified = baseline != null && candidate != null,
+            sourcesVerified = baseline != null && candidate != null, sourcesEditing, targetEditing, versionEditing, referencesChanged,
             protectedPaths = draft.Rules.Where(r => SafePaths.Excluded(r.Path) != null).Select(r => r.Path).ToArray(),
             report = analysis?.Report,
             package = displayed == null ? null : new { displayed.Directory, displayed.ManifestSha256, displayed.Manifest.Version, displayed.Manifest.Build,
@@ -171,7 +171,7 @@ public sealed partial class Workspace : IDisposable
                     error = cancelled ? "Traitement annulé. Aucun paquet n'a été publié ; les contenus déjà récupérés restent en cache." : ex is PublisherException ? ex.Message : "L'opération a échoué. Vérifiez les chemins, les droits et la connexion.";
                     errorKind = cancelled ? "cancelled" : ex is AccessFailure failure ? failure.Kind : "validation";
                     errorAction = command.Action;
-                    if (cancelled && command.Action == "inspect") Invalidate(1);
+                    // Cancelled acquisition keeps the previous frozen sources and results.
                     if (cancelled && command.Action == "analyze") { analysis = null; package = null; }
                     if ((destinationFailure || command.Action is "publication-review" or "publication-confirm") && ex is AccessFailure)
                     { publicationAccessVerified = false; publicationAccessStatus = "Dernière vérification en échec — " + error; }
@@ -298,13 +298,13 @@ public sealed partial class Workspace : IDisposable
                     }
                     if (draft.Step == 3)
                     {
-                        var next = draft with { Version = Text(data, "version", draft.Version), Notes = Text(data, "notes", draft.Notes), Output = Text(data, "output", draft.Output), Previous = Text(data, "previous", draft.Previous), First = Flag(data, "first"), MinLauncher = Number(data, "minLauncher", draft.MinLauncher) };
-                        if (next != draft) { Invalidate(3); draft = next with { Package = null, PackageHash = null }; }
+                        var next = VersionInputs(data);
+                        if (next != draft) { RequireVersionChange(data); Invalidate(3); draft = next with { Package = null, PackageHash = null }; }
                     }
                     if (draft.Step == 1)
                     {
                         var next = draft with { BaselineRef = Text(data, "baselineRef", draft.BaselineRef), ReleaseId = Number(data, "releaseId", draft.ReleaseId), BaselineLocal = Text(data, "baselineLocal", draft.BaselineLocal), CandidateLocal = Text(data, "candidateLocal", draft.CandidateLocal) };
-                        if (next != draft) { Invalidate(1); draft = next with { Package = null, PackageHash = null }; }
+                        if (next != draft) { RequireSourceChange(data); Invalidate(1); draft = next with { Package = null, PackageHash = null }; }
                     }
                 }
                 break;
@@ -314,38 +314,43 @@ public sealed partial class Workspace : IDisposable
                 lock (gate)
                 {
                     // Keep the sole previous draft until the user explicitly confirms a new preparation.
-                    draft = Defaults() with { Connection = connection }; home = false; available = 1; resumeAt = 0;
+                    sourcesEditing = targetEditing = versionEditing = referencesChanged = false; draft = Defaults() with { Connection = connection }; home = false; available = 1; resumeAt = 0;
                     targetValidated = false; refreshed = null; Invalidate(1);
                     activePreparationId = Guid.NewGuid().ToString("N"); activePreparationName = preparationName; resumePackage = null; resumeNotice = "";
                 }
                 break;
             case "resume":
+            case "recover-draft":
                 var preparation = preparations.SingleOrDefault(p => p.Id == Text(data, "id", activePreparationId) && !p.Archived) ?? throw new PublisherException("Choisissez un brouillon enregistré.");
+                resumeStatuses.Remove(preparation.Id); var status = ResumeStatus(preparation);
+                if (status.Kind == "empty") throw new PublisherException("Ce brouillon ne contient aucun travail à reprendre. Créez une nouvelle publication.");
+                if (command.Action == "resume" && status.Kind != "resume") throw new PublisherException("La reprise complète est indisponible. Utilisez Récupérer les choix pour vérifier les sources à partir des informations conservées.");
                 var saved = preparation.Data;
                 if (saved.Schema != "star-seagulls.publisher-web/1" || saved.Step is < 0 or > 5) throw new PublisherException("Brouillon Web incompatible.");
-                if (await TryResumeCheckpoint(preparation, Flag(data, "edit"))) break;
+                if (command.Action == "resume" && await TryResumeCheckpoint(preparation, Flag(data, "edit"))) break;
                 lock (gate)
                 {
                     if (saved.Connection != null && saved.Connection != connection) { access = null; authorizedServer = null; sourceReachable = false; repositories = []; }
                     draft = saved with { Step = 1, Rules = saved.Rules.Select(ContentDecisions.Restored).ToList() };
                     resumeAt = Flag(data, "edit") ? 3 : Math.Max(1, saved.ResumeStep ?? saved.Step); connection = saved.Connection ?? connection; home = false; available = 1;
                     targetValidated = false; refreshed = null; analysis = null; package = null;
-                    baseline = null; candidate = null;
+                    baseline = null; candidate = null; baselineSource = null; candidateSource = null; analysisPrevious = null;
                     activePreparationId = preparation.Id; activePreparationName = preparation.Name;
-                    resumeNotice = saved.Step > 1 ? "Ce brouillon ancien ne contient pas encore d’état de reprise complet. Vérifiez une fois les sources ; les prochaines reprises retrouveront directement l’étape enregistrée." : "";
+                    resumeNotice = ""; sourcesEditing = targetEditing = versionEditing = referencesChanged = false;
                     resumePackage = Flag(data, "edit") || saved.Package == null || saved.PackageHash == null ? null : (saved.Package, saved.PackageHash);
                 }
                 break;
             case "origins":
                 var a = Text(data, "baselineMode"); var b = Text(data, "candidateMode");
                 if (a is not ("forgejo" or "local") || b is not ("forgejo" or "local")) throw new PublisherException("Choisissez l'origine de chaque source.");
+                if (draft.BaselineMode != a || draft.CandidateMode != b) RequireSourceChange(data);
                 lock (gate) { if (draft.BaselineMode != a || draft.CandidateMode != b) Invalidate(0); draft = draft with { BaselineMode = a, CandidateMode = b, Step = 1 }; available = Math.Max(available, 1); }
                 break;
             case "connect":
                 await Connect(data); break;
             case "source-check":
                 try { using var client = Client(); var list = await client.Repositories(OperationToken); lock (gate) { repositories = list; sourceReachable = true; } }
-                catch { lock (gate) { sourceReachable = false; targetValidated = false; repositories = []; Invalidate(1); } throw; }
+                catch { lock (gate) { sourceReachable = false; targetValidated = false; repositories = []; } throw; }
                 Log("Accès en lecture vérifié ; accès d'écriture demandé uniquement pour une publication");
                 if (!targetValidated && draft.RememberRepository && connection != null && repositories.Any(r => r.Owner == connection.Owner && r.Name == connection.Repository))
                 {
@@ -362,20 +367,28 @@ public sealed partial class Workspace : IDisposable
                 break;
             case "forget":
                 if (connection != null) WindowsCredentials.Forget(connection.CredentialTarget);
-                lock (gate) { access = null; authorizedServer = null; sourceReachable = false; targetValidated = false; repositories = []; refreshed = null; Invalidate(1); }
+                lock (gate) { access = null; authorizedServer = null; sourceReachable = false; targetValidated = false; repositories = []; }
                 break;
             case "repositories":
-                using (var client = Client()) { var list = await client.Repositories(); lock (gate) { repositories = list; targetValidated = false; refreshed = null; Invalidate(1); } }
+                using (var client = Client()) { var list = await client.Repositories(); lock (gate) { repositories = list; targetEditing = true; } }
                 break;
+            case "cancel-target-edit": lock (gate) targetEditing = false; break;
+            case "edit-sources":
+                RequireSourceChange(data); lock (gate) sourcesEditing = true; break;
+            case "cancel-source-edit": lock (gate) sourcesEditing = false; break;
+            case "edit-version":
+                RequireVersionChange(data); lock (gate) versionEditing = true; break;
             case "target":
                 var chosen = repositories.SingleOrDefault(r => r.FullName == Text(data, "repository")) ?? throw new PublisherException("Choisissez un dépôt dans la liste actualisée.");
+                var newConnection = new ForgejoConnection(connection!.Server, chosen.Owner, chosen.Name);
+                if (newConnection == connection && targetValidated) { lock (gate) { targetEditing = false; draft = draft with { RememberRepository = Flag(data, "remember") }; } break; }
+                RequireSourceChange(data);
                 lock (gate)
                 {
-                    connection = new(connection!.Server, chosen.Owner, chosen.Name);
-                    targetValidated = false; refreshed = null; baselines = []; releases = []; Invalidate(1);
-                    draft = draft with { BaselineRef = "", ReleaseId = 0, RememberRepository = Flag(data, "remember") };
+                    connection = newConnection;
+                    draft = draft with { RememberRepository = Flag(data, "remember") };
                 }
-                await Refresh(); break;
+                try { await Refresh(); } catch { lock (gate) connection = draft.Connection ?? connection; throw; } lock (gate) targetEditing = false; break;
             case "refresh":
                 if (!targetValidated) throw new PublisherException("Validez d'abord le dépôt cible.");
                 await Refresh(); break;
@@ -389,7 +402,11 @@ public sealed partial class Workspace : IDisposable
                 if (paths.Any(p => !draft.Rules.Any(r => r.Path == p) || SafePaths.Excluded(p) != null)) throw new PublisherException("Un fichier protégé ou inconnu ne peut pas être modifié.");
                 lock (gate)
                 {
-                    Invalidate(2); draft = draft with { Rules = draft.Rules.Select(r => paths.Contains(r.Path) ? r with { Usage = usage, Reason = usage == "review" ? "" : "Choix manuel", OriginalReason = null } : r).ToList() };
+                    if (draft.Rules.Any(r => paths.Contains(r.Path) && r.Usage != usage))
+                    {
+                        if (HasCalculatedPackage && !Flag(data, "confirmChange")) throw new PublisherException("Confirmez la modification des décisions : le rapport sera à refaire, les exports conservés resteront intacts.");
+                        Invalidate(2); draft = draft with { Rules = draft.Rules.Select(r => paths.Contains(r.Path) ? r with { Usage = usage, Reason = usage == "review" ? "" : "Choix manuel", OriginalReason = null } : r).ToList() };
+                    }
                 }
                 break;
             case "content":
@@ -400,13 +417,17 @@ public sealed partial class Workspace : IDisposable
             case "version":
                 if (available < 3) throw new PublisherException("Validez d'abord le contenu du patch.");
                 var version = Text(data, "version"); SafePaths.Version(version);
-                PackagePlanning.RequireAvailableVersion(Text(data, "output"), version);
                 var min = Number(data, "minLauncher", 1); if (min < 1 || min > Builder.MaxCounter) throw new PublisherException("Build minimal du launcher invalide.");
+                var versionInput = VersionInputs(data);
+                if (versionInput == draft && available >= 4) { lock (gate) { draft = draft with { Step = 4 }; versionEditing = false; } break; }
+                if (versionInput != draft) RequireVersionChange(data);
+                PackagePlanning.RequireAvailableVersion(Text(data, "output"), version);
                 lock (gate)
                 {
                     Invalidate(3);
                     draft = draft with { Version = version, Notes = Text(data, "notes"), Output = Path.GetFullPath(Text(data, "output")), Previous = Text(data, "previous"), First = Flag(data, "first"), MinLauncher = min, Step = 4 };
                     available = 4;
+                    versionEditing = false;
                 }
                 break;
             case "analyze":
@@ -439,7 +460,7 @@ public sealed partial class Workspace : IDisposable
                 break;
             case "go":
                 var step = (int)Number(data, "step");
-                lock (gate) { if (step < 1 || step > available) throw new PublisherException("Terminez les étapes précédentes."); draft = draft with { Step = step }; }
+                lock (gate) { if (step < 1 || step > available) throw new PublisherException("Terminez les étapes précédentes."); draft = draft with { Step = step }; sourcesEditing = false; versionEditing = false; targetEditing = false; }
                 break;
             default: throw new PublisherException("Commande inconnue.");
         }
@@ -449,8 +470,8 @@ public sealed partial class Workspace : IDisposable
         lock (gate)
         {
             if (!home && draft.Step > 1) throw new PublisherException("Revenez à la sélection des sources avant de modifier la connexion.");
-            access = null; authorizedServer = null; sourceReachable = false; repositories = []; releases = []; baselines = [];
-            targetValidated = false; refreshed = null; refreshedAt = null; referenceError = ""; referenceErrorKind = ""; Invalidate(1);
+            access = null; authorizedServer = null; sourceReachable = false; repositories = [];
+            targetValidated = false; referenceError = ""; referenceErrorKind = "";
         }
         var address = Text(data, "server", connection?.Server ?? "");
         var config = ForgejoConnection.FromAddress(address, connection?.Owner ?? "forgejo", connection?.Repository ?? "Star-Seagulls-Game");
@@ -463,7 +484,7 @@ public sealed partial class Workspace : IDisposable
         using var client = CreateClient(config, auth);
         List<ForgejoRepository> list;
         try { list = await client.Repositories(OperationToken); }
-        catch { lock (gate) { access = null; targetValidated = false; refreshed = null; Invalidate(1); } throw; }
+        catch { lock (gate) { access = null; targetValidated = false; } throw; }
         var login = auth.IsPassword ? auth.User : "";
         accountLogin = login;
         lock (gate) sourceMode = requestedMode;
@@ -559,8 +580,19 @@ public sealed partial class Workspace : IDisposable
             var originals = BaselineChoices.From(references);
             lock (gate)
             {
-                Invalidate(1); refreshed = references; releases = found; baselines = originals; targetValidated = true; sourceReachable = true; refreshedAt = references.At; referenceError = ""; referenceErrorKind = "";
-                draft = draft with { Connection = connection, BaselineRef = originals.Any(b => b.Reference == draft.BaselineRef) ? draft.BaselineRef : "", ReleaseId = found.Any(r => r.Id == draft.ReleaseId) ? draft.ReleaseId : 0 };
+                var sameRepository = draft.Connection == connection;
+                var preserve = HasFrozenSources && sameRepository;
+                if (preserve)
+                {
+                    var a = references.Candidates.SingleOrDefault(r => r.Reference == draft.BaselineRef);
+                    var oldRelease = releases.SingleOrDefault(r => r.Id == draft.ReleaseId);
+                    var newRelease = found.SingleOrDefault(r => r.Id == draft.ReleaseId);
+                    referencesChanged = (draft.BaselineMode == "forgejo" && a?.Commit != baseline!.Commit) ||
+                        (draft.CandidateMode == "forgejo" && (oldRelease != newRelease || newRelease == null || !references.Candidates.Any(r => r.Commit == candidate!.Commit && r.Reference.EndsWith("/" + newRelease.Tag, StringComparison.Ordinal))));
+                }
+                else Invalidate(1);
+                refreshed = references; releases = found; baselines = originals; targetValidated = true; sourceReachable = true; refreshedAt = references.At; referenceError = ""; referenceErrorKind = "";
+                if (!preserve) draft = draft with { Connection = connection, BaselineRef = sameRepository && originals.Any(b => b.Reference == draft.BaselineRef) ? draft.BaselineRef : "", ReleaseId = sameRepository && found.Any(r => r.Id == draft.ReleaseId) ? draft.ReleaseId : 0 };
                 if (draft.RememberRepository)
                 {
                     File.WriteAllBytes(Path.Combine(profile, "forgejo-connection.json"), Json.Bytes(connection));
@@ -571,7 +603,7 @@ public sealed partial class Workspace : IDisposable
         }
         catch
         {
-            lock (gate) { targetValidated = false; refreshed = null; Invalidate(1); }
+            lock (gate) { targetValidated = false; }
             throw;
         }
     }
@@ -581,6 +613,9 @@ public sealed partial class Workspace : IDisposable
         var releaseId = Number(data, "releaseId", draft.ReleaseId);
         var originalPath = Text(data, "baselineLocal", draft.BaselineLocal);
         var modifiedPath = Text(data, "candidateLocal", draft.CandidateLocal);
+        if (SameSources(data) && !Flag(data, "recaptureLocal"))
+        { lock (gate) { draft = draft with { Step = 2 }; available = Math.Max(available, 2); sourcesEditing = false; } Log("Sources figées conservées — aucune nouvelle acquisition ni invalidation"); return; }
+        RequireSourceChange(data);
         GitSource? git = null; ForgejoRelease? release = null; string a = "", b = "";
         // Validate every required choice before LFS, hashing or a local copy starts.
         if ((draft.BaselineMode == "local" || draft.CandidateMode == "local") && !Flag(data, "approveLocal"))
@@ -600,7 +635,6 @@ public sealed partial class Workspace : IDisposable
             using var client = Client(); await client.EnsureUnchanged(release, OperationToken); await client.EnsureTagCommit(release, b, OperationToken);
         }
         else if (!Directory.Exists(modifiedPath)) throw new PublisherException("Choisissez le dossier local de la version à distribuer.");
-        lock (gate) { Invalidate(1); }
         if (git != null)
         {
             Progress("Vérification de la disponibilité des contenus LFS");
@@ -636,6 +670,7 @@ public sealed partial class Workspace : IDisposable
         var notes = draft.Notes.Length == 0 || previousRelease != null && draft.Notes == previousRelease.Notes ? release?.Notes ?? draft.Notes : draft.Notes;
         lock (gate)
         {
+            Invalidate(1); sourcesEditing = false; referencesChanged = false;
             baselineSource = original; candidateSource = modified; baseline = sa; candidate = sb;
             draft = draft with { BaselineRef = baselineRef, ReleaseId = releaseId, BaselineLocal = originalPath, CandidateLocal = modifiedPath,
                 Rules = rules, Version = version, Notes = notes, Step = rules.Any(r => r.Usage == "review") ? 2 : Math.Clamp(resumeAt, 2, 4) };
@@ -649,7 +684,8 @@ public sealed partial class Workspace : IDisposable
     private Snapshot Read(IContentSource source, string reference, string label, int offset, int total, int range = 100)
     {
         Action<string> path = p => Progress(label + " : " + p, percentage);
-        Action<int, int> done = (n, _) => Progress(label, total == 0 ? range : (int)((offset + (long)n) * range / total));
+        // A counter update must not erase the file path emitted immediately before it.
+        Action<int, int> done = (n, _) => { OperationToken.ThrowIfCancellationRequested(); lock (gate) percentage = total == 0 ? range : (int)((offset + (long)n) * range / total); };
         return source is GitSource git ? git.InspectMeasured(reference, path, done) : ((FrozenDirectorySource)source).InspectMeasured(reference, path, done);
     }
     private async Task VerifyRelease()
@@ -680,7 +716,7 @@ public sealed partial class Workspace : IDisposable
     private void SourceFailure(Exception error)
     {
         if (error is AccessFailure failure && failure.Kind is "network" or "timeout" or "tls" or "authentication" or "server")
-        { sourceReachable = false; sourceAccessStatus = error.Message; targetValidated = false; refreshed = null; Invalidate(1); }
+        { sourceReachable = false; sourceAccessStatus = error.Message; targetValidated = false; }
     }
     public void Reopen() { lock (gate) closing = false; }
     public void Dispose() { if (disposed) return; disposed = true; access = null; publicationAuthorization = null; owner.Dispose(); }

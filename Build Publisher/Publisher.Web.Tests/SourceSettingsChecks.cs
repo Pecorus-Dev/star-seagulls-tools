@@ -32,12 +32,13 @@ internal static class SourceSettingsChecks
         await Run("analyze", new { });
         var same = await Run("source-settings", new { baselineMode = "local", candidateMode = "local", remember = false });
         Check(same.GetProperty("report").ValueKind != JsonValueKind.Null && same.GetProperty("draft").GetProperty("step").GetInt32() == 4, "unchanged origins preserve completed checks and current step");
-        var changed = await Run("source-settings", new { baselineMode = "forgejo", candidateMode = "local", remember = false });
+        await Run("source-settings", new { baselineMode = "forgejo", candidateMode = "local", remember = false }, false);
+        var changed = await Run("source-settings", new { baselineMode = "forgejo", candidateMode = "local", remember = false, confirmChange = true });
         Check(!changed.GetProperty("sourcesVerified").GetBoolean() && changed.GetProperty("report").ValueKind == JsonValueKind.Null && changed.GetProperty("draft").GetProperty("step").GetInt32() == 1, "origin change invalidates checks and returns selection");
         await Run("home", new { });
         await Run("source-settings", new { baselineMode = "forgejo", candidateMode = "forgejo", remember = true });
         await Run("new", new { name = "New defaults" });
-        var resumed = await Run("resume", new { id = firstId });
+        var resumed = await Run("recover-draft", new { id = firstId });
         Check(resumed.GetProperty("draft").GetProperty("baselineMode").GetString() == "forgejo" && resumed.GetProperty("draft").GetProperty("candidateMode").GetString() == "local" && resumed.GetProperty("draft").GetProperty("step").GetInt32() == 1, "draft resumes its own exception despite later default changes");
         await Run("source-settings", new { baselineMode = "invalid", candidateMode = "local", remember = true }, false);
         Check(workspace.State().GetProperty("sourcePreferences").GetProperty("candidateMode").GetString() == "forgejo", "invalid settings preserve remembered preferences");

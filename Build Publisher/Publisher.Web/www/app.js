@@ -28,6 +28,53 @@ let state,
   pathFilter = "",
   decisionFilter = "working";
 let notesDirty = false;
+let followLogs = true,
+  updatingLog = false,
+  latestLogLines = [];
+const atLogEnd = () =>
+  $("log").scrollHeight - $("log").scrollTop - $("log").clientHeight <= 8;
+function pauseJournal() {
+  followLogs = false;
+  $("follow-log").hidden = false;
+}
+$("log").addEventListener("scroll", () => {
+  if (!updatingLog && !atLogEnd()) pauseJournal();
+});
+$("log").addEventListener(
+  "wheel",
+  (e) => {
+    if (e.deltaY < 0) pauseJournal();
+  },
+  { passive: true },
+);
+$("log").addEventListener("pointerdown", pauseJournal);
+$("log").addEventListener("keydown", (e) => {
+  if (e.key !== "Tab") pauseJournal();
+});
+$("log").addEventListener("select", () => {
+  if (!updatingLog && $("log").selectionStart !== $("log").selectionEnd)
+    pauseJournal();
+});
+$("follow-log").addEventListener("click", () => {
+  followLogs = true;
+  updateJournal(latestLogLines);
+  $("log").setSelectionRange($("log").value.length, $("log").value.length);
+  $("log").scrollTop = $("log").scrollHeight;
+  $("follow-log").hidden = true;
+});
+function updateJournal(lines) {
+  latestLogLines = lines;
+  // Freeze the displayed buffer while reading/copying. Incoming logs remain in state.
+  // This also avoids losing the viewed line when the rolling server buffer is trimmed.
+  if (!followLogs) return;
+  const log = $("log"),
+    value = lines.join("\n");
+  if (log.value === value) return;
+  updatingLog = true;
+  log.value = value;
+  log.scrollTop = log.scrollHeight;
+  updatingLog = false;
+}
 let lastStep = -1;
 let pollTask;
 let versionAvailable = null;
@@ -128,7 +175,9 @@ $("patch-publications-close").addEventListener("click", () =>
   $("patch-publications-dialog").close(),
 );
 async function resumePreparation(id, edit = false) {
-  if (await send("resume", { id, edit })) {
+  const saved = state.savedPreparations.find((p) => p.id === id);
+  const action = saved?.resumeKind === "recover" ? "recover-draft" : "resume";
+  if (await send(action, { id, edit })) {
     pendingResume = null;
     await ensureSourceAccess();
   } else if (["authentication", "permission"].includes(state.errorKind)) {
@@ -164,7 +213,7 @@ $("source-settings-form").addEventListener("submit", async (e) => {
   ).value;
   if (
     !state.home &&
-    state.draft.step > 1 &&
+    state.sourcesVerified &&
     (baselineMode !== state.draft.baselineMode ||
       candidateMode !== state.draft.candidateMode) &&
     !(await confirmAction(
@@ -178,6 +227,7 @@ $("source-settings-form").addEventListener("submit", async (e) => {
       baselineMode,
       candidateMode,
       remember: $("sources-remember").checked,
+      confirmChange: true,
     })
   ) {
     $("source-settings-dialog").close();
@@ -431,6 +481,7 @@ async function send(action, data = {}) {
 function editingFields() {
   if (!state || state.home) return null;
   const d = state.draft;
+  if (d.step === 1 && state.sourcesVerified) return null;
   if (d.step === 1)
     return {
       baselineRef:
@@ -471,15 +522,42 @@ async function stash(force = false) {
   }
 }
 async function go(step) {
+  if (
+    state.sourcesEditing &&
+    (($("baseline-ref")?.value ?? state.draft.baselineRef) !==
+      state.draft.baselineRef ||
+      Number($("release-ref")?.value ?? state.draft.releaseId) !==
+        state.draft.releaseId ||
+      ($("baseline-local")?.value ?? state.draft.baselineLocal) !==
+        state.draft.baselineLocal ||
+      ($("candidate-local")?.value ?? state.draft.candidateLocal) !==
+        state.draft.candidateLocal) &&
+    !(await confirmAction(
+      "Quitter la modification des sources ?",
+      "Les choix non validés seront abandonnés. Les sources vérifiées et leurs résultats seront conservés.",
+    ))
+  )
+    return;
   if (await stash()) await send("go", { step });
 }
 function showError(message) {
   $("errors").textContent = message;
   $("errors").hidden = !message;
 }
-async function confirmAction(title, message) {
+async function confirmAction(title, message, facts = []) {
   $("confirm-title").textContent = title;
-  $("confirm-message").textContent = message;
+  const contents = $("confirm-message");
+  contents.replaceChildren();
+  if (facts.length) {
+    const list = node("dl", null, { className: "confirm-facts" });
+    for (const [label, value] of facts) {
+      const row = node("div");
+      add(row, node("dt", label), node("dd", String(value)));
+      list.append(row);
+    }
+    contents.append(list);
+  }
+  contents.append(node("p", message));
   const d = $("confirm");
   d.returnValue = "";
   d.showModal();
@@ -604,7 +682,7 @@ $("show-log").addEventListener("click", () => {
     ? "Masquer les journaux"
     : "Afficher les journaux";
   $("show-log").setAttribute("aria-expanded", String(visible));
-  if (visible) $("log").scrollTop = $("log").scrollHeight;
+  if (visible && followLogs) $("log").scrollTop = $("log").scrollHeight;
 });
 $("quit").addEventListener("click", async () => {
   if (
@@ -651,6 +729,9 @@ $("next").addEventListener("click", async () => {
       baselineLocal: $("baseline-local")?.value || "",
       candidateLocal: $("candidate-local")?.value || "",
       approveLocal: $("approve-local")?.checked || false,
+      recaptureLocal:
+        state.sourcesEditing &&
+        (d.baselineMode === "local" || d.candidateMode === "local"),
     };
     if (
       d.candidateMode === "forgejo" &&
@@ -765,11 +846,15 @@ function render() {
       if (!saved.archived) {
         tools.append(
           button(
-            "Reprendre le brouillon",
+            saved.resumeKind === "recover"
+              ? "Récupérer les choix"
+              : "Reprendre le brouillon",
             () => resumePreparation(saved.id),
             "primary",
           ),
         );
+        tools.querySelector("button").disabled = saved.resumeKind === "empty";
+        item.append(node("p", saved.resumeReason, { className: "muted" }));
         tools.append(button("Renommer", () => nameDraft(saved.id)));
         tools.append(
           button("Archiver le brouillon", async () => {
@@ -804,9 +889,9 @@ function render() {
   }
   $("back").hidden = $("next").hidden = false;
   $("back").disabled = d.step <= 1;
-  $("next").disabled = d.step >= 4;
+  $("next").disabled = d.step === 5 || (d.step === 4 && !state.package);
   section.append(node("h1", titles[d.step]));
-  if (state.resumeNotice && d.step === 1)
+  if (state.resumeNotice)
     section.append(
       node("p", state.resumeNotice, { className: "notice", role: "status" }),
     );
@@ -863,7 +948,7 @@ function sources(section) {
       "span",
       `Original : ${d.baselineMode === "forgejo" ? "Forgejo" : "Dossier local"} · Version à distribuer : ${d.candidateMode === "forgejo" ? "Forgejo" : "Dossier local"}`,
     ),
-    button("Modifier les sources…", showSourceSettings),
+    button("Origine des sources…", showSourceSettings),
   );
   section.append(sourceSummary);
   const forgejo = d.baselineMode === "forgejo" || d.candidateMode === "forgejo";
@@ -884,7 +969,7 @@ function sources(section) {
         state.connection
           ? state.connection.owner + "/" + state.connection.repository
           : "",
-        state.targetValidated || !state.connected,
+        (state.targetValidated && !state.targetEditing) || !state.connected,
       ),
     );
     const remember = check(
@@ -893,15 +978,31 @@ function sources(section) {
       "remember-repository",
       d.rememberRepository,
     );
-    remember.disabled = state.targetValidated;
-    const validate = button("Valider", () =>
-      send("target", {
+    remember.disabled = state.targetValidated && !state.targetEditing;
+    const validate = button("Valider", async () => {
+      const changed =
+        $("repository").value !==
+        state.connection.owner + "/" + state.connection.repository;
+      if (
+        changed &&
+        state.sourcesVerified &&
+        !(await confirmAction(
+          "Changer de dépôt cible ?",
+          "La comparaison et les contrôles suivants seront à refaire. Les notes et les exports conservés restent disponibles.",
+        ))
+      )
+        return;
+      await send("target", {
         repository: $("repository").value,
         remember: remember.checked,
-      }),
-    );
-    validate.disabled = state.targetValidated || !state.connected;
+        confirmChange: true,
+      });
+    });
+    validate.disabled =
+      (state.targetValidated && !state.targetEditing) || !state.connected;
     row.append(validate);
+    if (state.targetEditing)
+      row.append(button("Annuler", () => send("cancel-target-edit")));
     c.append(row);
     const refresh = node("div", null, { className: "refresh-row" });
     const b = button("Actualiser", () => send("refresh"));
@@ -921,6 +1022,35 @@ function sources(section) {
     if (!state.connected)
       section.append(
         button("Se connecter à Forgejo", showConnection, "primary"),
+      );
+  }
+  if (state.sourcesVerified) {
+    const edit = node("div", null, { className: "toolbar" });
+    edit.append(
+      button(
+        state.sourcesEditing
+          ? "Annuler la modification"
+          : "Modifier les sources vérifiées…",
+        async () => {
+          if (state.sourcesEditing) return send("cancel-source-edit");
+          if (
+            await confirmAction(
+              "Modifier les sources vérifiées ?",
+              "Les résultats sont conservés pendant la sélection. Valider de nouvelles sources imposera de refaire la comparaison et les contrôles suivants. Les exports existants restent conservés.",
+            )
+          )
+            await send("edit-sources", { confirmChange: true });
+        },
+      ),
+    );
+    section.append(edit);
+    if (state.referencesChanged)
+      section.append(
+        node(
+          "p",
+          "Des références distantes ont changé. Les sources figées sont conservées ; modifiez-les explicitement pour adopter les nouvelles références.",
+          { className: "notice" },
+        ),
       );
   }
   const a = card(
@@ -945,7 +1075,8 @@ function sources(section) {
             b.commit.slice(0, 12),
         })),
         d.baselineRef,
-        !state.targetValidated,
+        !state.targetValidated ||
+          (state.sourcesVerified && !state.sourcesEditing),
       ),
     );
     if (state.targetValidated && !state.baselines.length)
@@ -973,7 +1104,8 @@ function sources(section) {
         label: r.tag + " — " + r.title,
       })),
       d.releaseId,
-      !state.targetValidated,
+      !state.targetValidated ||
+        (state.sourcesVerified && !state.sourcesEditing),
     );
     b.append(s);
     const preview = node("div", "", { className: "notes-preview" });
@@ -997,12 +1129,34 @@ function sources(section) {
       "candidate-local",
       d.candidateLocal,
     );
-  if (d.baselineMode === "local" || d.candidateMode === "local")
+  for (const id of ["baseline-local", "candidate-local"])
+    if ($(id)) $(id).disabled = state.sourcesVerified && !state.sourcesEditing;
+  if (
+    (!state.sourcesVerified || state.sourcesEditing) &&
+    (d.baselineMode === "local" || d.candidateMode === "local")
+  )
     check(
       section,
       "Autoriser la capture privée des dossiers locaux, sans modifier leurs fichiers",
       "approve-local",
     );
+}
+async function changeDecision(paths, usage) {
+  const changes = state.draft.rules.some(
+    (r) => paths.includes(r.path) && r.usage !== usage,
+  );
+  if (
+    changes &&
+    (state.report || state.package) &&
+    !(await confirmAction(
+      "Modifier le contenu du patch ?",
+      "Le rapport et la préparation seront à refaire. Les sources, les notes et les exports déjà conservés seront préservés.",
+    ))
+  ) {
+    render();
+    return;
+  }
+  return send("decision", { paths, usage, confirmChange: true });
 }
 function content(section) {
   const toolbar = node("div", null, { className: "toolbar" });
@@ -1046,7 +1200,7 @@ function content(section) {
         : usage === "exclude"
           ? "Exclure"
           : "Remettre à examiner",
-      () => send("decision", { paths: [...selected], usage }),
+      () => changeDecision([...selected], usage),
     );
     b.dataset.bulk = "true";
     actions.append(b);
@@ -1153,7 +1307,7 @@ function drawRows() {
     decision.className = r.usage;
     decision.setAttribute("aria-label", "Décision pour " + r.path);
     decision.addEventListener("change", () =>
-      send("decision", { paths: [r.path], usage: decision.value }),
+      changeDecision([r.path], decision.value),
     );
     const dc = node("td");
     dc.append(decision);
@@ -1336,6 +1490,24 @@ function version(section) {
       replaceExport.hidden = true;
       availabilityTimer = setTimeout(checkAvailability, 250);
     });
+  if ((state.report || state.package) && !state.versionEditing) {
+    const editingToolbar = node("div", null, { className: "toolbar" });
+    section.prepend(editingToolbar);
+    editingToolbar.append(
+      button("Modifier la version ou les notes…", async () => {
+        if (
+          await confirmAction(
+            "Modifier les paramètres du paquet ?",
+            "Une modification imposera de refaire le rapport et la préparation. Les sources, les décisions et les exports conservés restent disponibles.",
+          )
+        )
+          await send("edit-version", { confirmChange: true });
+      }),
+    );
+    for (const input of section.querySelectorAll("input, textarea"))
+      input.disabled = true;
+    for (const b of c.querySelectorAll("button")) b.disabled = true;
+  }
   checkAvailability();
 }
 function report(section) {
@@ -1374,7 +1546,8 @@ function report(section) {
       ),
     );
   const actions = node("div", null, { className: "toolbar" });
-  actions.append(button("Vérifier le paquet", () => send("analyze")));
+  if (!state.package)
+    actions.append(button("Vérifier le paquet", () => send("analyze")));
   const prepare = button(
     "Préparer le paquet",
     async () => {
@@ -1388,7 +1561,15 @@ function report(section) {
     },
     "primary",
   );
-  prepare.disabled = !r || r.blockers.length > 0;
+  prepare.disabled = !!state.package || !r || r.blockers.length > 0;
+  if (state.package)
+    actions.append(
+      button(
+        "Voir le paquet préparé",
+        () => send("go", { step: 5 }),
+        "primary",
+      ),
+    );
   actions.append(prepare);
   section.append(actions);
   if (r) {
@@ -1621,7 +1802,15 @@ async function confirmPublication() {
   if (
     !(await confirmAction(
       "Confirmer l’envoi réel ?",
-      `Version : ${r.version}\nCanal : ${r.channel}\nDestination : ${r.destination}\nManifeste : ${r.manifestSha256}\n${r.kind === "forgejo" ? "Le commit, le tag et la publication Patch seront créés. Le launcher reste inchangé." : "Les fichiers seront transférés puis le canal du launcher sera mis à jour."}`,
+      r.kind === "forgejo"
+        ? "Le commit, le tag et la publication Patch seront créés. Le launcher reste inchangé."
+        : "Les fichiers seront transférés puis le canal du launcher sera mis à jour.",
+      [
+        ["Version", r.version],
+        ["Canal", r.channel === "beta" ? "Bêta" : "Stable"],
+        ["Destination", r.destination],
+        ["Manifeste SHA-256", r.manifestSha256],
+      ],
     ))
   )
     return;
@@ -1694,8 +1883,7 @@ function paintActivity() {
       : "";
   }
   if (savingEdits) $("elapsed").textContent = "";
-  $("log").value = state.logs.join("\n");
-  if (!$("journal").hidden) $("log").scrollTop = $("log").scrollHeight;
+  updateJournal(state.logs);
   const categories = {
     network: "Réseau indisponible",
     timeout: "Délai dépassé",
@@ -1718,7 +1906,10 @@ function paintActivity() {
   $("drafts").textContent = "Mes brouillons";
   $("drafts").hidden = state.home;
   $("save-draft").hidden = state.home || state.viewingRetained;
-  $("save-draft").disabled = state.busy;
+  $("save-draft").disabled = state.busy || state.sourcesEditing;
+  $("save-draft").title = state.sourcesEditing
+    ? "Validez ou annulez les choix de sources avant de sauvegarder."
+    : "Enregistrer le brouillon";
   $("save-state").textContent = state.home
     ? "Brouillons enregistrés sur ce poste"
     : `« ${state.activePreparationName} » · ${state.busy && savingEdits ? "Enregistrement…" : state.savedAt ? "Enregistré à " + new Date(state.savedAt).toLocaleTimeString("fr-FR") : "Enregistrement automatique"}`;
@@ -1739,6 +1930,10 @@ async function refreshState() {
       next.home,
       next.draft,
       next.available,
+      next.sourcesEditing,
+      next.targetEditing,
+      next.versionEditing,
+      next.referencesChanged,
       next.connected,
       next.targetValidated,
       next.repositories,
@@ -1772,7 +1967,8 @@ async function refreshState() {
     if (!state.busy && !state.home) {
       $("back").disabled = state.draft.step <= 1;
       $("next").disabled =
-        state.draft.step >= 4 ||
+        state.draft.step === 5 ||
+        (state.draft.step === 4 && !state.package) ||
         (state.draft.step === 3 && versionAvailable !== true);
     }
   } catch (e) {

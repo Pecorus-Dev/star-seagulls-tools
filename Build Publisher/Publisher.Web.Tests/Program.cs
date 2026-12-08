@@ -61,6 +61,7 @@ if (args.Length == 2 && args[0] is "--preview-file" or "--preview-stall-file" or
         await PreviewCommand("analyze", new { }); await PreviewCommand("prepare", new { }); await PreviewCommand("go", new { step = 3 });
     }
     File.WriteAllBytes(args[1], Json.Bytes(new { url = host.LaunchUrl, original, modified, output, profile }));
+    _ = PreviewJournal.Append(workspace, quit.Task);
     await quit.Task;
     return;
 }
@@ -127,20 +128,38 @@ await Command("prepare", new { }, false);
 Check(PackageVerifier.Verify(packageRoot).Version == manifest.Version, "immutable package preserved on duplicate attempt");
 var checkResponse = await http.PostAsync("/api/version-check", new StringContent(JsonSerializer.Serialize(new { version = manifest.Version, output }), Encoding.UTF8, "application/json"));
 var availability = JsonDocument.Parse(await checkResponse.Content.ReadAsStringAsync()).RootElement;
-Check(!availability.GetProperty("available").GetBoolean() && availability.GetProperty("message").GetString()!.Contains("déjà préparée"), "version conflict visible through read-only check before expensive preparation");
+Check(availability.GetProperty("available").GetBoolean() && availability.GetProperty("reuse").GetBoolean(), "own unchanged prepared package is reusable without duplicate preparation");
 await Command("go", new { step = 3 });
-var earlyConflict = await Command("version", new { version = manifest.Version, notes = "Should not replace", output, first = true, minLauncher = 1 }, false);
+var earlyConflict = await Command("version", new { version = manifest.Version, notes = "Should not replace", output, first = true, minLauncher = 1, confirmChange = true }, false);
 Check(earlyConflict.GetProperty("draft").GetProperty("step").GetInt32() == 3 && earlyConflict.GetProperty("error").GetString()!.Contains("déjà préparée"), "duplicate version blocked at version step without advancing or replacing notes");
 await Command("go", new { step = 5 });
 var unusedOutput = Path.Combine(root, "availability-only");
 PackagePlanning.RequireAvailableVersion(unusedOutput, "available.1");
 Check(!Directory.Exists(unusedOutput), "availability preflight never creates a package or output folder");
+// Browsing a completed workflow must not destroy its frozen inputs or artifact.
+await Command("go", new { step = 1 });
+var prior = await State();
+await Command("inspect", new { baselineLocal = original, candidateLocal = modified });
+Check((await State()).GetProperty("package").GetProperty("manifestSha256").GetString() == prior.GetProperty("package").GetProperty("manifestSha256").GetString() && (await State()).GetProperty("report").ValueKind != JsonValueKind.Null, "unchanged source Next preserves report and package without local recapture approval");
+await Command("decision", new { paths = new[] { "data/new.xml" }, usage = "shared" });
+Check((await State()).GetProperty("report").ValueKind != JsonValueKind.Null, "identical decision does not invalidate completed report");
+await Command("decision", new { paths = new[] { "data/new.xml" }, usage = "exclude" }, false);
+Check((await State()).GetProperty("package").ValueKind != JsonValueKind.Null, "unconfirmed actual decision change preserves package");
+await Command("content", new { });
+var unchangedDraft = (await State()).GetProperty("draft");
+await Command("version", new { version = unchangedDraft.GetProperty("version").GetString(), notes = unchangedDraft.GetProperty("notes").GetString(), output, first = true, minLauncher = 1 });
+Check((await State()).GetProperty("report").ValueKind != JsonValueKind.Null && (await State()).GetProperty("available").GetInt32() == 5, "unchanged version Next retains report and final navigation despite occupied version");
+await Command("go", new { step = 1 });
+await Command("edit-sources", new { confirmChange = true });
+await Command("cancel-source-edit", new { });
+Check((await State()).GetProperty("sourcesVerified").GetBoolean() && (await State()).GetProperty("package").ValueKind != JsonValueKind.Null, "cancel source editing preserves all completed work");
+await Command("go", new { step = 5 });
 // Reopening the browser does not release the process or profile lock.
 Check(workspace.TryClose(), "close request can acquire idle workspace"); workspace.Reopen();
 try { using var other = new Workspace(profile); throw new Exception("FAIL duplicate profile allowed"); }
 catch (IOException) { Check(true, "second writer rejected"); }
 await Command("go", new { step = 2 });
-await Command("decision", new { paths = new[] { "data/new.xml" }, usage = "review" });
+await Command("decision", new { paths = new[] { "data/new.xml" }, usage = "review", confirmChange = true });
 var invalidated = await State();
 Check(invalidated.GetProperty("report").ValueKind == JsonValueKind.Null && invalidated.GetProperty("package").ValueKind == JsonValueKind.Null, "editing invalidates report and active package together");
 Check(!invalidated.GetProperty("logs").EnumerateArray().Any(l => l.GetString()!.Contains("Authorization")), "no authorization in logs");
