@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using StarSeagulls.Publisher;
+using StarSeagulls.Publisher.Web;
 
 internal static class WebGitChecks
 {
@@ -15,6 +16,8 @@ internal static class WebGitChecks
         int checks = 0, authenticated = 0, rejected = 0;
         var denyLfs = false;
         var stall = false;
+        var movedBaseline = false;
+        var apiReads = 0;
         var requestEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Check(bool ok, string name) { if (!ok) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS web Git: " + name); }
         var repo = Path.Combine(root, "http-source"); Directory.CreateDirectory(repo);
@@ -40,6 +43,22 @@ internal static class WebGitChecks
         await using var server = builder.Build(); string address = "";
         const string login = "token"; const string secret = "fixture-web-token";
         var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(login + ":" + secret));
+        object Release() => new { id = 1, name = "Fixture", tag_name = "v1", body = "Synthetic Web patch", published_at = "2026-12-01T10:00:00Z", draft = false, prerelease = true };
+        server.MapGet("/api/v1/{**path}", async (HttpContext context, string path) =>
+        {
+            if (context.Request.Headers.Authorization != "token " + secret) { context.Response.StatusCode = 401; return; }
+            apiReads++;
+            if (path == "user/repos") { await context.Response.WriteAsJsonAsync(context.Request.Query["page"] == "1" ? new object[] { new { owner = new { login = "fixture" }, name = "game", full_name = "fixture/game", ssh_url = "ssh://git@fixture.invalid/fixture/game.git" } } : []); return; }
+            if (path == "repos/fixture/game") { await context.Response.WriteAsJsonAsync(new { full_name = "fixture/game" }); return; }
+            if (path.EndsWith("/releases")) { await context.Response.WriteAsJsonAsync(context.Request.Query["page"] == "1" ? new[] { Release() } : []); return; }
+            if (path.EndsWith("/releases/1")) { await context.Response.WriteAsJsonAsync(Release()); return; }
+            if (path.Contains("/tags/"))
+            {
+                var name = Uri.UnescapeDataString(path[(path.IndexOf("/tags/", StringComparison.Ordinal) + 6)..]);
+                await context.Response.WriteAsJsonAsync(new { name, commit = new { sha = name.StartsWith("baseline/") && !movedBaseline ? baseline : candidate } }); return;
+            }
+            context.Response.StatusCode = 404;
+        });
         server.MapMethods("/fixture/game.git/{**path}", ["GET", "POST"], async (HttpContext context, string path) =>
         {
             if (context.Request.Headers.Authorization != expected) { Interlocked.Increment(ref rejected); context.Response.StatusCode = 401; return; }
@@ -76,7 +95,8 @@ internal static class WebGitChecks
         Check(!string.Join(" ", info.ArgumentList).Contains(secret) && !string.Join(" ", info.ArgumentList).Contains(expected), "secret absent from command arguments");
         Check(!access.Origin.Contains(secret) && info.Environment["PUBLISHER_GIT_AUTH"]!.Contains(expected), "authorization scoped to child environment");
         Check(info.ArgumentList.Contains("protocol.allow=never") && !string.Join(" ", info.ArgumentList).Contains("sshCommand"), "non-Web protocols disabled without SSH setup");
-        var cache = GitSource.HttpTargetCache(Path.Combine(root, "http-caches"), access);
+        var resumeProfile = Path.Combine(root, "git-resume-profile");
+        var cache = GitSource.HttpTargetCache(Path.Combine(resumeProfile, "repository-caches-web"), access);
         var source = new GitSource(cache, access);
         var refreshed = await source.Refresh(expectedOrigin: access.Origin);
         Check(refreshed.Candidates.Any(c => c.Commit == baseline) && refreshed.Candidates.Any(c => c.Commit == candidate), "authenticated Git fetch and advertised tags match");
@@ -121,6 +141,34 @@ internal static class WebGitChecks
         catch (PublisherException) { Check(!duplicateProgress, "duplicate rejected before expensive preparation progress begins"); }
         Check(PackageVerifier.Verify(package.Directory).ForgejoRepository == access.Origin, "prepared manifest preserves Web repository provenance");
         Check(File.ReadAllBytes(Path.Combine(package.Directory, "payload/data/lfs.bin")).SequenceEqual(contents[1]), "package contains real modified LFS bytes");
+        async Task<JsonElement> Run(Workspace workspace, string action, object data)
+        {
+            workspace.Start(new(action, JsonSerializer.SerializeToElement(data)));
+            var limit = DateTime.UtcNow.AddSeconds(25);
+            while (workspace.State().GetProperty("busy").GetBoolean() && DateTime.UtcNow < limit) await Task.Delay(20);
+            var state = workspace.State();
+            if (state.GetProperty("busy").GetBoolean() || state.GetProperty("error").GetString() != "") throw new Exception(action + ": " + state.GetProperty("error").GetString());
+            return state;
+        }
+        using (var workspace = new Workspace(resumeProfile))
+        {
+            await Run(workspace, "new", new { name = "HTTP resume" });
+            await Run(workspace, "connect", new { server = address + "/fixture/game", token = true, secret, remember = false });
+            await Run(workspace, "inspect", new { baselineRef = BaselineChoices.OriginalPrefix + "fixture", releaseId = 1 });
+            await Run(workspace, "decision", new { paths = new[] { "data/lfs.bin" }, usage = "shared" });
+            await Run(workspace, "content", new { });
+        }
+        var networkBeforeResume = authenticated;
+        using (var workspace = new Workspace(resumeProfile))
+        {
+            workspace.ReadCredential = _ => "token " + secret;
+            var state = await Run(workspace, "resume", new { });
+            Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 3 && state.GetProperty("sourcesVerified").GetBoolean(), "Forgejo draft resumes exact saved step using real cached Git/LFS content");
+            Check(authenticated == networkBeforeResume && apiReads > 4, "resume verifies API identities without fetching Git or LFS again");
+            movedBaseline = true;
+            state = await Run(workspace, "resume", new { });
+            Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 1 && !state.GetProperty("sourcesVerified").GetBoolean() && state.GetProperty("resumeNotice").GetString()!.Contains("Reprise à compléter"), "moved baseline tag invalidates resumed sources with explicit explanation");
+        }
         await server.StopAsync();
         return checks;
     }

@@ -8,6 +8,8 @@
   --accent: #205ec7;
   --line: #d5dde7;
   --muted: #58677a;
+  --space: 0.75rem;
+  --control-height: 2.4rem;
 }
 * {
   box-sizing: border-box;
@@ -15,6 +17,7 @@
 body {
   margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   height: 100dvh;
 }
@@ -31,7 +34,7 @@ button {
   background: #fff;
   color: #233b58;
   cursor: pointer;
-  min-height: 38px;
+  min-height: var(--control-height);
   white-space: nowrap;
 }
 button:hover:not(:disabled) {
@@ -95,6 +98,16 @@ header {
   flex-wrap: wrap;
   justify-content: flex-end;
   max-width: 100%;
+  min-width: 0;
+}
+body > header,
+body > nav,
+body > main,
+body > footer {
+  min-width: 0;
+}
+nav button {
+  min-width: 0;
 }
 .settings-menu {
   position: relative;
@@ -103,8 +116,19 @@ header {
   cursor: pointer;
   border: 1px solid var(--line);
   border-radius: 6px;
-  padding: 0.55rem 0.8rem;
+  padding: 0.45rem 0.85rem;
   background: white;
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  list-style: none;
+}
+.settings-menu summary::before {
+  content: "▾";
+}
+.settings-menu summary::-webkit-details-marker {
+  display: none;
 }
 .settings-menu > div {
   position: absolute;
@@ -154,12 +178,12 @@ main {
   scrollbar-gutter: stable;
 }
 section {
-  max-width: 1080px;
+  max-width: 72rem;
   margin: 0 auto;
   width: 100%;
 }
 section.wide {
-  max-width: 1440px;
+  max-width: 90rem;
 }
 h1 {
   font-size: 1.4rem;
@@ -184,8 +208,56 @@ p {
   background: white;
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 1rem 1.15rem;
-  margin-bottom: 0.9rem;
+  padding: 1.1rem;
+  margin-bottom: 0;
+  display: grid;
+  gap: var(--space);
+  min-width: 0;
+}
+section {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+section > h1 {
+  margin: 0;
+}
+.card > :is(h2, h3, p, .field, .toolbar, .refresh-row, .actions) {
+  margin: 0;
+}
+.card > button {
+  justify-self: start;
+}
+.card > label:not(.check) {
+  margin: 0 0 -0.5rem;
+}
+.card > details {
+  min-width: 0;
+}
+.card > details[open] {
+  display: grid;
+  gap: var(--space);
+}
+.field {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.field > label:not(.check) {
+  margin: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.notice {
+  border-left: 3px solid #af6b12;
+  background: #fff7e8;
+  color: #70430a;
+  padding: 0.65rem 0.8rem;
+  margin: 0;
 }
 .section-heading {
   display: flex;
@@ -223,7 +295,7 @@ p {
   margin: 0;
 }
 .field {
-  margin: 0.8rem 0;
+  margin: 0;
 }
 label:not(.check):not(.choice) {
   display: block;
@@ -248,8 +320,8 @@ textarea {
 }
 input[type="checkbox"],
 input[type="radio"] {
-  width: 18px;
-  height: 18px;
+  width: 1.125rem;
+  height: 1.125rem;
   accent-color: var(--accent);
   flex-shrink: 0;
   cursor: pointer;
@@ -279,6 +351,7 @@ input[type="radio"] {
 }
 .target-row select {
   flex: 1;
+  width: 0;
 }
 .target-row .check {
   white-space: nowrap;
@@ -313,7 +386,7 @@ input[type="radio"] {
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
-  margin: 0.7rem 0;
+  margin: 0;
 }
 .toolbar input {
   flex: 1;
@@ -352,12 +425,12 @@ th {
 }
 th.check-col,
 td.check-col {
-  width: 44px;
+  width: 2.75rem;
   text-align: center;
   padding: 0.5rem;
 }
 .decision-col {
-  width: 165px;
+  width: 10.3rem;
 }
 .reason-col {
   width: 26%;
@@ -522,9 +595,30 @@ progress {
   padding-top: 0.6rem;
 }
 #save-state {
-  margin-right: auto;
+  flex: 1;
+  min-width: 0;
   font-size: 0.78rem;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#save-draft {
+  margin-right: 0.25rem;
+}
+.top-actions {
+  gap: 0.5rem;
+}
+.top-actions > button,
+.top-actions > details {
+  flex-shrink: 0;
+}
+.brand {
+  flex-shrink: 0;
+}
+section > details[open] {
+  display: grid;
+  gap: var(--space);
 }
 #errors {
   padding: 0.5rem 0.7rem;
@@ -645,13 +739,16 @@ button.help {
     width: 25%;
   }
   .decision-col {
-    width: 135px;
+    width: 8.5rem;
   }
   footer {
     padding: 0.6rem 0.8rem;
   }
   #save-state {
     display: none;
+  }
+  #save-draft {
+    margin-right: auto;
   }
   .report-summary {
     grid-template-columns: 1fr 1fr;
@@ -699,6 +796,11 @@ html:not(.reading-100):not(.reading-90)
   button[aria-current="step"]
   .step-title {
   display: inline;
+}
+html:not(.reading-100):not(.reading-90) nav button[aria-current="step"] {
+  flex: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 html:not(.reading-100):not(.reading-90) header {
   flex-wrap: wrap;

@@ -1,5 +1,10 @@
 # Build Publisher — Windows local
 
+La [session et la reprise des brouillons](docs/workspace-continuity.md) comprennent
+la vérification des accès mémorisés dès le lancement, l’enregistrement des champs
+pendant la saisie et le retour direct à l’étape sauvegardée après contrôle des
+sources figées. Le bouton Enregistrer est placé en bas près de la navigation.
+
 Une [première interface Web locale](docs/local-web-interface.md) est disponible dans
 `Publisher.Web`, en complément de l'interface Windows historique décrite ci-dessous.
 `./publish-web.ps1` produit `Publisher.Web.exe` : navigateur local, icône Windows

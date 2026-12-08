@@ -20,9 +20,7 @@ internal static class DraftChecks
         }
         var firstId = workspace.State().GetProperty("activePreparationId").GetString()!;
         await Run("rename-draft", new { id = firstId, name = "Bêta française" });
-        await Run("resume", new { id = firstId });
-        await Run("origins", new { baselineMode = "local", candidateMode = "local" });
-        var resumed = await Run("inspect", new { approveLocal = true });
+        var resumed = await Run("resume", new { id = firstId });
         Check(resumed.GetProperty("draft").GetProperty("step").GetInt32() == 5 && resumed.GetProperty("package").GetProperty("version").GetString() == "0.1.0-local.2", "prepared draft resumes its verified export instead of duplicate-version dead end");
         var manifest = Path.Combine(output, "0.1.0-local.2", "manifest.json"); var hash = Json.FileHash(manifest);
         await Run("archive-export", new { version = "0.1.0-local.2" });

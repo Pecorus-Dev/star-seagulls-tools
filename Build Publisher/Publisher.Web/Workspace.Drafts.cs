@@ -33,6 +33,7 @@ public sealed partial class Workspace
         SafePaths.RejectLinks(DraftStore); Directory.CreateDirectory(DraftStore);
         foreach (var file in Directory.EnumerateFiles(DraftStore, "*.json"))
         {
+            if (file.EndsWith(".checkpoint.json", StringComparison.Ordinal)) continue;
             try
             {
                 SafePaths.RejectLinks(file); var saved = Json.Read<SavedPreparation>(file);
@@ -82,7 +83,7 @@ public sealed partial class Workspace
         if (saved == null) return false;
         try
         {
-            Progress("Vérification de l'export local du brouillon");
+            Progress("Vérification de l'export local du brouillon", percentage);
             var path = Path.Combine(saved.Value.Directory, "manifest.json");
             if (!File.Exists(path) || Json.FileHash(path) != saved.Value.Hash) throw new PublisherException("L'export a été déplacé ou modifié.");
             var manifest = PackageVerifier.Verify(saved.Value.Directory);

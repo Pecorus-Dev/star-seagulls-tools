@@ -33,6 +33,60 @@ let pollTask;
 let versionAvailable = null;
 let showArchivedDrafts = false,
   draftNameTarget = null;
+let pendingResume = null;
+let autoSaveTimer,
+  autoSavePromise,
+  savingEdits = false;
+let lastStoredFields = "";
+$("save-draft").addEventListener("click", async () => {
+  await stash(true);
+});
+$("main").addEventListener("input", scheduleDraftSave);
+$("main").addEventListener("change", scheduleDraftSave);
+function scheduleDraftSave() {
+  if (
+    !state ||
+    state.home ||
+    state.viewingRetained ||
+    ![1, 3].includes(state.draft.step)
+  )
+    return;
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(saveVisibleDraft, 700);
+}
+async function saveVisibleDraft() {
+  if (!state || state.home || state.viewingRetained || stopped) return;
+  if (state.busy || pending) {
+    scheduleDraftSave();
+    return;
+  }
+  const data = editingFields();
+  if (!data || JSON.stringify(data) === lastStoredFields) return;
+  const sent = JSON.stringify(data);
+  savingEdits = true;
+  autoSavePromise = send("stash", data);
+  try {
+    if (await autoSavePromise) lastStoredFields = sent;
+  } finally {
+    savingEdits = false;
+    autoSavePromise = null;
+  }
+  if (JSON.stringify(editingFields()) !== sent) scheduleDraftSave();
+}
+window.addEventListener("pagehide", () => {
+  const data = editingFields();
+  if (!data || state?.busy || pending || stopped || state.viewingRetained)
+    return;
+  fetch("/api/command", {
+    method: "POST",
+    keepalive: true,
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ action: "stash", data }),
+  }).catch(() => {});
+});
 $("drafts").addEventListener("click", async () => {
   if (state.viewingRetained && !(await send("return"))) return;
   if (await stash()) await send("home");
@@ -60,6 +114,7 @@ $("draft-name-form").addEventListener("submit", async (e) => {
   ) {
     $("draft-name-dialog").close();
     if (action === "new") {
+      pendingResume = null;
       if (!state.sourcesConfigured) showSourceSettings();
       else await ensureSourceAccess();
     }
@@ -73,7 +128,14 @@ $("patch-publications-close").addEventListener("click", () =>
   $("patch-publications-dialog").close(),
 );
 async function resumePreparation(id, edit = false) {
-  if (await send("resume", { id, edit })) await ensureSourceAccess();
+  if (await send("resume", { id, edit })) {
+    pendingResume = null;
+    await ensureSourceAccess();
+  } else if (["authentication", "permission"].includes(state.errorKind)) {
+    pendingResume = { id, edit };
+    showConnection();
+    selectAccessTab(false);
+  }
 }
 function showSourceSettings() {
   if (state.busy || state.viewingRetained) return;
@@ -128,12 +190,13 @@ $("source-settings-form").addEventListener("submit", async (e) => {
 async function ensureSourceAccess() {
   if (
     state.home ||
+    state.draft.step > 1 ||
     (state.draft.baselineMode !== "forgejo" &&
       state.draft.candidateMode !== "forgejo")
   )
     return;
   const ok = state.connected
-    ? await send("source-check")
+    ? state.targetValidated || (await send("load-source-target"))
     : state.connection &&
       (await send("connect", {
         server: state.connection.server,
@@ -366,15 +429,22 @@ async function send(action, data = {}) {
   }
 }
 function editingFields() {
-  if (state?.home) return null;
+  if (!state || state.home) return null;
   const d = state.draft;
   if (d.step === 1)
     return {
-      baselineRef: $("baseline-ref")?.value || "",
-      releaseId: Number($("release-ref")?.value || 0),
-      baselineLocal: $("baseline-local")?.value || "",
-      candidateLocal: $("candidate-local")?.value || "",
+      baselineRef:
+        $("baseline-ref") && !$("baseline-ref").disabled
+          ? $("baseline-ref").value
+          : d.baselineRef,
+      releaseId:
+        $("release-ref") && !$("release-ref").disabled
+          ? Number($("release-ref").value || 0)
+          : d.releaseId,
+      baselineLocal: $("baseline-local")?.value ?? d.baselineLocal,
+      candidateLocal: $("candidate-local")?.value ?? d.candidateLocal,
     };
+  if (d.step === 3 && !$("version")) return null;
   if (d.step === 3)
     return {
       version: $("version").value,
@@ -386,9 +456,19 @@ function editingFields() {
     };
   return null;
 }
-async function stash() {
+async function stash(force = false) {
+  clearTimeout(autoSaveTimer);
+  if (autoSavePromise) await autoSavePromise;
   const data = editingFields();
-  return data ? await send("stash", data) : true;
+  if (state.viewingRetained || (!data && !force)) return true;
+  savingEdits = true;
+  try {
+    const ok = await send("stash", data || {});
+    if (ok) lastStoredFields = JSON.stringify(data);
+    return ok;
+  } finally {
+    savingEdits = false;
+  }
 }
 async function go(step) {
   if (await stash()) await send("go", { step });
@@ -504,10 +584,16 @@ $("connection-form").addEventListener("submit", async (e) => {
     token: $("token-mode").checked,
     remember: $("remember-access").checked,
   };
-  if (await send("connect", data)) $("connection").close();
+  if (await send("connect", data)) {
+    const retry = pendingResume;
+    pendingResume = null;
+    $("connection").close();
+    if (retry) await resumePreparation(retry.id, retry.edit);
+  }
   $("secret").value = "";
 });
 $("connection").addEventListener("close", () => {
+  pendingResume = null;
   $("secret").value = "";
   $("publication-secret").value = "";
 });
@@ -541,6 +627,14 @@ $("quit").addEventListener("click", async () => {
         true;
     $("activity").textContent = "Programme arrêté";
     $("connectivity").textContent = "Publisher arrêté";
+    for (const id of [
+      "save-draft",
+      "drafts",
+      "packages",
+      "reading-scale",
+      "source-settings",
+    ])
+      $(id).disabled = true;
   } catch (e) {
     showError(e.message);
   }
@@ -712,6 +806,10 @@ function render() {
   $("back").disabled = d.step <= 1;
   $("next").disabled = d.step >= 4;
   section.append(node("h1", titles[d.step]));
+  if (state.resumeNotice && d.step === 1)
+    section.append(
+      node("p", state.resumeNotice, { className: "notice", role: "status" }),
+    );
   if (d.step === 1) sources(section);
   if (d.step === 2) content(section);
   if (d.step === 3) version(section);
@@ -1534,20 +1632,26 @@ function paintActivity() {
   document.documentElement.className = "reading-" + state.readingScale;
   $("reading-scale").value = String(state.readingScale);
   $("reading-scale").disabled = state.busy;
-  $("main").inert = state.busy;
+  $("main").inert = state.busy && !savingEdits;
   for (const id of ["next", "back", "settings", "quit"])
     if (state.busy) $(id).disabled = true;
   const accessCount = state.verifiedAccessCount;
-  $("connectivity").textContent =
-    accessCount === 2
+  $("connectivity").textContent = state.startupChecking
+    ? "Vérification des accès mémorisés…"
+    : accessCount === 2
       ? "Forgejo connecté — 2/2 accès validés"
       : accessCount === 1
         ? `Forgejo — 1/2 accès validé (${state.connected ? "lecture" : "dépôt Patch"})`
         : "Forgejo déconnecté — 0/2 accès validé";
-  $("connectivity").className =
-    accessCount === 2 ? "connected" : accessCount === 1 ? "partial" : "";
+  $("connectivity").className = state.startupChecking
+    ? "partial"
+    : accessCount === 2
+      ? "connected"
+      : accessCount === 1
+        ? "partial"
+        : "";
   $("connectivity").title =
-    `Lecture des sources : ${state.connected ? "validée" : "à vérifier"}. ` +
+    `Lecture des sources : ${state.sourceAccessStatus || (state.connected ? "validée" : "à vérifier")}. ` +
     `Accès au dépôt Patch : ${state.publicationAccessVerified ? "validé" : "à vérifier"}. ` +
     state.publicationAccessStatus;
   if (!state.connected) {
@@ -1562,8 +1666,9 @@ function paintActivity() {
       }
     }
   }
-  $("progress").hidden = !state.busy || state.percentage === null;
-  $("cancel-operation").hidden = !state.busy;
+  $("progress").hidden =
+    savingEdits || !state.busy || state.percentage === null;
+  $("cancel-operation").hidden = !state.busy || savingEdits;
   $("cancel-operation").disabled = !state.canCancel;
   $("cancel-access").hidden = !state.busy;
   $("cancel-access").disabled = !state.canCancel;
@@ -1572,7 +1677,7 @@ function paintActivity() {
   else $("progress").removeAttribute("value");
   $("percent").textContent =
     state.busy && state.percentage !== null ? state.percentage + " %" : "";
-  $("activity").textContent = state.busy ? state.activity : "";
+  $("activity").textContent = state.busy && !savingEdits ? state.activity : "";
   $("detail").textContent = state.busy ? state.detail : "";
   if (state.started) {
     const seconds = Math.floor(
@@ -1588,6 +1693,7 @@ function paintActivity() {
         String(seconds % 60).padStart(2, "0")
       : "";
   }
+  if (savingEdits) $("elapsed").textContent = "";
   $("log").value = state.logs.join("\n");
   if (!$("journal").hidden) $("log").scrollTop = $("log").scrollHeight;
   const categories = {
@@ -1609,14 +1715,13 @@ function paintActivity() {
   $("connection-error").hidden =
     !state.error || state.errorAction !== "connect";
   $("publication-access-status").textContent = state.publicationAccessStatus;
-  $("drafts").textContent =
-    state.viewingRetained || state.home
-      ? "Brouillons…"
-      : "Enregistrer comme brouillon";
+  $("drafts").textContent = "Mes brouillons";
   $("drafts").hidden = state.home;
+  $("save-draft").hidden = state.home || state.viewingRetained;
+  $("save-draft").disabled = state.busy;
   $("save-state").textContent = state.home
     ? "Brouillons enregistrés sur ce poste"
-    : `Brouillon « ${state.activePreparationName} » — sauvegarde automatique`;
+    : `« ${state.activePreparationName} » · ${state.busy && savingEdits ? "Enregistrement…" : state.savedAt ? "Enregistré à " + new Date(state.savedAt).toLocaleTimeString("fr-FR") : "Enregistrement automatique"}`;
   const sourceLocked = !state.home && state.draft.step > 1;
   $("connection-form").inert = state.busy || sourceLocked;
   $("source-access-lock").hidden = !sourceLocked;
@@ -1654,7 +1759,7 @@ async function refreshState() {
     state = next;
     if (!state.busy && key !== signature) {
       signature = key;
-      render();
+      if (!savingEdits) render();
     }
     paintActivity();
     $("connection-form").querySelector("button[type=submit]").disabled =

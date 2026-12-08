@@ -1,5 +1,9 @@
 # Interface Web locale — première migration
 
+Le comportement de [session et de reprise](workspace-continuity.md) a été
+complété : accès mémorisés vérifiés au lancement, enregistrement des champs
+pendant la saisie et reprise directe après contrôle des sources figées.
+
 ## Fonctionnement
 
 `Publisher.Web.exe` est un programme Windows local. Il démarre un serveur HTTP
@@ -163,27 +167,28 @@ un brouillon ne remplace plus les autres. Le précédent brouillon Web est copi�
 dans ce catalogue au premier démarrage, sans effacer sa sauvegarde d'origine.
 `draft.json` demeure une copie de travail du brouillon actif pour la continuité
 avec les versions antérieures. Les champs
-visibles sont enregistrés avant un retour ou la commande Quitter de la page.
-Fermer simplement l'onglet ne valide pas ses saisies en cours : le dernier état
-validé demeure disponible dans le programme. La fermeture via l'icône conserve
-également le dernier état enregistré, sans pouvoir lire une saisie non envoyée
-dans un onglet. Le brouillon Windows antérieur n'est ni remplacé ni importé
+visibles sont enregistrés après une courte pause de saisie et avant un retour
+ou la commande Quitter. Fermer l'onglet tente un dernier enregistrement ; en cas
+d'arrêt brutal ou d'erreur, l'heure de sauvegarde confirmée reste la référence.
+La fermeture via l'icône conserve le dernier état reçu par le programme, sans
+pouvoir lire une saisie non envoyée dans un onglet. Le brouillon Windows antérieur n'est ni remplacé ni importé
 automatiquement dans ce premier format Web ; il reste utilisable avec l'ancien
 exécutable.
 
 L'action d'accueil est **Nouvelle publication** : elle ouvre une préparation
 qui reste enregistrée comme brouillon tant qu'elle n'est pas publiée.
-**Enregistrer comme brouillon**, pendant le parcours, conserve aussi les
-saisies visibles et revient à la liste ; cela complète la sauvegarde automatique.
+**Enregistrer**, en bas à gauche, complète la sauvegarde automatique sans quitter
+la page. **Mes brouillons**, dans l'en-tête, ramène à la liste après enregistrement.
 Les choix d'origines peuvent ainsi être sauvés sans valider l'étape suivante.
 La commande d'archives n'est affichée que lorsqu'au moins un brouillon est
 archivé. Son compteur et son état développé sont explicites ; afficher/masquer
 agit uniquement sur le groupe des archives, jamais sur les brouillons actifs.
 
 À la reprise, les notes et décisions sont restaurées, avec leurs motifs
-d'origine. L'application repasse par les sources ; après leur revérification,
-elle retrouve l'étape enregistrée lorsque les décisions sont encore valides.
-Un rapport antérieur n'est jamais considéré comme vérifié après redémarrage.
+d'origine. L'application contrôle automatiquement les sources figées puis
+revient directement à l'étape enregistrée. Un rapport antérieur est reconstruit
+après ces contrôles ; il n'est pas réutilisé sans vérification. Les anciens
+brouillons dépourvus d'état de reprise demandent une première revérification manuelle.
 Le paquet conservé peut être consulté séparément ; le retour restaure tout le
 contexte du paquet associé au brouillon, sans substituer le paquet consulté.
 Si le brouillon possède déjà un export local et que sources, décisions, notes,

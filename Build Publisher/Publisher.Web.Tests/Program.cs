@@ -7,6 +7,17 @@ using StarSeagulls.Publisher.Web;
 
 var root = Path.Combine(Path.GetTempPath(), "PublisherWebTests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
+if (args.Length == 3 && args[0] == "--preview-resume-file")
+{
+    using var resumedWorkspace = new Workspace(args[2]);
+    resumedWorkspace.Start(new("resume", JsonSerializer.SerializeToElement(new { })));
+    while (resumedWorkspace.State().GetProperty("busy").GetBoolean()) await Task.Delay(20);
+    if (resumedWorkspace.State().GetProperty("error").GetString() != "") throw new Exception("Preview resume failed");
+    var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var resumedHost = await LoopbackHost.Start(resumedWorkspace, () => stopped.SetResult());
+    File.WriteAllBytes(args[1], Json.Bytes(new { url = resumedHost.LaunchUrl, profile = args[2] }));
+    await stopped.Task; return;
+}
 if (args.Length == 2 && args[0] == "--preview-publication-file") { await PublicationChecks.Run(root, args[1]); return; }
 var checks = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS " + name); }
@@ -160,9 +171,8 @@ using (var reopened = new Workspace(profile))
     }
     await ResumeCommand("resume", new { });
     Check(reopened.State().GetProperty("report").ValueKind == JsonValueKind.Null, "restart never trusts old report");
-    await ResumeCommand("origins", new { baselineMode = "local", candidateMode = "local" });
-    var restored = await ResumeCommand("inspect", new { approveLocal = true });
-    Check(restored.GetProperty("draft").GetProperty("step").GetInt32() == 3, "returns to saved version step after source revalidation");
+    var restored = reopened.State();
+    Check(restored.GetProperty("draft").GetProperty("step").GetInt32() == 3, "resumes saved version step directly after automatic source revalidation");
     Check(restored.GetProperty("draft").GetProperty("notes").GetString() == "Notes kept on exit", "saved editing fields survive restart");
     Check(restored.GetProperty("draft").GetProperty("rules").EnumerateArray().All(r => r.GetProperty("reason").GetString() == "Restauré (\"Choix manuel\")"), "restored reasons keep original manual provenance");
     await ResumeCommand("version", new { version = "0.1.0-local.2", notes = "Second package", output, previous = Path.Combine(packageRoot, "manifest.json"), minLauncher = 1 });
@@ -323,6 +333,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
 checks += await WebGitChecks.Run(root);
 checks += await AccessErrorChecks.Run();
 checks += await PublicationChecks.Run(root);
+checks += await SessionResumeChecks.Run(root);
 Console.WriteLine($"ALL: {checks} checks passed.");
 
 internal sealed class ConnectionFixture

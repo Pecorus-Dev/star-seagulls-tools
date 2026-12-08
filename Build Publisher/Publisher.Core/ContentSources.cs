@@ -22,6 +22,14 @@ public sealed class FrozenDirectorySource : IContentSource
     public IReadOnlyList<string> ProtectedDirectories => [Repository, original];
     public string Identity => record.Identity;
     private FrozenDirectorySource(string store, string original, LocalSnapshotRecord record) { Repository = Path.GetFullPath(store); this.original = Path.GetFullPath(original); this.record = record; }
+    public static FrozenDirectorySource Reopen(string store, string original, string identity)
+    {
+        if (!identity.StartsWith("local-sha256:", StringComparison.Ordinal)) throw new PublisherException("Identité d’instantané local invalide.");
+        var hash = identity[13..]; Builder.Hash(hash); PrivateStore(store, original);
+        var record = Json.Read<LocalSnapshotRecord>(SafePaths.Under(store, "snapshots/" + hash + ".json"));
+        if (record.Schema != Schema || record.Identity != identity || record.InventorySha256 != hash || InventoryHash(record.Files) != hash) throw new PublisherException("Instantané local absent ou altéré.");
+        return new(store, original, record);
+    }
     public static string InventoryHash(IEnumerable<SourceFile> files) => Json.Hash(Json.Bytes(files.OrderBy(f => f.Path, StringComparer.Ordinal).Select(f => new { f.Path, f.Size, f.Sha256 }).ToList()));
     public static List<SourceFile> Inventory(string root, List<string>? exclusions = null, CancellationToken ct = default)
     {

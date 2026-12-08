@@ -48,6 +48,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("Quitter Publisher", null, (_, _) => Quit(true));
         icon = new NotifyIcon { Text = "Build Publisher — interface Web locale", Icon = SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
         icon.DoubleClick += (_, _) => Open();
+        if (openBrowser == null) workspace.BeginStartupChecks();
         Open();
     }
     private void Open()
