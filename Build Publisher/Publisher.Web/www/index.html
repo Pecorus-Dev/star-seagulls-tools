@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Build Publisher</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true">↗</span>
+        <div>
+          <strong>Build Publisher</strong
+          ><small>Star Seagulls · préparation locale</small>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="connectivity" role="status"
+          >Forgejo déconnecté — 0/2 accès validé</span
+        ><select id="reading-scale" aria-label="Taille de lecture">
+          <option value="90">90 %</option>
+          <option value="100" selected>100 %</option>
+          <option value="125">125 %</option>
+          <option value="150">150 %</option>
+          <option value="175">175 %</option>
+          <option value="200">200 %</option></select
+        ><button id="drafts">Brouillons…</button
+        ><button id="packages">Paquets locaux…</button>
+        <details id="settings-menu" class="settings-menu">
+          <summary>Paramètres</summary>
+          <div>
+            <button id="source-settings">Sources…</button
+            ><button id="settings">Connexion Forgejo…</button>
+          </div>
+        </details>
+        <button id="quit" class="quiet">Quitter Publisher</button>
+      </div>
+    </header>
+    <nav id="steps" aria-label="Étapes de préparation"></nav>
+    <main id="main">
+      <section><h1>Ouverture de Publisher…</h1></section>
+    </main>
+    <footer>
+      <div id="errors" role="alert" hidden></div>
+      <div class="activity-row">
+        <div class="meter">
+          <progress id="progress" max="100" hidden></progress
+          ><span id="percent"></span>
+        </div>
+        <span id="activity" role="status"></span><time id="elapsed"></time
+        ><button id="cancel-operation" hidden>Annuler le traitement</button
+        ><button id="show-log" aria-expanded="false" aria-controls="journal">
+          Afficher les journaux
+        </button>
+      </div>
+      <div id="detail" class="operation-detail"></div>
+      <div id="journal" hidden>
+        <label for="log">Journal de cette session</label
+        ><textarea
+          id="log"
+          readonly
+          spellcheck="false"
+          aria-label="Journal des opérations"
+        ></textarea>
+      </div>
+      <div class="navigation">
+        <span id="save-state"
+          >Brouillon enregistré après chaque étape validée.</span
+        ><button id="back">Précédent</button
+        ><button id="next" class="primary">Suivant</button>
+      </div>
+    </footer>
+    <dialog id="source-settings-dialog">
+      <form id="source-settings-form">
+        <div class="section-heading">
+          <h2>Origine des sources</h2>
+          <button type="button" id="source-settings-close" aria-label="Fermer">
+            ×
+          </button>
+        </div>
+        <div id="source-settings-fields"></div>
+        <label class="check"
+          ><input type="checkbox" id="sources-remember" checked />Utiliser ces
+          origines par défaut pour les nouvelles publications</label
+        >
+        <p id="source-settings-error" role="alert" class="blocker" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit" class="primary">Appliquer</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="connection">
+      <div class="section-heading">
+        <h2>Accès Forgejo</h2>
+        <button type="button" id="cancel-access" hidden>
+          Annuler le traitement
+        </button>
+        <button type="button" id="close-connection" aria-label="Fermer">
+          ×
+        </button>
+      </div>
+      <div class="access-tabs" role="tablist" aria-label="Rôle de l'accès">
+        <button
+          type="button"
+          id="read-tab"
+          role="tab"
+          aria-selected="true"
+          aria-controls="connection-form"
+        >
+          Lecture des sources
+        </button>
+        <button
+          type="button"
+          id="publish-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="publication-form"
+        >
+          Écriture des patchs
+        </button>
+      </div>
+      <form id="connection-form">
+        <h3>Source — lecture uniquement</h3>
+        <p class="muted">
+          Dépôt source configuré : <code id="source-access-path"></code>
+        </p>
+        <p id="source-access-lock" class="muted" hidden>
+          Revenez à la sélection des sources pour modifier cet accès.
+        </p>
+        <label for="server">Adresse du serveur</label
+        ><input
+          id="server"
+          type="url"
+          placeholder="http://10.0.0.7:3000"
+          required
+          autocomplete="url"
+        />
+        <fieldset class="access-method">
+          <legend>Mode de connexion</legend>
+          <label class="check"
+            ><input type="radio" name="source-mode" id="token-mode" checked />
+            Jeton limité au dépôt (recommandé)</label
+          >
+          <label class="check"
+            ><input type="radio" name="source-mode" id="password-mode" />
+            Identifiant et mot de passe</label
+          >
+        </fieldset>
+        <div id="user-field" hidden>
+          <label for="user">Identifiant</label
+          ><input id="user" autocomplete="username" />
+        </div>
+        <label id="secret-label" for="secret"
+          >Jeton de lecture — read:repository</label
+        ><input
+          id="secret"
+          type="password"
+          autocomplete="off"
+          placeholder="Vide pour réutiliser l’accès mémorisé"
+        />
+        <p id="source-password-warning" class="muted" hidden>
+          Le mot de passe utilise les droits du compte. Préférez un jeton limité
+          au dépôt source.
+        </p>
+        <p id="connection-error" role="alert" class="blocker" hidden></p>
+        <label class="check"
+          ><input type="checkbox" id="remember-access" checked /> Mémoriser
+          l’accès</label
+        >
+        <p class="muted">
+          API, Git et LFS utilisent cet accès Web. Aucun droit read:user ni clé
+          SSH n’est nécessaire.
+        </p>
+        <div class="dialog-actions">
+          <button type="button" id="forget">Oublier l’accès</button
+          ><button type="submit" class="primary">Se connecter</button>
+        </div>
+      </form>
+      <form id="publication-form" hidden>
+        <h3>Destination — publication des patchs</h3>
+        <label for="publication-repository"
+          >Dépôt Patch — adresse complète</label
+        ><input
+          id="publication-repository"
+          type="url"
+          required
+          placeholder="http://10.0.0.7:3000/forgejo/StarSeagulls-Patch"
+          autocomplete="url"
+        />
+        <fieldset class="access-method">
+          <legend>Mode de connexion</legend>
+          <label class="check"
+            ><input
+              type="radio"
+              name="publication-mode"
+              id="publication-token-mode"
+              checked
+            />
+            Jeton limité au dépôt (recommandé)</label
+          >
+          <label class="check"
+            ><input
+              type="radio"
+              name="publication-mode"
+              id="publication-password-mode"
+            />
+            Identifiant et mot de passe</label
+          >
+        </fieldset>
+        <div id="publication-user-field" hidden>
+          <label for="publication-user">Identifiant du compte</label>
+          <input id="publication-user" autocomplete="username" />
+        </div>
+        <label id="publication-secret-label" for="publication-secret"
+          >Jeton d’écriture — write:repository</label
+        ><input
+          id="publication-secret"
+          type="password"
+          autocomplete="off"
+          placeholder="Vide pour réutiliser l’accès de publication mémorisé"
+        />
+        <p id="publication-password-warning" class="muted" hidden>
+          Le mot de passe utilise les droits du compte. Préférez un jeton limité
+          au dépôt Patch.
+        </p>
+        <label class="check"
+          ><input id="publication-remember" type="checkbox" checked /> Mémoriser
+          l’accès</label
+        >
+        <p id="publication-access-status" role="status" class="muted"></p>
+        <p class="muted">
+          La vérification consulte le dépôt sans rien écrire. L’envoi des
+          commits, tags et paquets n’est pas encore raccordé ; le droit
+          d’écriture effectif n’est pas testé.
+        </p>
+        <div class="dialog-actions">
+          <button type="button" id="publication-forget">
+            Oublier cet accès</button
+          ><button type="submit" class="primary">Vérifier l’accès</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="package-dialog">
+      <div class="section-heading">
+        <h2>Paquets locaux conservés</h2>
+        <button id="close-packages" aria-label="Fermer">×</button>
+      </div>
+      <p class="muted">
+        Ces paquets sont des résultats figés de préparation. Leur présence ici
+        ne signifie pas qu'ils ont été publiés. Le brouillon conserve vos choix
+        de travail.
+      </p>
+      <div id="package-list"></div>
+    </dialog>
+    <dialog id="patch-publications-dialog">
+      <div class="section-heading">
+        <h2>Publications du dépôt Patch</h2>
+        <button id="patch-publications-close" aria-label="Fermer">×</button>
+      </div>
+      <p class="muted">
+        Consultation Forgejo en lecture seule. Ces publications sont distinctes
+        des brouillons enregistrés sur ce poste.
+      </p>
+      <div id="patch-publications-list"></div>
+    </dialog>
+    <dialog id="draft-name-dialog">
+      <form id="draft-name-form" method="dialog">
+        <h2 id="draft-name-title">Nom du brouillon</h2>
+        <label for="draft-name">Nom</label
+        ><input id="draft-name" maxlength="80" required />
+        <p id="draft-name-error" role="alert" class="blocker" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" id="draft-name-cancel">Annuler</button
+          ><button type="submit" id="draft-name-submit" class="primary">
+            Enregistrer
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="confirm">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-message"></p>
+        <div class="dialog-actions">
+          <button value="cancel">Annuler</button
+          ><button value="yes" class="primary">Confirmer</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

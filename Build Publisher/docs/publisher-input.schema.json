@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Git Builder input for Star Seagulls Publisher",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "forgejoRepository", "releaseTag", "candidateCommit", "baselineTag", "steam"],
+  "properties": {
+    "schema": { "const": "star-seagulls.publisher-input/1" },
+    "forgejoRepository": { "const": "ssh://git@10.0.0.7:222/forgejo/Star-Seagulls-Game.git" },
+    "releaseTag": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "candidateCommit": { "$ref": "#/$defs/commit" },
+    "baselineTag": { "type": "string", "pattern": "^baseline/.+", "maxLength": 200 },
+    "steam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "inventorySha256", "appId", "buildId", "depotManifests", "evidence", "qualifiedBy", "qualifiedAt"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/commit" },
+        "inventorySha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "appId": { "const": "212070" },
+        "buildId": { "$ref": "#/$defs/number" },
+        "depotManifests": { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^[1-9][0-9]*$" }, "additionalProperties": { "$ref": "#/$defs/number" } },
+        "evidence": { "type": "string", "minLength": 1 },
+        "qualifiedBy": { "type": "string", "minLength": 1 },
+        "qualifiedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+    "number": { "type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20 }
+  }
+}

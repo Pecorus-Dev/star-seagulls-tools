@@ -1,3 +1,5 @@
+> Historique du parcours à quatre étapes. Le parcours courant à cinq étapes et ses sources locales/mixtes sont décrits dans [Choisir les sources](source-modes.md).
+
 # Publisher — livraison du parcours guidé
 
 Plan [Publisher — préparation guidée du build](https://chatgpt.com/space/page_57f27fb60ffc8191bf79715695fdf760), accepté dans son ensemble puis développement explicitement demandé par le mainteneur le 29 novembre 2026. Cette évolution conserve le moteur et le contrat de distribution de la première livraison ; elle change la préparation dans l'application Windows et les contrôles de sources.

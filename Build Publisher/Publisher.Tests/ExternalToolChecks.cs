@@ -19,6 +19,19 @@ internal static class ExternalToolChecks
         Reject(() => ExternalTools.ResolveGit(".;relative-folder", missing, []), "relative PATH entries cannot execute Git from the game folder");
         File.WriteAllBytes(toolsFile, Json.Bytes(new ToolLocations(Path.Combine(root, "stale", "git.exe"), null)));
         Check(ExternalTools.ResolveGit("", toolsFile, [git]) == git, "stale publication hint falls back to installed Git");
+        var portable = Path.Combine(root, "portable-distribution");
+        var portableGit = Path.Combine(portable, "tools", "git", "cmd", "git.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(portableGit)!);
+        File.WriteAllText(portableGit, "synthetic locator fixture, never executed");
+        var portableConfig = Path.Combine(portable, "publisher-tools.json");
+        File.WriteAllBytes(portableConfig, Json.Bytes(new ToolLocations("tools/git/cmd/git.exe", null)));
+        Check(ExternalTools.ResolveGit("", portableConfig, []) == portableGit, "portable Git resolves against configuration with empty Explorer PATH");
+        var relocated = Path.Combine(root, "relocated-distribution"); Directory.CreateDirectory(relocated);
+        var relocatedGit = Path.Combine(relocated, "tools", "git", "cmd", "git.exe"); Directory.CreateDirectory(Path.GetDirectoryName(relocatedGit)!);
+        File.Copy(portableGit, relocatedGit); File.Copy(portableConfig, Path.Combine(relocated, "publisher-tools.json"));
+        Check(ExternalTools.ResolveGit("", Path.Combine(relocated, "publisher-tools.json"), []) == relocatedGit, "portable Git remains locatable after moving the distribution");
+        File.WriteAllBytes(portableConfig, Json.Bytes(new ToolLocations("../git.exe", null)));
+        Reject(() => ExternalTools.ResolveGit("", portableConfig, []), "portable tool hint cannot escape its configuration directory");
 
         var config = ExternalTools.ConfigurationPath; var originalConfig = File.Exists(config) ? File.ReadAllBytes(config) : null;
         var originalPath = Environment.GetEnvironmentVariable("PATH");

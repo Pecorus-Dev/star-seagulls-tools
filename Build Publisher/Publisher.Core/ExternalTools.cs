@@ -12,7 +12,15 @@ public static class ExternalTools
     private static ToolLocations Configuration(string? file)
     {
         var path = file ?? ConfigurationPath;
-        return File.Exists(path) ? Json.Read<ToolLocations>(path) : new(null, null);
+        if (!File.Exists(path)) return new(null, null);
+        var settings = Json.Read<ToolLocations>(path);
+        // Portable tool hints are relative to this configuration, never the process/game directory.
+        string? Located(string? hint)
+        {
+            if (string.IsNullOrWhiteSpace(hint) || Path.IsPathFullyQualified(hint)) return hint;
+            return SafePaths.Under(Path.GetDirectoryName(Path.GetFullPath(path))!, hint.Replace('\\', '/'));
+        }
+        return new(Located(settings.GitExecutable), Located(settings.SshExecutable));
     }
     public static string ResolveGit(string? searchPath = null, string? configurationFile = null, IEnumerable<string>? installedCandidates = null)
     {
@@ -49,7 +57,7 @@ public static class ExternalTools
             return Path.GetFullPath(candidate);
         }
         throw new PublisherException(name == "git.exe"
-            ? "Git est introuvable sur ce poste. Utilisez le dossier Publisher complet préparé pour ce poste, ou installez Git pour Windows. Aucun accès Forgejo n'a commencé."
+            ? "Git est introuvable. L'accès au compte Forgejo est distinct du chargement Git du dépôt. Utilisez le dossier Publisher complet avec son sous-dossier tools/git, ou installez Git pour Windows."
             : "OpenSSH est introuvable sur ce poste. Vérifiez l'installation du client OpenSSH avant de contacter le serveur.");
     }
     public static void ConfigureGitProcess(ProcessStartInfo info, string gitExecutable)

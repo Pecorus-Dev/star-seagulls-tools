@@ -1,0 +1,1681 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const token =
+  location.hash.slice(1) || sessionStorage.getItem("publisher-session") || "";
+if (location.hash) {
+  sessionStorage.setItem("publisher-session", token);
+  history.replaceState(null, "", "/");
+}
+const titles = [
+  "Origine des sources",
+  "Sélection des sources",
+  "Contenu du patch",
+  "Version et notes",
+  "Vérifier et préparer",
+  "Paquet conservé",
+];
+const decisions = {
+  review: "À examiner",
+  shared: "Inclus",
+  exclude: "Exclu",
+  preserve: "Préserver",
+};
+let state,
+  signature = "",
+  pending = false,
+  stopped = false,
+  selected = new Set(),
+  pathFilter = "",
+  decisionFilter = "working";
+let notesDirty = false;
+let lastStep = -1;
+let pollTask;
+let versionAvailable = null;
+let showArchivedDrafts = false,
+  draftNameTarget = null;
+$("drafts").addEventListener("click", async () => {
+  if (state.viewingRetained && !(await send("return"))) return;
+  if (await stash()) await send("home");
+});
+function nameDraft(id = null) {
+  $("draft-name-error").hidden = true;
+  draftNameTarget = id;
+  $("draft-name-title").textContent = id
+    ? "Renommer le brouillon"
+    : "Nouvelle publication";
+  $("draft-name-submit").textContent = id ? "Enregistrer" : "Commencer";
+  $("draft-name").value = id
+    ? state.savedPreparations.find((p) => p.id === id).name
+    : "Nouvelle publication";
+  $("draft-name-dialog").showModal();
+}
+$("draft-name-cancel").addEventListener("click", () =>
+  $("draft-name-dialog").close(),
+);
+$("draft-name-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const action = draftNameTarget ? "rename-draft" : "new";
+  if (
+    await send(action, { id: draftNameTarget, name: $("draft-name").value })
+  ) {
+    $("draft-name-dialog").close();
+    if (action === "new") {
+      if (!state.sourcesConfigured) showSourceSettings();
+      else await ensureSourceAccess();
+    }
+  } else {
+    $("draft-name-error").textContent =
+      state.error || "Enregistrement impossible.";
+    $("draft-name-error").hidden = false;
+  }
+});
+$("patch-publications-close").addEventListener("click", () =>
+  $("patch-publications-dialog").close(),
+);
+async function resumePreparation(id, edit = false) {
+  if (await send("resume", { id, edit })) await ensureSourceAccess();
+}
+function showSourceSettings() {
+  if (state.busy || state.viewingRetained) return;
+  $("settings-menu").open = false;
+  $("source-settings-fields").replaceChildren();
+  origins(
+    $("source-settings-fields"),
+    state.home ? state.sourcePreferences : state.draft,
+  );
+  $("sources-remember").checked = state.home || !state.sourcesConfigured;
+  $("sources-remember").disabled = state.home;
+  $("source-settings-error").hidden = true;
+  $("source-settings-dialog").showModal();
+}
+$("source-settings").addEventListener("click", showSourceSettings);
+$("source-settings-close").addEventListener("click", () =>
+  $("source-settings-dialog").close(),
+);
+$("source-settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const baselineMode = document.querySelector(
+    "[name=baselineMode]:checked",
+  ).value;
+  const candidateMode = document.querySelector(
+    "[name=candidateMode]:checked",
+  ).value;
+  if (
+    !state.home &&
+    state.draft.step > 1 &&
+    (baselineMode !== state.draft.baselineMode ||
+      candidateMode !== state.draft.candidateMode) &&
+    !(await confirmAction(
+      "Modifier les sources ?",
+      "Les calculs et la validation de cette préparation seront à refaire. Les exports déjà conservés resteront disponibles.",
+    ))
+  )
+    return;
+  if (
+    await send("source-settings", {
+      baselineMode,
+      candidateMode,
+      remember: $("sources-remember").checked,
+    })
+  ) {
+    $("source-settings-dialog").close();
+    if (!state.home && state.draft.step === 1) await ensureSourceAccess();
+  } else {
+    $("source-settings-error").textContent = state.error;
+    $("source-settings-error").hidden = false;
+  }
+});
+async function ensureSourceAccess() {
+  if (
+    state.home ||
+    (state.draft.baselineMode !== "forgejo" &&
+      state.draft.candidateMode !== "forgejo")
+  )
+    return;
+  const ok = state.connected
+    ? await send("source-check")
+    : state.connection &&
+      (await send("connect", {
+        server: state.connection.server,
+        user: state.accountLogin,
+        token: state.sourceMode !== "password",
+        secret: "",
+        remember: false,
+      }));
+  if (
+    !ok &&
+    !["network", "timeout", "tls", "server", "cancelled"].includes(
+      state.errorKind,
+    )
+  ) {
+    showConnection();
+    selectAccessTab(false);
+  }
+}
+async function showPatchPublications() {
+  if (!(await send("patch-publications"))) {
+    if (
+      ["publication-access-required", "authentication", "permission"].includes(
+        state.errorKind,
+      )
+    ) {
+      showConnection();
+      selectAccessTab(true);
+    }
+    return;
+  }
+  const list = $("patch-publications-list");
+  list.replaceChildren();
+  if (!state.patchPublications.length)
+    list.append(node("p", "Aucune publication trouvée dans le dépôt Patch."));
+  for (const release of state.patchPublications) {
+    const item = card(list, release.tag + " — " + release.title);
+    item.append(
+      node("p", new Date(release.publishedAt).toLocaleString("fr-FR"), {
+        className: "muted",
+      }),
+    );
+    item.append(node("p", release.notes, { className: "release-notes" }));
+  }
+  $("patch-publications-dialog").showModal();
+}
+$("reading-scale").addEventListener("change", async () => {
+  const scale = Number($("reading-scale").value);
+  if (state.viewingRetained || (await stash()))
+    await send("display", { scale });
+});
+$("packages").addEventListener("click", async () => {
+  if (!(await stash()) || !(await send("packages"))) return;
+  drawPackages();
+  $("package-dialog").showModal();
+});
+function drawPackages() {
+  const list = $("package-list");
+  list.replaceChildren();
+  if (!state.catalog.length)
+    list.append(
+      node("p", "Aucun paquet disponible dans le dossier de sortie courant."),
+    );
+  for (const p of state.catalog) {
+    const item = card(list, p.version);
+    const associated = state.savedPreparations.find(
+      (d) => !d.archived && d.packageDirectory === p.directory,
+    );
+    if (associated)
+      item.append(
+        button("Modifier le brouillon associé", async () => {
+          $("package-dialog").close();
+          await resumePreparation(associated.id, true);
+        }),
+      );
+    add(
+      item,
+      node("p", "Build " + p.build, { className: "muted" }),
+      button("Consulter", async () => {
+        if (await send("open-package", { directory: p.directory }))
+          $("package-dialog").close();
+      }),
+      button("Archiver l’export local", async () => {
+        if (
+          !(await confirmAction(
+            "Archiver cet export ?",
+            "L’export local sera déplacé dans les archives et sa version pourra être préparée à nouveau. Vous pourrez le restaurer. Aucune publication distante ne sera modifiée.",
+          ))
+        )
+          return;
+        if (
+          await send("archive-export", {
+            directory: p.directory,
+            output: state.draft.output,
+          })
+        ) {
+          await send("packages");
+          drawPackages();
+        }
+      }),
+    );
+  }
+  for (const archived of state.exportArchives || []) {
+    const item = card(list, archived.version + " — archive locale");
+    item.append(
+      button("Restaurer l’export", async () => {
+        if (await send("restore-export", { id: archived.id })) {
+          await send("packages");
+          drawPackages();
+        }
+      }),
+    );
+  }
+}
+$("close-packages").addEventListener("click", () =>
+  $("package-dialog").close(),
+);
+$("forget").addEventListener("click", () => send("forget"));
+for (const id of ["cancel-operation", "cancel-access"])
+  $(id).addEventListener("click", async () => {
+    $(id).disabled = true;
+    try {
+      await request("cancel", {});
+    } catch (e) {
+      showError(e.message);
+    }
+  });
+function node(tag, text, props = {}) {
+  const n = document.createElement(tag);
+  if (text !== null && text !== undefined) n.textContent = text;
+  Object.assign(n, props);
+  return n;
+}
+function add(parent, ...children) {
+  for (const child of children) if (child) parent.append(child);
+  return parent;
+}
+function button(text, action, className = "") {
+  const b = node("button", text, { type: "button", className });
+  b.addEventListener("click", action);
+  return b;
+}
+function field(parent, label, id, value = "", type = "text") {
+  const box = node("div", null, { className: "field" });
+  add(box, node("label", label, { htmlFor: id }));
+  const input = node(type === "textarea" ? "textarea" : "input", null, {
+    id,
+    value,
+  });
+  if (type !== "textarea") input.type = type;
+  add(box, input);
+  add(parent, box);
+  return input;
+}
+function check(parent, text, id, checked = false) {
+  const label = node("label", null, { className: "check" });
+  const input = node("input", null, { type: "checkbox", id, checked });
+  add(label, input, document.createTextNode(text));
+  parent.append(label);
+  return input;
+}
+function card(parent, title) {
+  const c = node("div", null, { className: "card" });
+  if (title) c.append(node("h2", title));
+  parent.append(c);
+  return c;
+}
+function select(id, options, value, disabled = false) {
+  const s = node("select", null, { id, disabled });
+  s.append(node("option", "Choisir…", { value: "" }));
+  for (const o of options)
+    s.append(node("option", o.label, { value: String(o.value) }));
+  s.value = String(value || "");
+  return s;
+}
+function bytes(n) {
+  return (
+    new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(
+      n / (n >= 1048576 ? 1048576 : n >= 1024 ? 1024 : 1),
+    ) + (n >= 1048576 ? " Mo" : n >= 1024 ? " Ko" : " octets")
+  );
+}
+async function request(path, data) {
+  const response = await fetch("/api/" + path, {
+    method: data === undefined ? "GET" : "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+    cache: "no-store",
+  });
+  const text = await response.text();
+  const body = text ? JSON.parse(text) : {};
+  if (!response.ok)
+    throw new Error(
+      body.error ||
+        (response.status === 401
+          ? "Cette session a expiré. Rouvrez Publisher depuis son icône Windows."
+          : "Requête refusée."),
+    );
+  return body;
+}
+async function send(action, data = {}) {
+  if (pending || state?.busy || stopped) return false;
+  pending = true;
+  try {
+    const r = await fetch("/api/command", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action, data }),
+    });
+    if (!r.ok) {
+      const b = await r.json();
+      throw new Error(b.error || "Commande refusée.");
+    }
+    if (pollTask) await pollTask;
+    do {
+      await poll();
+      if (state.busy) await new Promise((resolve) => setTimeout(resolve, 150));
+    } while (state.busy && !stopped);
+    return !state.error;
+  } catch (e) {
+    showError(e.message);
+    return false;
+  } finally {
+    pending = false;
+  }
+}
+function editingFields() {
+  if (state?.home) return null;
+  const d = state.draft;
+  if (d.step === 1)
+    return {
+      baselineRef: $("baseline-ref")?.value || "",
+      releaseId: Number($("release-ref")?.value || 0),
+      baselineLocal: $("baseline-local")?.value || "",
+      candidateLocal: $("candidate-local")?.value || "",
+    };
+  if (d.step === 3)
+    return {
+      version: $("version").value,
+      notes: $("notes").value,
+      output: $("output").value,
+      previous: $("previous").value,
+      first: $("first").checked,
+      minLauncher: Number($("min-launcher").value),
+    };
+  return null;
+}
+async function stash() {
+  const data = editingFields();
+  return data ? await send("stash", data) : true;
+}
+async function go(step) {
+  if (await stash()) await send("go", { step });
+}
+function showError(message) {
+  $("errors").textContent = message;
+  $("errors").hidden = !message;
+}
+async function confirmAction(title, message) {
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  const d = $("confirm");
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((resolve) =>
+    d.addEventListener("close", () => resolve(d.returnValue === "yes"), {
+      once: true,
+    }),
+  );
+}
+function showConnection() {
+  if (state?.busy) return;
+  $("settings-menu").open = false;
+  $("server").value = state?.connection?.server || "";
+  $("user").value = state?.accountLogin || $("user").value;
+  $("secret").value = "";
+  $("token-mode").checked = true;
+  $("password-mode").checked = false;
+  const c = state?.connection;
+  $("source-access-path").textContent = c
+    ? `${c.server}/${c.owner}/${c.repository}`
+    : "À choisir après connexion";
+  const publication = state?.publicationAccess;
+  $("publication-repository").value = publication
+    ? `${publication.connection.server}/${publication.connection.owner}/${publication.connection.repository}`
+    : `${c?.server || "http://10.0.0.7:3000"}/forgejo/StarSeagulls-Patch`;
+  $("publication-user").value = publication?.login || state?.accountLogin || "";
+  $("publication-token-mode").checked = true;
+  $("publication-password-mode").checked = false;
+  $("publication-secret").value = "";
+  updateAccessMode(false);
+  updateAccessMode(true);
+  selectAccessTab(!state.home && state.draft.step > 1);
+  $("connection").showModal();
+}
+function selectAccessTab(publication) {
+  $("connection-form").hidden = publication;
+  $("publication-form").hidden = !publication;
+  $("read-tab").setAttribute("aria-selected", String(!publication));
+  $("publish-tab").setAttribute("aria-selected", String(publication));
+}
+function updateAccessMode(publication) {
+  const prefix = publication ? "publication-" : "";
+  const token = $(prefix + "token-mode").checked;
+  $(prefix + "user-field").hidden = token;
+  $(prefix + "user").required = !token;
+  $(prefix + "user").disabled = token;
+  $(prefix + "secret-label").textContent = token
+    ? publication
+      ? "Jeton d’écriture — write:repository"
+      : "Jeton de lecture — read:repository"
+    : "Mot de passe — droits du compte";
+  $(
+    publication ? "publication-password-warning" : "source-password-warning",
+  ).hidden = token;
+  $(prefix + "secret").autocomplete = token ? "off" : "current-password";
+}
+$("read-tab").addEventListener("click", () => selectAccessTab(false));
+$("publish-tab").addEventListener("click", () => selectAccessTab(true));
+for (const id of ["read-tab", "publish-tab"])
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const publication = id === "read-tab";
+      selectAccessTab(publication);
+      $(publication ? "publish-tab" : "read-tab").focus();
+    }
+  });
+for (const id of ["publication-token-mode", "publication-password-mode"])
+  $(id).addEventListener("change", () => {
+    $("publication-secret").value = "";
+    updateAccessMode(true);
+  });
+$("publication-forget").addEventListener("click", () =>
+  send("publication-forget"),
+);
+$("publication-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await send("publication-access", {
+    repository: $("publication-repository").value,
+    user: $("publication-token-mode").checked
+      ? ""
+      : $("publication-user").value,
+    secret: $("publication-secret").value,
+    token: $("publication-token-mode").checked,
+    remember: $("publication-remember").checked,
+  });
+  $("publication-secret").value = "";
+});
+$("settings").addEventListener("click", showConnection);
+$("close-connection").addEventListener("click", () => $("connection").close());
+for (const id of ["token-mode", "password-mode"])
+  $(id).addEventListener("change", () => {
+    $("secret").value = "";
+    updateAccessMode(false);
+  });
+$("connection-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = {
+    server: $("server").value,
+    user: $("token-mode").checked ? "" : $("user").value,
+    secret: $("secret").value,
+    token: $("token-mode").checked,
+    remember: $("remember-access").checked,
+  };
+  if (await send("connect", data)) $("connection").close();
+  $("secret").value = "";
+});
+$("connection").addEventListener("close", () => {
+  $("secret").value = "";
+  $("publication-secret").value = "";
+});
+$("show-log").addEventListener("click", () => {
+  const visible = $("journal").hidden;
+  $("journal").hidden = !visible;
+  $("show-log").textContent = visible
+    ? "Masquer les journaux"
+    : "Afficher les journaux";
+  $("show-log").setAttribute("aria-expanded", String(visible));
+  if (visible) $("log").scrollTop = $("log").scrollHeight;
+});
+$("quit").addEventListener("click", async () => {
+  if (
+    !(await confirmAction(
+      "Quitter Publisher ?",
+      "Les champs de cette page seront enregistrés, puis le programme local sera arrêté.",
+    ))
+  )
+    return;
+  try {
+    if (!(await stash())) return;
+    const result = await request("quit", {});
+    stopped = true;
+    $("main").replaceChildren(node("section", result.message));
+    $("steps").hidden = true;
+    $("back").disabled =
+      $("next").disabled =
+      $("quit").disabled =
+      $("settings").disabled =
+        true;
+    $("activity").textContent = "Programme arrêté";
+    $("connectivity").textContent = "Publisher arrêté";
+  } catch (e) {
+    showError(e.message);
+  }
+});
+$("back").addEventListener("click", () =>
+  go(Math.max(1, state.draft.step - 1)),
+);
+$("next").addEventListener("click", async () => {
+  const d = state.draft;
+  if (d.step === 1) {
+    const data = {
+      baselineRef: $("baseline-ref")?.value || "",
+      releaseId: Number($("release-ref")?.value || 0),
+      baselineLocal: $("baseline-local")?.value || "",
+      candidateLocal: $("candidate-local")?.value || "",
+      approveLocal: $("approve-local")?.checked || false,
+    };
+    if (
+      d.candidateMode === "forgejo" &&
+      Number(data.releaseId) !== d.releaseId &&
+      notesDirty &&
+      !(await confirmAction(
+        "Changer de publication ?",
+        "Vos notes personnalisées sont conservées. Vous pourrez reprendre les notes de la publication à l’étape Version et notes.",
+      ))
+    )
+      return;
+    if (
+      !(await send("inspect", data)) &&
+      ["authentication", "permission"].includes(state.errorKind)
+    ) {
+      showConnection();
+      selectAccessTab(false);
+    }
+  }
+  if (d.step === 2) await send("content");
+  if (d.step === 3)
+    await send("version", {
+      version: $("version").value,
+      notes: $("notes").value,
+      output: $("output").value,
+      previous: $("previous").value,
+      first: $("first").checked,
+      minLauncher: Number($("min-launcher").value),
+    });
+  if (d.step === 4 && state.package) await send("go", { step: 5 });
+});
+function render() {
+  const d = state.draft;
+  const sameStep = lastStep === d.step;
+  const pageScroll = sameStep ? $("main").scrollTop : 0;
+  const tableScroll = sameStep ? $("content-table")?.scrollTop || 0 : 0;
+  lastStep = d.step;
+  $("steps").replaceChildren();
+  $("steps").hidden = state.home;
+  titles.forEach((title, i) => {
+    if (i === 0) return;
+    const b = button("", () => go(i));
+    add(
+      b,
+      node("span", String(i) + ". "),
+      node("span", title, { className: "step-title" }),
+    );
+    b.disabled = i > state.available;
+    if (i === d.step) b.setAttribute("aria-current", "step");
+    $("steps").append(b);
+  });
+  $("main").replaceChildren();
+  const section = node("section", null, {
+    className: d.step === 2 || d.step === 4 ? "wide" : "",
+  });
+  $("main").append(section);
+  if (state.home) {
+    section.className = "welcome";
+    add(
+      section,
+      node("h1", "Préparer une publication"),
+      node(
+        "p",
+        "Comparez un original de référence et une version modifiée, puis conservez le patch complet destiné au launcher.",
+        { className: "home-description" },
+      ),
+    );
+    const c = card(section, "Votre espace de travail");
+    const actions = node("div", null, { className: "actions" });
+    actions.append(
+      button(
+        "Nouvelle publication",
+        () => nameDraft(),
+        state.hasDraft ? "" : "primary",
+      ),
+    );
+    c.append(actions);
+    actions.append(
+      button("Publications Forgejo du Patch…", showPatchPublications),
+    );
+    const archivedCount = (state.savedPreparations || []).filter(
+      (p) => p.archived,
+    ).length;
+    const archivedGroup = node("div", null, {
+      id: "archived-drafts",
+      hidden: !showArchivedDrafts,
+    });
+    archivedGroup.append(node("h3", `Brouillons archivés — ${archivedCount}`));
+    if (archivedCount > 0) {
+      const toggleArchives = button(
+        `${showArchivedDrafts ? "Masquer" : "Afficher"} les brouillons archivés (${archivedCount})`,
+        () => {
+          showArchivedDrafts = !showArchivedDrafts;
+          render();
+        },
+      );
+      toggleArchives.setAttribute("aria-expanded", String(showArchivedDrafts));
+      toggleArchives.setAttribute("aria-controls", "archived-drafts");
+      c.append(toggleArchives);
+    }
+    for (const saved of state.savedPreparations || []) {
+      if (saved.archived && !showArchivedDrafts) continue;
+      const item = card(saved.archived ? archivedGroup : c, saved.name);
+      item.append(
+        node(
+          "p",
+          `${saved.version || "Version non définie"} · ${titles[Math.max(1, saved.step)]} · ${new Date(saved.savedAt).toLocaleString("fr-FR")}${saved.hasPackage ? " · export local conservé" : ""}`,
+          { className: "muted" },
+        ),
+      );
+      const tools = node("div", null, { className: "toolbar" });
+      if (!saved.archived) {
+        tools.append(
+          button(
+            "Reprendre le brouillon",
+            () => resumePreparation(saved.id),
+            "primary",
+          ),
+        );
+        tools.append(button("Renommer", () => nameDraft(saved.id)));
+        tools.append(
+          button("Archiver le brouillon", async () => {
+            if (
+              await confirmAction(
+                "Archiver ce brouillon ?",
+                "Le brouillon restera restaurable. Ses exports locaux seront conservés.",
+              )
+            )
+              await send("archive-draft", { id: saved.id });
+          }),
+        );
+      } else
+        tools.append(
+          button("Restaurer le brouillon", () =>
+            send("restore-draft", { id: saved.id }),
+          ),
+        );
+      item.append(tools);
+    }
+    if (archivedCount > 0) c.append(archivedGroup);
+    add(
+      section,
+      node(
+        "p",
+        "Fermer cet onglet laisse Publisher disponible près de l’horloge Windows. Utilisez Quitter Publisher pour arrêter le programme.",
+        { className: "muted" },
+      ),
+    );
+    $("back").hidden = $("next").hidden = true;
+    return;
+  }
+  $("back").hidden = $("next").hidden = false;
+  $("back").disabled = d.step <= 1;
+  $("next").disabled = d.step >= 4;
+  section.append(node("h1", titles[d.step]));
+  if (d.step === 1) sources(section);
+  if (d.step === 2) content(section);
+  if (d.step === 3) version(section);
+  if (d.step === 4) report(section);
+  if (d.step === 5) packagePage(section);
+  if (state.viewingRetained) {
+    $("back").hidden = $("next").hidden = true;
+    section.append(button("Retour à la préparation", () => send("return")));
+    $("steps")
+      .querySelectorAll("button")
+      .forEach((b) => (b.disabled = true));
+  }
+  $("main").scrollTop = pageScroll;
+  if ($("content-table")) $("content-table").scrollTop = tableScroll;
+}
+function origins(section, values = state.draft) {
+  const grid = node("div", null, { className: "source-grid" });
+  section.append(grid);
+  for (const [key, title] of [
+    ["baselineMode", "Original de référence"],
+    ["candidateMode", "Version à distribuer"],
+  ]) {
+    const c = card(grid, title);
+    const choices = node("div", null, { className: "choices" });
+    for (const [value, text] of [
+      ["forgejo", "Forgejo"],
+      ["local", "Dossier local"],
+    ]) {
+      const label = node("label", null, { className: "choice" });
+      add(
+        label,
+        node("input", null, {
+          type: "radio",
+          name: key,
+          value,
+          checked: values[key] === value,
+        }),
+        node("span", text),
+      );
+      choices.append(label);
+    }
+    c.append(choices);
+  }
+}
+function sources(section) {
+  const d = state.draft;
+  const sourceSummary = node("div", null, { className: "toolbar" });
+  add(
+    sourceSummary,
+    node(
+      "span",
+      `Original : ${d.baselineMode === "forgejo" ? "Forgejo" : "Dossier local"} · Version à distribuer : ${d.candidateMode === "forgejo" ? "Forgejo" : "Dossier local"}`,
+    ),
+    button("Modifier les sources…", showSourceSettings),
+  );
+  section.append(sourceSummary);
+  const forgejo = d.baselineMode === "forgejo" || d.candidateMode === "forgejo";
+  if (forgejo) {
+    const c = card(section, "Dépôt cible");
+    const row = node("div", null, { className: "target-row" });
+    add(
+      row,
+      button("Changer de cible", () =>
+        state.connected ? send("repositories") : showConnection(),
+      ),
+      select(
+        "repository",
+        state.repositories.map((r) => ({
+          value: r.fullName,
+          label: r.fullName,
+        })),
+        state.connection
+          ? state.connection.owner + "/" + state.connection.repository
+          : "",
+        state.targetValidated || !state.connected,
+      ),
+    );
+    const remember = check(
+      row,
+      "Mémoriser",
+      "remember-repository",
+      d.rememberRepository,
+    );
+    remember.disabled = state.targetValidated;
+    const validate = button("Valider", () =>
+      send("target", {
+        repository: $("repository").value,
+        remember: remember.checked,
+      }),
+    );
+    validate.disabled = state.targetValidated || !state.connected;
+    row.append(validate);
+    c.append(row);
+    const refresh = node("div", null, { className: "refresh-row" });
+    const b = button("Actualiser", () => send("refresh"));
+    b.disabled = !state.targetValidated;
+    add(
+      refresh,
+      b,
+      node(
+        "time",
+        state.refreshedAt
+          ? "Dernière actualisation : " +
+              new Date(state.refreshedAt).toLocaleString("fr-FR")
+          : "Références non chargées",
+      ),
+    );
+    section.append(refresh);
+    if (!state.connected)
+      section.append(
+        button("Se connecter à Forgejo", showConnection, "primary"),
+      );
+  }
+  const a = card(
+    section,
+    "Original de référence" +
+      (d.baselineMode === "forgejo"
+        ? " — " +
+          state.baselines.length +
+          " baseline" +
+          (state.baselines.length === 1 ? " trouvée" : "s trouvées")
+        : ""),
+  );
+  if (d.baselineMode === "forgejo") {
+    a.append(
+      select(
+        "baseline-ref",
+        state.baselines.map((b) => ({
+          value: b.reference,
+          label:
+            b.reference.replace("refs/publisher/tags/", "") +
+            " — " +
+            b.commit.slice(0, 12),
+        })),
+        d.baselineRef,
+        !state.targetValidated,
+      ),
+    );
+    if (state.targetValidated && !state.baselines.length)
+      a.append(
+        node("p", "Aucun tag baseline/ disponible dans ce dépôt.", {
+          className: "muted",
+        }),
+      );
+  } else field(a, "Dossier de l’original", "baseline-local", d.baselineLocal);
+  const b = card(
+    section,
+    "Version à distribuer" +
+      (d.candidateMode === "forgejo"
+        ? " — " +
+          state.releases.length +
+          " publication" +
+          (state.releases.length === 1 ? " trouvée" : "s trouvées")
+        : ""),
+  );
+  if (d.candidateMode === "forgejo") {
+    const s = select(
+      "release-ref",
+      state.releases.map((r) => ({
+        value: r.id,
+        label: r.tag + " — " + r.title,
+      })),
+      d.releaseId,
+      !state.targetValidated,
+    );
+    b.append(s);
+    const preview = node("div", "", { className: "notes-preview" });
+    b.append(preview);
+    const update = () => {
+      preview.textContent =
+        state.releases.find((r) => r.id === Number(s.value))?.notes || "";
+    };
+    s.addEventListener("change", update);
+    update();
+    if (state.targetValidated && !state.releases.length)
+      b.append(
+        node("p", "Aucune publication disponible dans ce dépôt.", {
+          className: "muted",
+        }),
+      );
+  } else
+    field(
+      b,
+      "Dossier de la version complète",
+      "candidate-local",
+      d.candidateLocal,
+    );
+  if (d.baselineMode === "local" || d.candidateMode === "local")
+    check(
+      section,
+      "Autoriser la capture privée des dossiers locaux, sans modifier leurs fichiers",
+      "approve-local",
+    );
+}
+function content(section) {
+  const toolbar = node("div", null, { className: "toolbar" });
+  const search = node("input", null, {
+    placeholder: "Filtrer par chemin…",
+    value: pathFilter,
+    ariaLabel: "Filtrer par chemin",
+  });
+  const filter = select(
+    "decision-filter",
+    [
+      { value: "working", label: "À examiner et inclus" },
+      { value: "all", label: "Tous les fichiers" },
+      { value: "review", label: "À examiner" },
+      { value: "shared", label: "Inclus" },
+      { value: "exclude", label: "Exclus" },
+    ],
+    decisionFilter,
+  );
+  filter.firstChild.remove();
+  const clear = button("Effacer les filtres", () => {
+    pathFilter = "";
+    decisionFilter = "working";
+    contentRefresh();
+  });
+  add(toolbar, search, filter, clear);
+  section.append(toolbar);
+  search.addEventListener("input", () => {
+    pathFilter = search.value;
+    drawRows();
+  });
+  filter.addEventListener("change", () => {
+    decisionFilter = filter.value;
+    drawRows();
+  });
+  const actions = node("div", null, { className: "toolbar" });
+  for (const usage of ["shared", "exclude", "review"]) {
+    const b = button(
+      usage === "shared"
+        ? "Inclure"
+        : usage === "exclude"
+          ? "Exclure"
+          : "Remettre à examiner",
+      () => send("decision", { paths: [...selected], usage }),
+    );
+    b.dataset.bulk = "true";
+    actions.append(b);
+  }
+  actions.append(node("span", "", { id: "content-stats", className: "stats" }));
+  section.append(actions);
+  const wrap = node("div", null, {
+    className: "table-wrap",
+    id: "content-table",
+  });
+  const table = node("table");
+  const head = node("thead"),
+    row = node("tr"),
+    cell = node("th", null, { className: "check-col" });
+  const all = node("input", null, {
+    type: "checkbox",
+    id: "select-all",
+    ariaLabel: "Cocher tous les fichiers modifiables affichés",
+  });
+  cell.append(all);
+  add(
+    row,
+    cell,
+    node("th", "Fichier"),
+    node("th", "Décision", { className: "decision-col" }),
+    node("th", "Motif", { className: "reason-col" }),
+  );
+  head.append(row);
+  add(table, head, node("tbody", null, { id: "content-rows" }));
+  wrap.append(table);
+  section.append(wrap);
+  section.append(
+    node("div", "Aucun fichier ne correspond aux filtres.", {
+      id: "empty-content",
+      className: "empty",
+      hidden: true,
+    }),
+  );
+  all.addEventListener("change", () => {
+    for (const r of visibleRules())
+      if (!protectedRule(r)) {
+        if (all.checked) selected.add(r.path);
+        else selected.delete(r.path);
+      }
+    drawRows();
+  });
+  drawRows();
+}
+function contentRefresh() {
+  const y = $("content-table")?.scrollTop || 0;
+  const section = $("main").firstChild;
+  section.replaceChildren(node("h1", titles[2]));
+  content(section);
+  $("content-table").scrollTop = y;
+}
+function protectedRule(r) {
+  return state.protectedPaths.includes(r.path);
+}
+function visibleRules() {
+  return state.draft.rules.filter(
+    (r) =>
+      r.path.toLowerCase().includes(pathFilter.toLowerCase()) &&
+      (decisionFilter === "all" ||
+        (decisionFilter === "working" &&
+          ["review", "shared"].includes(r.usage)) ||
+        r.usage === decisionFilter),
+  );
+}
+function drawRows() {
+  const wrap = $("content-table"),
+    offset = wrap.scrollTop;
+  const rules = visibleRules();
+  const editable = rules.filter((r) => !protectedRule(r));
+  const allowed = new Set(editable.map((r) => r.path));
+  selected = new Set([...selected].filter((p) => allowed.has(p)));
+  const body = $("content-rows");
+  body.replaceChildren();
+  for (const r of rules) {
+    const protectedFile = protectedRule(r);
+    const row = node("tr", null, {
+      className: protectedFile ? "protected" : "",
+    });
+    const checkCell = node("td", null, { className: "check-col" });
+    if (!protectedFile) {
+      const box = node("input", null, {
+        type: "checkbox",
+        checked: selected.has(r.path),
+        ariaLabel: "Sélectionner " + r.path,
+      });
+      box.addEventListener("change", () => {
+        if (box.checked) selected.add(r.path);
+        else selected.delete(r.path);
+        updateSelection(editable);
+      });
+      checkCell.append(box);
+    }
+    const decision = select(
+      "",
+      Object.entries(decisions).map(([value, label]) => ({ value, label })),
+      r.usage,
+      protectedFile,
+    );
+    decision.firstChild.remove();
+    decision.className = r.usage;
+    decision.setAttribute("aria-label", "Décision pour " + r.path);
+    decision.addEventListener("change", () =>
+      send("decision", { paths: [r.path], usage: decision.value }),
+    );
+    const dc = node("td");
+    dc.append(decision);
+    add(
+      row,
+      checkCell,
+      node("td", r.path, { title: r.path }),
+      dc,
+      node("td", r.reason),
+    );
+    body.append(row);
+  }
+  $("empty-content").hidden = rules.length > 0;
+  updateSelection(editable);
+  wrap.scrollTop = offset;
+}
+function updateSelection(editable) {
+  const n = selected.size;
+  const all = $("select-all");
+  all.checked = editable.length > 0 && n === editable.length;
+  all.indeterminate = n > 0 && n < editable.length;
+  all.disabled = editable.length === 0;
+  document
+    .querySelectorAll("[data-bulk]")
+    .forEach((b) => (b.disabled = n === 0));
+  const protectedCount = state.draft.rules.filter(protectedRule).length;
+  $("content-stats").textContent =
+    n +
+    " fichier" +
+    (n > 1 ? "s" : "") +
+    " coché" +
+    (n > 1 ? "s" : "") +
+    " · " +
+    visibleRules().length +
+    "/" +
+    state.draft.rules.length +
+    " affichés · " +
+    protectedCount +
+    " protégés";
+}
+function version(section) {
+  versionAvailable = null;
+  $("next").disabled = true;
+  const d = state.draft;
+  const c = card(section, "Identité du paquet");
+  const versionField = field(c, "Version du patch", "version", d.version);
+  const availability = node(
+    "p",
+    "Vérification de la disponibilité de cette version…",
+    { role: "status", className: "muted" },
+  );
+  c.append(availability);
+  const replaceExport = button(
+    "Archiver l’export et refaire cette version",
+    async () => {
+      if (
+        !(await confirmAction(
+          "Refaire cet export local ?",
+          "L’export existant sera conservé dans les archives. La même version pourra être préparée à nouveau localement. Les publications distantes restent inchangées.",
+        ))
+      )
+        return;
+      if (!(await stash())) return;
+      if (
+        await send("archive-export", {
+          version: versionField.value,
+          output: outputField.value,
+        })
+      )
+        render();
+    },
+  );
+  replaceExport.hidden = true;
+  c.append(replaceExport);
+  versionField.setAttribute("aria-describedby", "version-availability");
+  availability.id = "version-availability";
+  const notes = field(
+    c,
+    "Notes de cette version",
+    "notes",
+    d.notes,
+    "textarea",
+  );
+  notes.addEventListener("input", () => (notesDirty = true));
+  const release = state.releases.find((r) => r.id === d.releaseId);
+  if (release)
+    c.append(
+      button("Reprendre les notes de la publication", async () => {
+        if (
+          await confirmAction(
+            "Remplacer les notes ?",
+            "Les notes du paquet seront remplacées par celles de " +
+              release.tag +
+              ".",
+          )
+        ) {
+          notes.value = release.notes;
+          notesDirty = false;
+        }
+      }),
+    );
+  const history = card(section, "Publication précédente");
+  field(history, "Manifeste précédent (si disponible)", "previous", d.previous);
+  check(
+    history,
+    "Je confirme qu’il s’agit du premier paquet pour cette référence",
+    "first",
+    d.first,
+  );
+  history.append(
+    node(
+      "p",
+      state.publicationAccess &&
+        d.baselineMode === "forgejo" &&
+        d.candidateMode === "forgejo"
+        ? "L’historique sera récupéré automatiquement dans le dépôt Patch lors de la vérification. Le premier paquet sera déterminé par cette lecture complète."
+        : "Sans dépôt Patch configuré, choisissez un manifeste local précédent ou confirmez le premier paquet.",
+      { className: "muted" },
+    ),
+  );
+  if (
+    state.publicationAccess &&
+    d.baselineMode === "forgejo" &&
+    d.candidateMode === "forgejo"
+  ) {
+    $("previous").closest(".field").hidden = true;
+    $("first").closest("label").hidden = true;
+  }
+  const details = node("details");
+  details.append(
+    node("summary", "Dossier de sortie et compatibilité launcher"),
+  );
+  const outputField = field(
+    details,
+    "Dossier privé des paquets",
+    "output",
+    d.output,
+  );
+  field(
+    details,
+    "Build minimal du launcher",
+    "min-launcher",
+    d.minLauncher,
+    "number",
+  );
+  section.append(details);
+  let availabilityQuery = 0,
+    availabilityTimer;
+  async function checkAvailability() {
+    const query = ++availabilityQuery;
+    try {
+      const result = await request("version-check", {
+        version: versionField.value,
+        output: outputField.value,
+      });
+      if (query !== availabilityQuery || !versionField.isConnected) return;
+      availability.textContent = result.message;
+      availability.className = result.available ? "muted" : "blocker";
+      replaceExport.hidden = !result.occupied;
+      versionAvailable = result.available;
+      $("next").disabled = !versionAvailable;
+    } catch (e) {
+      if (query !== availabilityQuery || !versionField.isConnected) return;
+      availability.textContent = "Disponibilité non vérifiée : " + e.message;
+      availability.className = "blocker";
+      replaceExport.hidden = true;
+      versionAvailable = false;
+      $("next").disabled = true;
+    }
+  }
+  for (const input of [versionField, outputField])
+    input.addEventListener("input", () => {
+      availabilityQuery++;
+      versionAvailable = null;
+      $("next").disabled = true;
+      clearTimeout(availabilityTimer);
+      availability.textContent =
+        "Vérification de la disponibilité de cette version…";
+      availability.className = "muted";
+      replaceExport.hidden = true;
+      availabilityTimer = setTimeout(checkAvailability, 250);
+    });
+  checkAvailability();
+}
+function report(section) {
+  const r = state.report;
+  const c = card(
+    section,
+    r
+      ? r.blockers.length
+        ? "Vérification bloquée"
+        : "Vérification réussie"
+      : "À vérifier",
+  );
+  if (r) {
+    const stats = node("div", null, { className: "report-summary" });
+    for (const [value, label] of [
+      [r.version, "Version"],
+      [bytes(r.downloadBytes), "Contenu du patch"],
+      [
+        r.differences.filter((d) => d.status !== "excluded").length,
+        "Fichiers concernés",
+      ],
+    ]) {
+      const s = node("div", null, { className: "stat" });
+      add(s, node("strong", String(value)), node("span", label));
+      stats.append(s);
+    }
+    c.append(stats);
+    r.blockers.forEach((b) =>
+      c.append(node("div", b, { className: "blocker" })),
+    );
+  } else
+    c.append(
+      node(
+        "p",
+        "Lancez la vérification des sources figées, du contenu et de l’historique.",
+      ),
+    );
+  const actions = node("div", null, { className: "toolbar" });
+  actions.append(button("Vérifier le paquet", () => send("analyze")));
+  const prepare = button(
+    "Préparer le paquet",
+    async () => {
+      if (
+        await confirmAction(
+          "Préparer " + state.draft.version + " ?",
+          "Le contenu vérifié sera conservé localement. Aucune publication vers Forgejo ou le site ne sera effectuée.",
+        )
+      )
+        await send("prepare");
+    },
+    "primary",
+  );
+  prepare.disabled = !r || r.blockers.length > 0;
+  actions.append(prepare);
+  section.append(actions);
+  if (r) {
+    const wrap = node("div", null, { className: "table-wrap" }),
+      table = node("table"),
+      head = node("tr");
+    for (const text of ["Fichier", "Action", "Taille", "Motif"])
+      head.append(node("th", text));
+    const th = node("thead");
+    th.append(head);
+    table.append(th);
+    const body = node("tbody");
+    const labels = {
+      add: "Ajouter",
+      replace: "Remplacer",
+      changed: "Modifier",
+      retained: "Conserver",
+      excluded: "Exclu",
+      "restore-original": "Restaurer",
+      "remove-owned-addition": "Retirer",
+    };
+    for (const f of r.differences) {
+      const row = node("tr", null, {
+        className: f.status === "excluded" ? "protected" : "",
+      });
+      add(
+        row,
+        node("td", f.path, { title: f.path }),
+        node("td", labels[f.status] || f.status),
+        node("td", bytes(f.size)),
+        node("td", f.reason),
+      );
+      body.append(row);
+    }
+    table.append(body);
+    wrap.append(table);
+    section.append(wrap);
+  }
+}
+let websiteSettingsPath = "";
+function packagePage(section) {
+  const p = state.package;
+  if (!p) {
+    card(section, "Aucun paquet associé à cette préparation");
+    return;
+  }
+  const c = card(
+    section,
+    p.experimental
+      ? "Essai privé — publication indisponible"
+      : "Paquet prêt à publier",
+  );
+  const stats = node("div", null, { className: "report-summary" });
+  for (const [value, label] of [
+    [p.version, "Version"],
+    [p.count, "Fichiers"],
+    [bytes(p.size), "Contenu"],
+  ]) {
+    const x = node("div", null, { className: "stat" });
+    add(x, node("strong", String(value)), node("span", label));
+    stats.append(x);
+  }
+  c.append(stats);
+  const status = state.publicationStatus;
+  if (status?.forgejo) {
+    const r = status.forgejo;
+    c.append(
+      node(
+        "p",
+        `Forgejo : publication ${r.channel} confirmée le ${new Date(r.at).toLocaleString("fr-FR")} dans ${r.repository}.`,
+        { className: "connected" },
+      ),
+    );
+  } else
+    c.append(
+      node("p", "Aucune publication Forgejo confirmée pour ce manifeste.", {
+        className: "muted",
+      }),
+    );
+  for (const r of status?.website || [])
+    c.append(
+      node(
+        "p",
+        `Launcher : annonce ${r.channel} confirmée le ${new Date(r.at).toLocaleString("fr-FR")}.`,
+        { className: "connected" },
+      ),
+    );
+  if (!status?.website?.length)
+    c.append(
+      node(
+        "p",
+        "Aucune distribution au launcher confirmée pour ce manifeste.",
+        { className: "muted" },
+      ),
+    );
+  const details = node("details");
+  details.append(node("summary", "Emplacement et empreinte du manifeste"));
+  add(details, node("p", p.directory), node("code", p.manifestSha256));
+  c.append(details);
+  if (p.experimental) {
+    c.append(
+      node(
+        "p",
+        "Cet essai reste privé. Préparez une publication distincte pour distribuer son contenu.",
+      ),
+    );
+    return;
+  }
+  const f = card(section, "1. Publication dans Forgejo");
+  const target = state.publicationAccess?.connection;
+  f.append(
+    node(
+      "p",
+      target
+        ? `${target.server}/${target.owner}/${target.repository}`
+        : "Choisissez le dépôt Patch avec son accès d’écriture.",
+    ),
+  );
+  f.append(
+    node(
+      "p",
+      "Un commit conserve le manifeste et les notes. Le tag identifie cette version et la publication contient le ZIP du patch. Cela ne met pas à jour le launcher.",
+      { className: "muted" },
+    ),
+  );
+  f.append(
+    button("Configurer l’accès d’écriture…", () => {
+      showConnection();
+      selectAccessTab(true);
+    }),
+  );
+  const channel = select(
+    "forgejo-channel",
+    [
+      { value: "beta", label: "Bêta" },
+      { value: "stable", label: "Stable" },
+    ],
+    status?.forgejo?.channel ||
+      (/beta|alpha|rc|test/i.test(p.version) ? "beta" : "stable"),
+  );
+  add(
+    f,
+    node("label", "Canal Forgejo", { htmlFor: "forgejo-channel" }),
+    channel,
+  );
+  f.append(
+    button(
+      "Contrôler la publication Forgejo",
+      async () => {
+        if (
+          !(await send("publication-review", {
+            kind: "forgejo",
+            channel: channel.value,
+          }))
+        ) {
+          if (
+            [
+              "publication-access-required",
+              "authentication",
+              "permission",
+            ].includes(state.errorKind)
+          ) {
+            showConnection();
+            selectAccessTab(true);
+          }
+          return;
+        }
+        await confirmPublication();
+      },
+      "primary",
+    ),
+  );
+  const w = card(section, "2. Distribution au launcher");
+  w.append(
+    node(
+      "p",
+      "Les fichiers sont transférés vers le stockage du site, contrôlés par HTTPS, puis annoncés dans le canal signé. La promotion stable exige la recette de la bêta distribuée.",
+      { className: "muted" },
+    ),
+  );
+  const webChannel = select(
+    "website-channel",
+    [
+      { value: "beta", label: "Publier en bêta" },
+      { value: "stable", label: "Promouvoir en stable" },
+    ],
+    "beta",
+  );
+  add(
+    w,
+    node("label", "Canal du patch", { htmlFor: "website-channel" }),
+    webChannel,
+  );
+  const path = field(
+    w,
+    "Configuration privée de distribution (fichier JSON)",
+    "website-settings",
+    websiteSettingsPath || state.websiteSettingsPath || "",
+  );
+  path.addEventListener("input", () => (websiteSettingsPath = path.value));
+  const help = node("details");
+  help.append(node("summary", "Prérequis de distribution"));
+  help.append(
+    node(
+      "p",
+      "Ce fichier référence le contrat adopté, les validations du paquet précis et les clés privées conservées hors Git. Le transfert au site utilise son accès SSH dédié ; Forgejo utilise uniquement l’API Web. Aucun secret n’est affiché dans le journal.",
+    ),
+  );
+  w.append(help);
+  w.append(
+    button(
+      "Contrôler la distribution",
+      async () => {
+        if (
+          await send("publication-review", {
+            kind: "website",
+            channel: webChannel.value,
+            settings: path.value,
+          })
+        )
+          await confirmPublication();
+      },
+      "primary",
+    ),
+  );
+}
+async function confirmPublication() {
+  const r = state.publicationReview;
+  if (!r) return;
+  if (
+    !(await confirmAction(
+      "Confirmer l’envoi réel ?",
+      `Version : ${r.version}\nCanal : ${r.channel}\nDestination : ${r.destination}\nManifeste : ${r.manifestSha256}\n${r.kind === "forgejo" ? "Le commit, le tag et la publication Patch seront créés. Le launcher reste inchangé." : "Les fichiers seront transférés puis le canal du launcher sera mis à jour."}`,
+    ))
+  )
+    return;
+  await send("publication-confirm", { reviewId: r.id, confirmed: true });
+}
+function paintActivity() {
+  if (!state) return;
+  document.documentElement.className = "reading-" + state.readingScale;
+  $("reading-scale").value = String(state.readingScale);
+  $("reading-scale").disabled = state.busy;
+  $("main").inert = state.busy;
+  for (const id of ["next", "back", "settings", "quit"])
+    if (state.busy) $(id).disabled = true;
+  const accessCount = state.verifiedAccessCount;
+  $("connectivity").textContent =
+    accessCount === 2
+      ? "Forgejo connecté — 2/2 accès validés"
+      : accessCount === 1
+        ? `Forgejo — 1/2 accès validé (${state.connected ? "lecture" : "dépôt Patch"})`
+        : "Forgejo déconnecté — 0/2 accès validé";
+  $("connectivity").className =
+    accessCount === 2 ? "connected" : accessCount === 1 ? "partial" : "";
+  $("connectivity").title =
+    `Lecture des sources : ${state.connected ? "validée" : "à vérifier"}. ` +
+    `Accès au dépôt Patch : ${state.publicationAccessVerified ? "validé" : "à vérifier"}. ` +
+    state.publicationAccessStatus;
+  if (!state.connected) {
+    // Drop old options immediately, including while a new sign-in is still in flight.
+    for (const id of ["repository", "baseline-ref", "release-ref"]) {
+      const list = $(id);
+      if (list) {
+        list.replaceChildren(
+          node("option", "Connexion requise", { value: "" }),
+        );
+        list.disabled = true;
+      }
+    }
+  }
+  $("progress").hidden = !state.busy || state.percentage === null;
+  $("cancel-operation").hidden = !state.busy;
+  $("cancel-operation").disabled = !state.canCancel;
+  $("cancel-access").hidden = !state.busy;
+  $("cancel-access").disabled = !state.canCancel;
+  if (state.busy && state.percentage !== null)
+    $("progress").value = state.percentage;
+  else $("progress").removeAttribute("value");
+  $("percent").textContent =
+    state.busy && state.percentage !== null ? state.percentage + " %" : "";
+  $("activity").textContent = state.busy ? state.activity : "";
+  $("detail").textContent = state.busy ? state.detail : "";
+  if (state.started) {
+    const seconds = Math.floor(
+      ((state.busy
+        ? Date.now()
+        : new Date(state.ended || state.started).getTime()) -
+        new Date(state.started).getTime()) /
+        1000,
+    );
+    $("elapsed").textContent = state.busy
+      ? String(Math.floor(seconds / 60)).padStart(2, "0") +
+        ":" +
+        String(seconds % 60).padStart(2, "0")
+      : "";
+  }
+  $("log").value = state.logs.join("\n");
+  if (!$("journal").hidden) $("log").scrollTop = $("log").scrollHeight;
+  const categories = {
+    network: "Réseau indisponible",
+    timeout: "Délai dépassé",
+    tls: "Certificat du serveur",
+    authentication: "Identification refusée",
+    permission: "Droits insuffisants",
+    server: "Erreur du serveur",
+    "not-found-or-hidden": "Cible introuvable ou masquée",
+  };
+  const message = state.error || state.referenceError;
+  const kind = state.error ? state.errorKind : state.referenceErrorKind;
+  showError(
+    message ? (categories[kind] ? categories[kind] + " — " : "") + message : "",
+  );
+  $("connection-error").textContent =
+    state.errorAction === "connect" ? state.error : "";
+  $("connection-error").hidden =
+    !state.error || state.errorAction !== "connect";
+  $("publication-access-status").textContent = state.publicationAccessStatus;
+  $("drafts").textContent =
+    state.viewingRetained || state.home
+      ? "Brouillons…"
+      : "Enregistrer comme brouillon";
+  $("drafts").hidden = state.home;
+  $("save-state").textContent = state.home
+    ? "Brouillons enregistrés sur ce poste"
+    : `Brouillon « ${state.activePreparationName} » — sauvegarde automatique`;
+  const sourceLocked = !state.home && state.draft.step > 1;
+  $("connection-form").inert = state.busy || sourceLocked;
+  $("source-access-lock").hidden = !sourceLocked;
+  $("publication-form").inert = state.busy;
+}
+function poll() {
+  if (!pollTask) pollTask = refreshState().finally(() => (pollTask = null));
+  return pollTask;
+}
+async function refreshState() {
+  if (stopped) return;
+  try {
+    const next = await request("state");
+    const key = JSON.stringify([
+      next.home,
+      next.draft,
+      next.available,
+      next.connected,
+      next.targetValidated,
+      next.repositories,
+      next.releases,
+      next.baselines,
+      next.report,
+      next.package,
+      next.publicationStatus,
+      next.publicationReview,
+      next.publicationAccess,
+      next.refreshedAt,
+      next.catalog,
+      next.viewingRetained,
+      next.home ? next.savedPreparations : null,
+      next.activePreparationId,
+      next.home ? next.saved : null,
+    ]);
+    state = next;
+    if (!state.busy && key !== signature) {
+      signature = key;
+      render();
+    }
+    paintActivity();
+    $("connection-form").querySelector("button[type=submit]").disabled =
+      state.busy;
+    $("settings").disabled = state.busy;
+    $("source-settings").disabled = state.busy || state.viewingRetained;
+    $("drafts").disabled = state.busy;
+    $("packages").disabled = state.busy || state.viewingRetained;
+    $("quit").disabled = state.busy;
+    if (!state.busy && !state.home) {
+      $("back").disabled = state.draft.step <= 1;
+      $("next").disabled =
+        state.draft.step >= 4 ||
+        (state.draft.step === 3 && versionAvailable !== true);
+    }
+  } catch (e) {
+    showError(e.message + " Retrouvez le programme via son icône Windows.");
+  }
+}
+async function tick() {
+  await poll();
+  if (!stopped) setTimeout(tick, state?.busy ? 350 : 1200);
+}
+tick();
