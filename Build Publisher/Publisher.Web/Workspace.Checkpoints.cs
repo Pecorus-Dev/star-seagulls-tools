@@ -47,12 +47,12 @@ public sealed partial class Workspace
     }
     private async Task<bool> TryResumeCheckpoint(SavedPreparation preparation, bool edit)
     {
-        var path = CheckpointFile(preparation.Id); if (!File.Exists(path)) return false;
+        var path = CheckpointFile(preparation.Id); if (!File.Exists(path)) throw new PublisherException("L’état de reprise a disparu. Revenez aux sources pour récupérer les choix.");
         var saved = preparation.Data;
         lock (gate)
         {
             activePreparationId = preparation.Id; activePreparationName = preparation.Name; home = false; resumeNotice = ""; resumePackage = null;
-            draft = saved with { Step = 1 }; resumeAt = Math.Max(1, saved.ResumeStep ?? saved.Step); available = 1;
+            draft = saved with { Step = resumption?.Step ?? 1 }; resumeAt = Math.Max(1, saved.ResumeStep ?? saved.Step); available = 1;
             connection = saved.Connection ?? connection; baseline = null; candidate = null; baselineSource = null; candidateSource = null;
             analysis = null; analysisPrevious = null; package = null; targetValidated = false; refreshed = null;
         }
@@ -129,8 +129,7 @@ public sealed partial class Workspace
                 analysis = null; package = null;
             }
             Log(resumeNotice);
-            if (ex is AccessFailure) throw;
-            return true;
+            throw;
         }
     }
 }

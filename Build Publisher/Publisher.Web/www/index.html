@@ -31,7 +31,8 @@
         <details id="settings-menu" class="settings-menu">
           <summary>Paramètres</summary>
           <div>
-            <button id="source-settings">Sources…</button
+            <button id="website-profile">Distribution Web…</button
+            ><button id="source-settings">Sources…</button
             ><button id="settings">Connexion Forgejo…</button>
           </div>
         </details>
@@ -78,6 +79,32 @@
         ><button id="next" class="primary">Suivant</button>
       </div>
     </footer>
+    <dialog id="website-profile-dialog">
+      <form id="website-profile-form">
+        <div class="section-heading">
+          <h2>Distribution Web</h2>
+          <button
+            type="button"
+            id="website-profile-close"
+            aria-label="Fermer le profil Web"
+          >
+            ×
+          </button>
+        </div>
+        <div id="website-profile-fields"></div>
+        <p id="website-profile-status" role="status" class="muted"></p>
+        <p id="website-profile-error" role="alert" class="blocker" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit">Enregistrer le profil</button
+          ><button type="button" id="website-profile-probe" class="primary">
+            Contrôler la connexion
+          </button>
+        </div>
+      </form>
+      <button id="web-profile-cancel" type="button" hidden>
+        Annuler le contrôle
+      </button>
+    </dialog>
     <dialog id="source-settings-dialog">
       <form id="source-settings-form">
         <div class="section-heading">

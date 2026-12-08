@@ -11,7 +11,7 @@ using StarSeagulls.Publisher.Web;
 
 internal static class WebGitChecks
 {
-    internal static async Task<int> Run(string root)
+    internal static async Task<int> Run(string root, string? previewFile=null)
     {
         int checks = 0, authenticated = 0, rejected = 0;
         var denyLfs = false;
@@ -141,13 +141,13 @@ internal static class WebGitChecks
         catch (PublisherException) { Check(!duplicateProgress, "duplicate rejected before expensive preparation progress begins"); }
         Check(PackageVerifier.Verify(package.Directory).ForgejoRepository == access.Origin, "prepared manifest preserves Web repository provenance");
         Check(File.ReadAllBytes(Path.Combine(package.Directory, "payload/data/lfs.bin")).SequenceEqual(contents[1]), "package contains real modified LFS bytes");
-        async Task<JsonElement> Run(Workspace workspace, string action, object data)
+        async Task<JsonElement> Run(Workspace workspace, string action, object data, bool success=true)
         {
             workspace.Start(new(action, JsonSerializer.SerializeToElement(data)));
             var limit = DateTime.UtcNow.AddSeconds(25);
             while (workspace.State().GetProperty("busy").GetBoolean() && DateTime.UtcNow < limit) await Task.Delay(20);
             var state = workspace.State();
-            if (state.GetProperty("busy").GetBoolean() || state.GetProperty("error").GetString() != "") throw new Exception(action + ": " + state.GetProperty("error").GetString());
+            if (state.GetProperty("busy").GetBoolean() || (state.GetProperty("error").GetString() == "") != success) throw new Exception(action + ": " + state.GetProperty("error").GetString());
             return state;
         }
         using (var workspace = new Workspace(resumeProfile))
@@ -169,16 +169,44 @@ internal static class WebGitChecks
             Check(authenticated == beforeNoOp && workspace.State().GetProperty("available").GetInt32() == 3, "unchanged source Next never fetches Git or LFS and retains completed steps");
             await Run(workspace, "go", new {step=3});
         }
+        if(previewFile!=null)
+        {
+            using var preview=new Workspace(resumeProfile);
+            preview.ReadCredential=_=>"token "+secret;
+            preview.CreateClient=(c,a)=>new(c,a,new ResumeDelayHandler());
+            var quit=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var host=await LoopbackHost.Start(preview,()=>quit.SetResult());
+            File.WriteAllBytes(previewFile,Json.Bytes(new{url=host.LaunchUrl,profile=resumeProfile}));
+            await quit.Task; await server.StopAsync(); return checks;
+        }
         var networkBeforeResume = authenticated;
         using (var workspace = new Workspace(resumeProfile))
         {
+            using var credentialGate = new ManualResetEventSlim(false);
+            using var credentialEntered = new ManualResetEventSlim(false);
+            workspace.ReadCredential = _ => {credentialEntered.Set();credentialGate.Wait();return "token "+secret;};
+            var savedId=workspace.State().GetProperty("activePreparationId").GetString()!;
+            var savedPath=Path.Combine(resumeProfile,"drafts",savedId+".json");var savedBytes=File.ReadAllBytes(savedPath);
+            workspace.Start(new("resume",JsonSerializer.SerializeToElement(new{})));
+            try {
+                Check(credentialEntered.Wait(TimeSpan.FromSeconds(5)),"resume enters controlled access check");
+                var loading=workspace.State().GetProperty("resumption");
+                Check(loading.GetProperty("status").GetString()=="loading"&&loading.GetProperty("step").GetInt32()==3,"resume exposes requested breadcrumb step before long checks complete");
+                try {workspace.Start(new("go",JsonSerializer.SerializeToElement(new{step=1})));throw new Exception("FAIL editable loading resume");}
+                catch(PublisherException){Check(true,"loading resume rejects unrelated navigation");}
+                Check(workspace.Cancel(),"loading resume remains cancellable");
+            } finally {credentialGate.Set();}
+            while(workspace.State().GetProperty("busy").GetBoolean())await Task.Delay(10);
+            Check(workspace.State().GetProperty("resumption").GetProperty("status").GetString()=="failed"&&File.ReadAllBytes(savedPath).SequenceEqual(savedBytes),"cancelled resume retains requested context without overwriting saved draft");
             workspace.ReadCredential = _ => "token " + secret;
             var state = await Run(workspace, "resume", new { });
             Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 3 && state.GetProperty("sourcesVerified").GetBoolean(), "Forgejo draft resumes exact saved step using real cached Git/LFS content");
             Check(authenticated == networkBeforeResume && apiReads > 4, "resume verifies API identities without fetching Git or LFS again");
             movedBaseline = true;
-            state = await Run(workspace, "resume", new { });
-            Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 1 && !state.GetProperty("sourcesVerified").GetBoolean() && state.GetProperty("resumeNotice").GetString()!.Contains("Reprise à compléter"), "moved baseline tag invalidates resumed sources with explicit explanation");
+            state = await Run(workspace, "resume", new { }, false);
+            Check(state.GetProperty("resumption").GetProperty("status").GetString() == "failed" && state.GetProperty("resumption").GetProperty("step").GetInt32() == 3 && !state.GetProperty("sourcesVerified").GetBoolean(), "moved baseline failure stays at requested step with explicit recovery choices");
+            await Run(workspace,"resume-home",new{});
+            Check(workspace.State().GetProperty("home").GetBoolean() && workspace.State().GetProperty("resumption").ValueKind==JsonValueKind.Null,"failed resume can return home without automatically validating sources");
         }
         await server.StopAsync();
         return checks;

@@ -859,3 +859,36 @@ html:not(.reading-100):not(.reading-90) nav button[aria-current="step"] {
 html:not(.reading-100):not(.reading-90) header {
   flex-wrap: wrap;
 }
+
+body.is-home {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#website-profile-dialog {
+  width: min(54rem, calc(100vw - 2rem));
+}
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.profile-grid .field {
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+#website-profile-dialog .dialog-actions {
+  flex-wrap: wrap;
+}
+
+#website-profile-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+.profile-grid .field:last-child {
+  grid-column: 1 / -1;
+}

@@ -180,7 +180,10 @@ async function resumePreparation(id, edit = false) {
   if (await send(action, { id, edit })) {
     pendingResume = null;
     await ensureSourceAccess();
-  } else if (["authentication", "permission"].includes(state.errorKind)) {
+  } else if (
+    !state.resumption &&
+    ["authentication", "permission"].includes(state.errorKind)
+  ) {
     pendingResume = { id, edit };
     showConnection();
     selectAccessTab(false);
@@ -479,7 +482,7 @@ async function send(action, data = {}) {
   }
 }
 function editingFields() {
-  if (!state || state.home) return null;
+  if (!state || state.home || state.resumption) return null;
   const d = state.draft;
   if (d.step === 1 && state.sourcesVerified) return null;
   if (d.step === 1)
@@ -764,13 +767,16 @@ $("next").addEventListener("click", async () => {
   if (d.step === 4 && state.package) await send("go", { step: 5 });
 });
 function render() {
-  const d = state.draft;
+  const d = state.resumption
+    ? { ...state.draft, step: state.resumption.step }
+    : state.draft;
+  document.body.classList.toggle("is-home", state.home && !state.resumption);
   const sameStep = lastStep === d.step;
   const pageScroll = sameStep ? $("main").scrollTop : 0;
   const tableScroll = sameStep ? $("content-table")?.scrollTop || 0 : 0;
   lastStep = d.step;
   $("steps").replaceChildren();
-  $("steps").hidden = state.home;
+  $("steps").hidden = state.home && !state.resumption;
   titles.forEach((title, i) => {
     if (i === 0) return;
     const b = button("", () => go(i));
@@ -779,7 +785,7 @@ function render() {
       node("span", String(i) + ". "),
       node("span", title, { className: "step-title" }),
     );
-    b.disabled = i > state.available;
+    b.disabled = !!state.resumption || i > state.available;
     if (i === d.step) b.setAttribute("aria-current", "step");
     $("steps").append(b);
   });
@@ -788,6 +794,56 @@ function render() {
     className: d.step === 2 || d.step === 4 ? "wide" : "",
   });
   $("main").append(section);
+  if (state.resumption) {
+    const view = state.resumption,
+      failed = view.status === "failed";
+    section.append(node("h1", titles[view.step]));
+    const c = card(
+      section,
+      failed ? "Reprise interrompue" : "Reprise en cours",
+    );
+    c.append(node("p", view.name + (view.version ? " · " + view.version : "")));
+    c.append(
+      node("p", view.reason, {
+        role: failed ? "alert" : "status",
+        className: failed ? "blocker" : "muted",
+      }),
+    );
+    if (!failed)
+      c.append(
+        node(
+          "p",
+          "Cette étape sera disponible après le contrôle des sources et la restauration de ses résultats.",
+          { className: "muted" },
+        ),
+      );
+    else {
+      const actions = node("div", null, { className: "toolbar" });
+      actions.append(
+        button(
+          "Réessayer",
+          async () => {
+            if (["authentication", "permission"].includes(state.errorKind)) {
+              pendingResume = { id: view.id, edit: view.edit };
+              showConnection();
+              selectAccessTab(false);
+            } else await resumePreparation(view.id, view.edit);
+          },
+          "primary",
+        ),
+      );
+      actions.append(
+        button("Revenir aux sources", () => send("resume-sources")),
+      );
+      actions.append(
+        button("Retour aux brouillons", () => send("resume-home")),
+      );
+      c.append(actions);
+    }
+    $("back").hidden = $("next").hidden = false;
+    $("back").disabled = $("next").disabled = true;
+    return;
+  }
   if (state.home) {
     section.className = "welcome";
     add(
@@ -1763,19 +1819,28 @@ function packagePage(section) {
     node("label", "Canal du patch", { htmlFor: "website-channel" }),
     webChannel,
   );
-  const path = field(
-    w,
-    "Configuration privée de distribution (fichier JSON)",
-    "website-settings",
-    websiteSettingsPath || state.websiteSettingsPath || "",
+  const profile = state.websiteProfile;
+  w.append(
+    node(
+      "p",
+      profile.name +
+        " — " +
+        profile.sshUser +
+        "@" +
+        profile.sshHost +
+        ":" +
+        profile.sshPort,
+    ),
   );
-  path.addEventListener("input", () => (websiteSettingsPath = path.value));
+  w.append(node("p", profile.publicOrigin, { className: "muted" }));
+  w.append(node("p", state.websiteProbe, { className: "muted" }));
+  w.append(button("Configurer la distribution Web…", showWebsiteProfile));
   const help = node("details");
   help.append(node("summary", "Prérequis de distribution"));
   help.append(
     node(
       "p",
-      "Ce fichier référence le contrat adopté, les validations du paquet précis et les clés privées conservées hors Git. Le transfert au site utilise son accès SSH dédié ; Forgejo utilise uniquement l’API Web. Aucun secret n’est affiché dans le journal.",
+      "Le profil référence le contrat adopté, les validations du paquet précis et les clés privées conservées hors Git. Le transfert au site utilise son accès SSH dédié ; Forgejo utilise uniquement l’API Web. Aucun secret n’est affiché dans le journal.",
     ),
   );
   w.append(help);
@@ -1787,7 +1852,6 @@ function packagePage(section) {
           await send("publication-review", {
             kind: "website",
             channel: webChannel.value,
-            settings: path.value,
           })
         )
           await confirmPublication();
@@ -1821,7 +1885,7 @@ function paintActivity() {
   document.documentElement.className = "reading-" + state.readingScale;
   $("reading-scale").value = String(state.readingScale);
   $("reading-scale").disabled = state.busy;
-  $("main").inert = state.busy && !savingEdits;
+  $("main").inert = state.busy && !savingEdits && !state.resumption;
   for (const id of ["next", "back", "settings", "quit"])
     if (state.busy) $(id).disabled = true;
   const accessCount = state.verifiedAccessCount;
@@ -1896,7 +1960,9 @@ function paintActivity() {
   const message = state.error || state.referenceError;
   const kind = state.error ? state.errorKind : state.referenceErrorKind;
   showError(
-    message ? (categories[kind] ? categories[kind] + " — " : "") + message : "",
+    !state.resumption && message
+      ? (categories[kind] ? categories[kind] + " — " : "") + message
+      : "",
   );
   $("connection-error").textContent =
     state.errorAction === "connect" ? state.error : "";
@@ -1905,15 +1971,18 @@ function paintActivity() {
   $("publication-access-status").textContent = state.publicationAccessStatus;
   $("drafts").textContent = "Mes brouillons";
   $("drafts").hidden = state.home;
-  $("save-draft").hidden = state.home || state.viewingRetained;
+  $("save-draft").hidden =
+    state.home || state.viewingRetained || !!state.resumption;
   $("save-draft").disabled = state.busy || state.sourcesEditing;
   $("save-draft").title = state.sourcesEditing
     ? "Validez ou annulez les choix de sources avant de sauvegarder."
     : "Enregistrer le brouillon";
-  $("save-state").textContent = state.home
-    ? "Brouillons enregistrés sur ce poste"
-    : `« ${state.activePreparationName} » · ${state.busy && savingEdits ? "Enregistrement…" : state.savedAt ? "Enregistré à " + new Date(state.savedAt).toLocaleTimeString("fr-FR") : "Enregistrement automatique"}`;
-  const sourceLocked = !state.home && state.draft.step > 1;
+  $("save-state").textContent = state.resumption
+    ? ""
+    : state.home
+      ? "Brouillons enregistrés sur ce poste"
+      : `« ${state.activePreparationName} » · ${state.busy && savingEdits ? "Enregistrement…" : state.savedAt ? "Enregistré à " + new Date(state.savedAt).toLocaleTimeString("fr-FR") : "Enregistrement automatique"}`;
+  const sourceLocked = !state.home && state.draft.step > 1 && !state.resumption;
   $("connection-form").inert = state.busy || sourceLocked;
   $("source-access-lock").hidden = !sourceLocked;
   $("publication-form").inert = state.busy;
@@ -1928,6 +1997,9 @@ async function refreshState() {
     const next = await request("state");
     const key = JSON.stringify([
       next.home,
+      next.resumption,
+      next.websiteProfile,
+      next.websiteProbe,
       next.draft,
       next.available,
       next.sourcesEditing,
@@ -1952,7 +2024,7 @@ async function refreshState() {
       next.home ? next.saved : null,
     ]);
     state = next;
-    if (!state.busy && key !== signature) {
+    if ((!state.busy || state.resumption) && key !== signature) {
       signature = key;
       if (!savingEdits) render();
     }
@@ -1960,11 +2032,26 @@ async function refreshState() {
     $("connection-form").querySelector("button[type=submit]").disabled =
       state.busy;
     $("settings").disabled = state.busy;
-    $("source-settings").disabled = state.busy || state.viewingRetained;
-    $("drafts").disabled = state.busy;
-    $("packages").disabled = state.busy || state.viewingRetained;
+    $("source-settings").disabled =
+      state.busy || state.viewingRetained || !!state.resumption;
+    $("website-profile").disabled = state.busy || !!state.resumption;
+    $("website-profile-status").textContent = state.websiteProbe;
+    $("website-profile-error").textContent = state.errorAction?.startsWith(
+      "website-",
+    )
+      ? state.error
+      : "";
+    $("website-profile-error").hidden = !$("website-profile-error").textContent;
+    $("website-profile-form").inert = state.busy;
+    $("web-profile-cancel").hidden =
+      !state.busy ||
+      !state.canCancel ||
+      !state.websiteProbe.includes("en cours");
+    $("drafts").disabled = state.busy || !!state.resumption;
+    $("packages").disabled =
+      state.busy || state.viewingRetained || !!state.resumption;
     $("quit").disabled = state.busy;
-    if (!state.busy && !state.home) {
+    if (!state.busy && !state.home && !state.resumption) {
       $("back").disabled = state.draft.step <= 1;
       $("next").disabled =
         state.draft.step === 5 ||
@@ -1980,3 +2067,96 @@ async function tick() {
   if (!stopped) setTimeout(tick, state?.busy ? 350 : 1200);
 }
 tick();
+
+const websiteFields = [
+  ["sshKeyFile", "Clé SSH du serveur Web (chemin local)"],
+  ["signingKeyFile", "Clé de signature (chemin local)"],
+  ["contractFile", "Contrat adopté"],
+  ["adoptionFile", "Document d’adoption et clé publique"],
+  ["approvalFile", "Approbation du manifeste et du canal"],
+  ["acceptanceFile", "Recette de la bêta (pour promotion stable)"],
+  ["betaReceiptFile", "Reçu de distribution bêta (pour promotion stable)"],
+];
+function showWebsiteProfile() {
+  if (state.busy || state.resumption) return;
+  $("settings-menu").open = false;
+  const root = $("website-profile-fields");
+  root.replaceChildren();
+  const p = state.websiteProfile;
+  field(root, "Nom du profil", "web-profile-name", p.name);
+  const target = card(root, "Destination Web — contrat actuel"),
+    grid = node("div", null, { className: "profile-grid" });
+  target.append(grid);
+  for (const [key, label] of [
+    ["sshHost", "Serveur SSH / IP"],
+    ["sshPort", "Port SSH"],
+    ["sshUser", "Compte SSH"],
+    ["remoteRoot", "Dossier distant"],
+    ["publicOrigin", "Adresse HTTPS publique"],
+  ])
+    field(grid, label, "web-" + key, String(p[key])).readOnly = true;
+  target.append(
+    node(
+      "p",
+      "Cette cible est celle du contrat pris en charge. La modifier nécessite une adaptation du contrat et du transport ; les jetons Forgejo ne donnent pas accès à ce serveur.",
+      { className: "muted" },
+    ),
+  );
+  const keys = card(root, "Accès et signature");
+  for (const [key, label] of websiteFields.slice(0, 2))
+    field(keys, label, "web-" + key, p.settings[key] || "");
+  keys.append(
+    node(
+      "p",
+      "Seuls les chemins sont mémorisés. Les clés restent dans leurs fichiers privés, hors Git et hors paquets. Le contrôle de connexion ne crée aucun fichier distant.",
+      { className: "muted" },
+    ),
+  );
+  const proofs = node("details");
+  proofs.append(node("summary", "Contrat et validations du paquet"));
+  for (const [key, label] of websiteFields.slice(2))
+    field(proofs, label, "web-" + key, p.settings[key] || "");
+  proofs.append(
+    node(
+      "p",
+      "L’approbation doit correspondre au manifeste et au canal exacts. Un profil mémorisé ou une connexion réussie ne valide pas une publication.",
+      { className: "muted" },
+    ),
+  );
+  root.append(proofs);
+  const legacy = node("details");
+  legacy.append(node("summary", "Importer une configuration existante"));
+  field(legacy, "Fichier JSON privé", "web-legacy", "");
+  legacy.append(
+    button("Importer les références de fichiers", async () => {
+      if (await send("website-import", { path: $("web-legacy").value }))
+        showWebsiteProfile();
+    }),
+  );
+  root.append(legacy);
+  $("website-profile-status").textContent = state.websiteProbe;
+  if (!$("website-profile-dialog").open)
+    $("website-profile-dialog").showModal();
+}
+function websiteProfileInputs() {
+  const data = { name: $("web-profile-name").value };
+  for (const [key] of websiteFields) data[key] = $("web-" + key).value;
+  return data;
+}
+$("website-profile").addEventListener("click", showWebsiteProfile);
+$("website-profile-close").addEventListener("click", () =>
+  $("website-profile-dialog").close(),
+);
+$("website-profile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await send("website-profile", websiteProfileInputs());
+});
+$("website-profile-probe").addEventListener("click", async () => {
+  if (await send("website-profile", websiteProfileInputs()))
+    await send("website-probe");
+});
+
+$("web-profile-cancel").addEventListener("click", async () => {
+  await request("cancel", {});
+  await poll();
+});

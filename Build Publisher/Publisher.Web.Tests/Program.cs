@@ -18,6 +18,7 @@ if (args.Length == 3 && args[0] == "--preview-resume-file")
     File.WriteAllBytes(args[1], Json.Bytes(new { url = resumedHost.LaunchUrl, profile = args[2] }));
     await stopped.Task; return;
 }
+if (args.Length == 2 && args[0] == "--preview-resume-state-file") { await WebGitChecks.Run(root,args[1]); return; }
 if (args.Length == 2 && args[0] == "--preview-publication-file") { await PublicationChecks.Run(root, args[1]); return; }
 var checks = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL " + name); checks++; Console.WriteLine("PASS " + name); }
@@ -352,6 +353,7 @@ using (var authentication = new Workspace(Path.Combine(root, "authentication")))
 checks += await WebGitChecks.Run(root);
 checks += await AccessErrorChecks.Run();
 checks += await PublicationChecks.Run(root);
+checks += await WebsiteProfileChecks.Run(root);
 checks += await SessionResumeChecks.Run(root);
 Console.WriteLine($"ALL: {checks} checks passed.");
 

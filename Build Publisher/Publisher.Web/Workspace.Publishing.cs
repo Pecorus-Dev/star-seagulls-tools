@@ -129,7 +129,7 @@ public sealed partial class Workspace
         }
         else if (kind == "website")
         {
-            settingsPath = Path.GetFullPath(Text(data, "settings"));
+            settingsPath = Text(data,"settings").Length == 0 ? ProfileWebsiteSettings() : Path.GetFullPath(Text(data, "settings"));
             var settings = ValidateWebsite(settingsPath, p, channel);
             hash = Json.Hash(Json.Bytes(new { file = Json.FileHash(settingsPath), dependencies = SettingsHash(settings) }));
             destination = "https://starseagulls.nawakseagulls.fr/updates/client/" + channel + "/latest.json";

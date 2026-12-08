@@ -65,8 +65,8 @@ La reprise annonce une progression globale couvrant les deux sources et, si
 nécessaire, la reconstruction du rapport. Les traitements de lecture peuvent
 être annulés. Les champs et décisions restent conservés lorsqu’un contrôle échoue.
 Un tag déplacé, un instantané absent/altéré ou un état de reprise incohérent
-ramène à la sélection avec une explication ; le programme ne conserve pas le
-contexte d’un autre brouillon. Une modification du manifeste précédent invalide
+interrompt la reprise sur l’étape visée avec une explication et des actions explicites ;
+le programme ne conserve pas le contexte d’un autre brouillon. Une modification du manifeste précédent invalide
 le rapport, sans jeter les sources et réglages déjà rétablis.
 
 L’accueil distingue les brouillons reprenables, les choix récupérables et les
@@ -164,3 +164,24 @@ Le contrôle visuel synthétique a vérifié la pause/reprise du journal avec aj
 continu de lignes, la conservation du paquet après les retours, et la confirmation
 sans défilement horizontal à 650×720 (100 %) et 1100×900 (200 %).
 Aucune publication réelle n’a été effectuée pendant cette recette.
+
+## Reprise visible et profil Web — complément du 8 décembre 2026
+
+Dès la demande de reprise complète, l’interface affiche l’étape enregistrée dans
+le bandeau, avec un écran « Reprise en cours ». Aucun formulaire ni ancien résultat
+n’est présenté comme déjà valide. Les commandes de parcours restent bloquées ;
+le journal et l’annulation restent accessibles. Le texte d’état demeure exposé
+aux technologies d’assistance, même pendant le contrôle.
+
+Après réussite, le véritable écran restauré devient disponible. Après échec ou
+annulation, l’étape visée reste affichée avec **Réessayer**, **Revenir aux sources**
+et **Retour aux brouillons**. Le retour aux sources est un choix explicite : aucune
+redirection ni sauvegarde de l’état partiellement restauré n’est déclenchée par
+l’erreur. Le brouillon enregistré reste intact pour une nouvelle tentative. Un
+accès refusé peut être renseigné à nouveau depuis Réessayer, sans changer l’étape
+visée. Une simple récupération de choix sans checkpoint reste un parcours distinct.
+
+Le pied de page utilise trois rangées à l’accueil (bandeau des étapes masqué),
+quatre dans le parcours ; sa place ne dépend plus d’une rangée de grille vide.
+Le formulaire **Paramètres → Distribution Web** et son contrôle sans écriture
+sont décrits dans [le profil de distribution Web](web-distribution-profile.md).

@@ -127,7 +127,9 @@ internal static class PublicationChecks
         File.WriteAllBytes(FileAt("settings.json"), Json.Bytes(settings));
         var transport = new SandboxTransport(Path.Combine(root, "synthetic-website-distribution"));
         workspace.CreateTransport = _ => transport;
-        reviewed = await Run("publication-review", new { kind = "website", channel = "beta", settings = FileAt("settings.json") });
+        await Run("website-profile",new {name="Synthetic Web",contractFile=settings.ContractFile,adoptionFile=settings.AdoptionFile,approvalFile=settings.ApprovalFile,signingKeyFile=settings.SigningKeyFile,sshKeyFile=settings.SshKeyFile});
+        reviewed = await Run("publication-review", new { kind = "website", channel = "beta" });
+        Check(File.Exists(Path.Combine(profile,"website-generated-settings.json")),"normal Web review uses saved profile without manually editing JSON");
         reviewId = reviewed.GetProperty("publicationReview").GetProperty("id").GetString();
         File.AppendAllText(FileAt("contract.txt"), " changed");
         await Run("publication-confirm", new { reviewId, confirmed = true }, false);

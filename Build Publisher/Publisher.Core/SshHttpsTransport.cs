@@ -23,7 +23,7 @@ public sealed class SshHttpsTransport : IPublicationTransport, IDisposable
     private async Task Command(string command, Stream? input, CancellationToken ct)
     {
         var info = new ProcessStartInfo(ExternalTools.ResolveSsh()) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in new[] { "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", "-i", sshKey, "coredockerusr@10.0.0.20", command }) info.ArgumentList.Add(arg);
+        foreach (var arg in new[] { "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", "-o", "IdentitiesOnly=yes", "-o", "UpdateHostKeys=no", "-i", sshKey, "coredockerusr@10.0.0.20", command }) info.ArgumentList.Add(arg);
         using var p = Process.Start(info) ?? throw new PublisherException("OpenSSH indisponible.");
         using var registration = ct.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
         var stdout = p.StandardOutput.ReadToEndAsync(ct); var stderr = p.StandardError.ReadToEndAsync(ct);
@@ -31,6 +31,13 @@ public sealed class SshHttpsTransport : IPublicationTransport, IDisposable
         finally { p.StandardInput.Close(); }
         await p.WaitForExitAsync(ct); await stdout;
         if (p.ExitCode != 0) throw new PublisherException("Échec SSH (aucune annonce garantie) : " + await stderr);
+    }
+    // Read-only preflight: no lock, temporary file, payload or channel announcement is created.
+    public async Task CheckConnection(CancellationToken ct)
+    {
+        await Command($"test -d {Quote(Root)} && test -r {Quote(Root)}", null, ct);
+        try { _ = await ReadIndex("beta",ct); _ = await ReadIndex("stable",ct); }
+        catch(HttpRequestException ex) {throw new PublisherException("Contrôle HTTPS impossible : " + ex.Message);}
     }
     public async Task<byte[]?> ReadIndex(string channel, CancellationToken ct)
     {

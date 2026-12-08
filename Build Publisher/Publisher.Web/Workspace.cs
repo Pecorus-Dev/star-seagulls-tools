@@ -96,7 +96,7 @@ public sealed partial class Workspace : IDisposable
         var publicationFile = Path.Combine(this.profile, "forgejo-publication-access.json");
         if (File.Exists(publicationFile))
         { try { publicationAccess = Json.Read<PublicationAccessSettings>(publicationFile); publicationAccess.Connection.Validate(); publicationAccessStatus = "Accès mémorisé — à revérifier"; } catch (Exception ex) when (ex is IOException or JsonException or PublisherException) { publicationAccess = null; } }
-        InitializeSourceSettings(); InitializeDrafts();
+        InitializeSourceSettings(); InitializeDrafts(); InitializeWebsiteProfile();
         var websitePathFile = Path.Combine(this.profile, "website-settings-path.json");
         if (File.Exists(websitePathFile))
         { try { websiteSettingsPath = Json.Read<string>(websitePathFile); } catch (Exception ex) when (ex is IOException or JsonException) { } }
@@ -111,7 +111,7 @@ public sealed partial class Workspace : IDisposable
             var displayed = retainedPackage ?? package;
             return JsonSerializer.SerializeToElement(new
         {
-            home = retainedPackage == null && home, busy, canCancel, activity, detail, percentage, started, error, referenceError, available, readingScale, accountLogin, sourceMode, startupChecking, sourceAccessStatus, resumeNotice,
+            home = retainedPackage == null && home, busy, canCancel, activity, detail, percentage, started, error, referenceError, available, readingScale, resumption, websiteProfile, websiteProbe, accountLogin, sourceMode, startupChecking, sourceAccessStatus, resumeNotice,
             publicationAccess, publicationAccessStatus, publicationAccessVerified, patchPublications, publicationReview, websiteSettingsPath, publicationStatus = PublicationStatus(displayed), sourcePreferences, sourcesConfigured, errorKind, referenceErrorKind, errorAction,
             verifiedAccessCount = (access != null && sourceReachable ? 1 : 0) + (publicationAccessVerified ? 1 : 0),
             savedPreparations = preparations.Select(p => new { p.Id, p.Name, p.SavedAt, p.Archived, p.Data.Version, resumeKind = ResumeStatus(p).Kind, resumeReason = ResumeStatus(p).Reason, Step = p.Data.ResumeStep ?? p.Data.Step, p.Data.Connection, packageDirectory = p.Data.Package, hasPackage = p.Data.Package != null }).ToArray(), activePreparationId, activePreparationName, exportArchives, savedAt,
@@ -142,18 +142,20 @@ public sealed partial class Workspace : IDisposable
         lock (gate)
         {
             if (busy || closing) throw new PublisherException("Attendez la fin de l'opération en cours.");
+            if (resumption != null && command.Action is not ("resume" or "resume-sources" or "resume-home" or "connect" or "forget" or "publication-access" or "display")) throw new PublisherException("Terminez ou quittez la reprise avant une autre action.");
+            if (command.Action == "resume") BeginResumePresentation(command.Data);
             destinationFailure = false;
-            if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget" or "archive-export" or "publication-review" or "publication-confirm")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
+            if (retainedPackage != null && command.Action is not ("return" or "display" or "publication-access" or "publication-forget" or "archive-export" or "publication-review" or "publication-confirm" or "website-profile" or "website-probe" or "website-import")) throw new PublisherException("Revenez à la préparation avant de modifier le brouillon.");
             busy = true; error = ""; errorKind = ""; errorAction = ""; percentage = null; detail = ""; started = DateTimeOffset.UtcNow;
             operationCancellation = new();
-            canCancel = command.Action is "inspect" or "refresh" or "target" or "connect" or "repositories" or "source-check" or "publication-access" or "patch-publications" or "analyze" or "publication-review" or "resume" or "load-source-target";
+            canCancel = command.Action is "inspect" or "refresh" or "target" or "connect" or "repositories" or "source-check" or "publication-access" or "patch-publications" or "analyze" or "publication-review" or "resume" or "load-source-target" or "website-probe";
             if (command.Action == "patch-publications") { patchPublications = []; publicationAccessVerified = false; }
             if (command.Action == "publication-access") { patchPublications = []; publicationAccessVerified = false; publicationAccessStatus = "Vérification en cours"; }
             activity = command.Action switch
             {
                 "patch-publications" => "Consultation des publications du dépôt Patch", "connect" => "Connexion à Forgejo", "source-check" => "Vérification de l'accès en lecture", "repositories" => "Lecture des dépôts", "target" => "Validation du dépôt",
                 "refresh" => "Actualisation des références", "inspect" => "Vérification des sources", "analyze" => "Vérification du paquet",
-                "prepare" => "Préparation du paquet", "resume" => "Reprise de la préparation", "display" => "Réglage de lecture", "go" => "Navigation",
+                "website-probe" => "Contrôle de connexion Web sans écriture", "website-profile" => "Enregistrement du profil Web", "prepare" => "Préparation du paquet", "resume" => "Reprise de la préparation", "display" => "Réglage de lecture", "go" => "Navigation",
                 "decision" => "Enregistrement des décisions", "origins" => "Choix des origines", "version" => "Validation de la version", "content" => "Validation du contenu", "publication-review" => "Contrôle des prérequis de publication", "publication-confirm" => "Publication du paquet", "publication-access" => "Vérification de l'accès au dépôt Patch", _ => "Enregistrement des choix"
             };
             if (command.Action != "stash") Log(activity);
@@ -162,7 +164,7 @@ public sealed partial class Workspace : IDisposable
         _ = Task.Run(async () =>
         {
             using var heartbeat = new System.Threading.Timer(_ => { lock (gate) { if (busy) Log("Traitement toujours en cours — " + (detail.Length > 0 ? detail : activity)); } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
-            try { if (RequiresStartupSession(command)) await startupTask; await Execute(command); OperationToken.ThrowIfCancellationRequested(); lock (gate) { if (!home) Save(); if (command.Action != "stash") Log("Opération terminée"); } }
+            try { if (RequiresStartupSession(command)) await startupTask; await Execute(command); OperationToken.ThrowIfCancellationRequested(); lock (gate) { if (command.Action == "resume") resumption=null; if (!home && resumption == null) Save(); if (command.Action != "stash") Log("Opération terminée"); } }
             catch (Exception ex)
             {
                 lock (gate)
@@ -171,11 +173,12 @@ public sealed partial class Workspace : IDisposable
                     error = cancelled ? "Traitement annulé. Aucun paquet n'a été publié ; les contenus déjà récupérés restent en cache." : ex is PublisherException ? ex.Message : "L'opération a échoué. Vérifiez les chemins, les droits et la connexion.";
                     errorKind = cancelled ? "cancelled" : ex is AccessFailure failure ? failure.Kind : "validation";
                     errorAction = command.Action;
+                    if (command.Action == "resume" && resumption != null) resumption = resumption with {Status="failed", Reason=error};
                     // Cancelled acquisition keeps the previous frozen sources and results.
                     if (cancelled && command.Action == "analyze") { analysis = null; package = null; }
                     if ((destinationFailure || command.Action is "publication-review" or "publication-confirm") && ex is AccessFailure)
                     { publicationAccessVerified = false; publicationAccessStatus = "Dernière vérification en échec — " + error; }
-                    if (!cancelled && !destinationFailure && command.Action is not ("publication-access" or "publication-forget" or "patch-publications" or "publication-review" or "publication-confirm")) SourceFailure(ex);
+                    if (!cancelled && !destinationFailure && !command.Action.StartsWith("website-",StringComparison.Ordinal) && command.Action is not ("publication-access" or "publication-forget" or "patch-publications" or "publication-review" or "publication-confirm")) SourceFailure(ex);
                     if (command.Action == "publication-access") publicationAccessStatus = "Dernière vérification en échec — " + error;
                     Log(error);
                 }
@@ -222,6 +225,11 @@ public sealed partial class Workspace : IDisposable
         var data = command.Data;
         switch (command.Action)
         {
+            case "website-profile": SaveWebsiteProfile(data); break;
+            case "website-probe": await ProbeWebsiteProfile(); break;
+            case "website-import": ImportWebsiteProfile(Text(data,"path")); break;
+            case "resume-sources": lock(gate) ResumeAtSources(); break;
+            case "resume-home": lock(gate) {resumption=null; home=true; error="";} break;
             case "source-settings": ApplySourceSettings(data); break;
             case "home":
                 if (!home) Save();
@@ -469,7 +477,7 @@ public sealed partial class Workspace : IDisposable
     {
         lock (gate)
         {
-            if (!home && draft.Step > 1) throw new PublisherException("Revenez à la sélection des sources avant de modifier la connexion.");
+            if (!home && draft.Step > 1 && resumption == null) throw new PublisherException("Revenez à la sélection des sources avant de modifier la connexion.");
             access = null; authorizedServer = null; sourceReachable = false; repositories = [];
             targetValidated = false; referenceError = ""; referenceErrorKind = "";
         }

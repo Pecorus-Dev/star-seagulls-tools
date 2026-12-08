@@ -15,3 +15,12 @@ internal static class PreviewJournal
         }
     }
 }
+
+internal sealed class ResumeDelayHandler : System.Net.Http.HttpMessageHandler
+{
+    protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken ct)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(45),ct);
+        throw new System.Net.Http.HttpRequestException("Synthetic delayed resume connection, never production");
+    }
+}

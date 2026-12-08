@@ -106,7 +106,7 @@ internal static class SessionResumeChecks
                     var point = Json.Read<DraftCheckpoint>(pointPath);
                     File.WriteAllBytes(pointPath, Json.Bytes(point with { Fingerprint = new('0', 64) }));
                     await Run(workspace, "resume", new { id }, false);
-                    state = await Run(workspace, "recover-draft", new { id });
+                    state = await Run(workspace, "resume-sources", new { });
                     Check(state.GetProperty("draft").GetProperty("step").GetInt32() == 1 && !state.GetProperty("sourcesVerified").GetBoolean(), "invalid checkpoint clears old runtime context and explains source revalidation");
                     Check(state.GetProperty("draft").GetProperty("notes").GetString() == "Saved without clicking Next", "checkpoint failure never discards saved editing fields");
                 }
